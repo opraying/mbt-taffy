@@ -340,16 +340,16 @@ pub fn LayoutStyle::with_grid_template_areas(
 }
 
 ///|
-/// `LayoutStyle::with_grid_template_areas_css` layout helper.
+/// Parse CSS `grid-template-areas` and assign it onto this style.
 pub fn LayoutStyle::with_grid_template_areas_css(
   self : LayoutStyle,
-  css : String,
+  css : StringView,
 ) -> LayoutStyle {
   { ..self, grid_template_areas: parse_grid_template_areas(css), }
 }
 
 ///|
-/// `LayoutStyle::with_grid_template_column_names` layout helper.
+/// Set explicit named grid column lines.
 pub fn LayoutStyle::with_grid_template_column_names(
   self : LayoutStyle,
   names : ArrayView[Array[String]],
@@ -358,7 +358,7 @@ pub fn LayoutStyle::with_grid_template_column_names(
 }
 
 ///|
-/// `LayoutStyle::with_grid_template_row_names` layout helper.
+/// Set explicit named grid row lines.
 pub fn LayoutStyle::with_grid_template_row_names(
   self : LayoutStyle,
   names : ArrayView[Array[String]],
@@ -367,20 +367,20 @@ pub fn LayoutStyle::with_grid_template_row_names(
 }
 
 ///|
-/// `LayoutStyle::with_named_grid_template_columns_css` layout helper.
+/// Parse CSS `grid-template-columns` with optional bracketed `[line-name]` lists.
 pub fn LayoutStyle::with_named_grid_template_columns_css(
   self : LayoutStyle,
-  css : String,
+  css : StringView,
 ) -> LayoutStyle {
   let (tracks, names) = parse_named_grid_tracks(css)
   { ..self, grid_template_columns: tracks, grid_template_column_names: names, }
 }
 
 ///|
-/// `LayoutStyle::with_named_grid_template_rows_css` layout helper.
+/// Parse CSS `grid-template-rows` with optional bracketed `[line-name]` lists.
 pub fn LayoutStyle::with_named_grid_template_rows_css(
   self : LayoutStyle,
-  css : String,
+  css : StringView,
 ) -> LayoutStyle {
   let (tracks, names) = parse_named_grid_tracks(css)
   { ..self, grid_template_rows: tracks, grid_template_row_names: names, }
@@ -497,7 +497,7 @@ fn parse_double_token(raw : String) -> Double? {
 }
 
 ///|
-fn split_ws_tokens(s : String) -> Array[String] {
+fn split_ws_tokens(s : StringView) -> Array[String] {
   let out : Array[String] = []
   let cur = StringBuilder()
   let mut has = false
@@ -521,7 +521,7 @@ fn split_ws_tokens(s : String) -> Array[String] {
 
 ///|
 /// Parse a single CSS grid line token (`auto`, `2`, `-1`, `span 2`, `header-start`, `col 2`).
-pub fn GridLine::parse(raw : String) -> GridLine {
+pub fn GridLine::parse(raw : StringView) -> GridLine {
   let toks = split_ws_tokens(raw)
   if toks.length() == 0 {
     return GridLineAuto
@@ -564,7 +564,7 @@ pub fn GridLine::parse(raw : String) -> GridLine {
 
 ///|
 /// Parse CSS `grid-column` / `grid-row` shorthand (`start / end` or single token).
-pub fn parse_grid_line_pair(raw : String) -> (GridLine, GridLine) {
+pub fn parse_grid_line_pair(raw : StringView) -> (GridLine, GridLine) {
   let parts : Array[String] = []
   let cur = StringBuilder()
   for c in raw {
@@ -605,7 +605,7 @@ fn is_null_cell_token(tok : String) -> Bool {
 ///|
 /// Parse CSS `grid-template-areas` string (`"header header" "nav main" ". footer"`)
 /// into rectangular `GridTemplateArea` bounds. Also accepts newline/semicolon-separated rows.
-pub fn parse_grid_template_areas(css : String) -> Array[GridTemplateArea] {
+pub fn parse_grid_template_areas(css : StringView) -> Array[GridTemplateArea] {
   let rows : Array[Array[String]] = []
   let mut in_quote : Char? = None
   let cur = StringBuilder()
@@ -755,13 +755,16 @@ fn parse_grid_track_token(raw : String) -> GridTrackSize {
 /// bracketed `[line-name ...]` line name lists into `(tracks, line_names)`.
 /// `line_names` has length `tracks.length() + 1` whenever any tracks or names exist.
 pub fn parse_named_grid_tracks(
-  css : String,
+  css : StringView,
 ) -> (Array[GridTrackSize], Array[Array[String]]) {
   let tracks : Array[GridTrackSize] = []
   let line_names : Array[Array[String]] = []
   let mut pending_names : Array[String] = []
   let mut i = 0
-  let chars = css.to_array()
+  let chars : Array[Char] = []
+  for c in css {
+    chars.push(c)
+  }
   let len = chars.length()
   while i < len {
     let c = chars[i]

@@ -1,9 +1,8 @@
 /// - **Overlay**: builder-values — Virtualized list state descriptors (`ListEdges`, `ListSlot`, `ListBlocks`, `ListStickyRange`, `ListContentStyle`, `ListWindowUpdate`).
 
 ///|
-/// Portable list bookkeeping types from `nsh:crates/core/src/core/list.rs`
-/// (+ minimal `ListContentStyle` / `Viewability` / `CellSlot` from ops).
-/// Core / Op / host / animation wiring stays TODO.
+/// Headless virtualized list bookkeeping types (`ListEdges`, `ListSlot`,
+/// `ListBlocks`, `ListContentStyle`, `ListViewability`, `ListCellSlot`).
 
 ///|
 /// How far beyond the viewport cells are kept rendered, in viewports.

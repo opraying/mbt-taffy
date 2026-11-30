@@ -64,6 +64,7 @@ pub fn overlay_tooltip_config() -> OverlayConfig
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
 pub(all) struct Fenwick {
   tree : Array[Double]
   len : Int32
@@ -75,6 +76,7 @@ pub fn Fenwick::from_sizes(ArrayView[Double]) -> Self
 pub fn Fenwick::length(Self) -> Int32
 pub fn Fenwick::prefix(Self, Int32) -> Double
 pub fn Fenwick::total(Self) -> Double
+pub impl Show for Fenwick
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ListBlocks {

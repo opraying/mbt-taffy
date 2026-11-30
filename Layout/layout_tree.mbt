@@ -8,8 +8,7 @@ pub(all) struct ScrollPortInfo {
 }
 
 ///|
-/// One node in the host-layout layout tree (port of `core-layout/layout_tree.rs`
-/// `LayoutNode`). Context is concrete [`LeafContext`] (Rust used `LayoutTree<C>`).
+/// One node in the layout tree slab. Context is concrete [`LeafContext`].
 pub(all) struct LayoutNode {
   mut style : LayoutStyle
   mut parent : NodeId?
@@ -290,7 +289,7 @@ pub fn LayoutTree::update_context_only(
 }
 
 ///|
-/// Content-only dirtying (`asuka/core/src/layout/node.c` / `nsgo` `MeasuresAsBefore`):
+/// Content-only dirtying (`measures_as_before`):
 /// if every cached measure input still produces the same output, only marks
 /// `node` stale (no ancestor relayout) and returns `false`. Otherwise calls
 /// `mark_dirty(node)` and returns `true`.
@@ -482,7 +481,7 @@ fn is_auto_or_px(d : Dimension) -> Bool {
 
 ///|
 /// Reports whether an absolutely positioned box's size and placement follow
-/// from its own style alone (`nsgo/internal/layout/incremental.go` `placedByInsets`).
+/// from its own style alone.
 fn placed_by_insets(style : LayoutStyle) -> Bool {
   let ins = style.inset
   style.width.is_fixed_length() &&
@@ -497,8 +496,8 @@ fn placed_by_insets(style : LayoutStyle) -> Bool {
 }
 
 ///|
-/// Relayout boundary check (`nsgo/internal/layout/incremental.go` `Boundary`):
-/// either a fixed-size non-shrinking flex item or an `Absolute` box placed by insets.
+/// Relayout boundary check: either a fixed-size non-shrinking flex item or an
+/// `Absolute` box placed by insets.
 fn LayoutTree::is_boundary(self : LayoutTree, node : NodeId) -> Bool {
   let n = self.require(node)
   if n.last is None {

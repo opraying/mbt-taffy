@@ -1,9 +1,8 @@
 /// - **Overlay**: c-procedural — Virtualized list visible windowing, overscan slot recycling, paced binds, sticky pins, and viewability tracking.
 
 ///|
-/// Cell recycling, render window, sticky, paced binds, viewability.
-/// From `list.rs` Cells / Window sections.
-/// TODO(Core): `__virtual_list` binds, `set_spare`, sticky apply, Op Insert.
+/// Cell recycling, visible + overscan render window, sticky headers, paced binds,
+/// and viewability tracking for [`ListState`].
 
 ///|
 pub fn ListState::add_slot_cell(
@@ -182,11 +181,9 @@ pub fn ListState::sticky_range(
 }
 
 ///|
-/// The sticky rows' travel for the platform to pin (upstream `core/mod.rs`
-/// list placement → `MountItem::StickyCells`): one range per ready slot
-/// whose item is a sticky header, with the slot's cell id, sorted by cell.
-/// `Some` only when the set differs from the last one returned (it is
-/// remembered in `sent_sticky`); `Some([])` clears the pins.
+/// Compute sticky rows' travel ranges for host scroll pinning: one range per
+/// ready slot whose item is a sticky header, sorted by cell id. Returns `Some`
+/// only when the set differs from `sent_sticky`; `Some([])` clears all pins.
 pub fn ListState::sticky_cells(self : ListState) -> Array[ListStickyRange]? {
   let out : Array[ListStickyRange] = []
   if self.sticky_enabled() {

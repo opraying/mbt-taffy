@@ -152,11 +152,11 @@ pub fn oof_scaffold_place(OofPositioningArea, OofCandidate, InsetEdges, Edges, D
 
 pub fn oof_sticky_range(Int32, Bool, Double, InsetEdges, Double, Double, Double) -> ViewStickyRange?
 
-pub fn parse_grid_line_pair(String) -> (GridLine, GridLine)
+pub fn parse_grid_line_pair(StringView) -> (GridLine, GridLine)
 
-pub fn parse_grid_template_areas(String) -> Array[GridTemplateArea]
+pub fn parse_grid_template_areas(StringView) -> Array[GridTemplateArea]
 
-pub fn parse_named_grid_tracks(String) -> (Array[GridTrackSize], Array[Array[String]])
+pub fn parse_named_grid_tracks(StringView) -> (Array[GridTrackSize], Array[Array[String]])
 
 pub fn points_to_device_pixels(Double, Double) -> Int32
 
@@ -516,7 +516,7 @@ pub(all) enum GridAutoFlow {
 }
 pub fn GridAutoFlow::is_column(Self) -> Bool
 pub fn GridAutoFlow::is_dense(Self) -> Bool
-pub fn GridAutoFlow::parse(String) -> Self?
+pub fn GridAutoFlow::parse(StringView) -> Self?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum GridLine {
@@ -528,7 +528,7 @@ pub(all) enum GridLine {
 pub fn GridLine::auto() -> Self
 pub fn GridLine::line(Int32) -> Self
 pub fn GridLine::named(String, occurrence? : Int32) -> Self
-pub fn GridLine::parse(String) -> Self
+pub fn GridLine::parse(StringView) -> Self
 pub fn GridLine::span(Int32) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -773,7 +773,7 @@ pub fn LayoutStyle::with_grid_auto_flow(Self, GridAutoFlow) -> Self
 pub fn LayoutStyle::with_grid_column_line(Self, GridLine, GridLine) -> Self
 pub fn LayoutStyle::with_grid_row_line(Self, GridLine, GridLine) -> Self
 pub fn LayoutStyle::with_grid_template_areas(Self, ArrayView[GridTemplateArea]) -> Self
-pub fn LayoutStyle::with_grid_template_areas_css(Self, String) -> Self
+pub fn LayoutStyle::with_grid_template_areas_css(Self, StringView) -> Self
 pub fn LayoutStyle::with_grid_template_column_names(Self, ArrayView[Array[String]]) -> Self
 pub fn LayoutStyle::with_grid_template_columns(Self, ArrayView[Dimension]) -> Self
 pub fn LayoutStyle::with_grid_template_row_names(Self, ArrayView[Array[String]]) -> Self
@@ -790,8 +790,8 @@ pub fn LayoutStyle::with_margin(Self, Edges) -> Self
 pub fn LayoutStyle::with_margin_auto(Self, MarginAutos) -> Self
 pub fn LayoutStyle::with_min_height(Self, Dimension) -> Self
 pub fn LayoutStyle::with_min_width(Self, Dimension) -> Self
-pub fn LayoutStyle::with_named_grid_template_columns_css(Self, String) -> Self
-pub fn LayoutStyle::with_named_grid_template_rows_css(Self, String) -> Self
+pub fn LayoutStyle::with_named_grid_template_columns_css(Self, StringView) -> Self
+pub fn LayoutStyle::with_named_grid_template_rows_css(Self, StringView) -> Self
 pub fn LayoutStyle::with_opacity(Self, Double) -> Self
 pub fn LayoutStyle::with_overflow(Self, LayoutOverflow, LayoutOverflow) -> Self
 pub fn LayoutStyle::with_padding(Self, Edges) -> Self
@@ -1094,6 +1094,7 @@ pub(all) struct StickyInsets {
 }
 pub fn StickyInsets::top_left(top~ : StickyEdge, left~ : StickyEdge) -> Self
 
+#derive(Eq, @debug.Debug)
 pub(all) struct StickyRangeInput {
   cell : Int32
   horizontal : Bool
@@ -1105,6 +1106,7 @@ pub(all) struct StickyRangeInput {
   bound : Double
   anim_offset : Int32?
 }
+pub impl Show for StickyRangeInput
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TableBorderPaint {

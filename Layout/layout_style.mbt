@@ -318,8 +318,8 @@ pub fn GridAutoFlow::is_dense(self : GridAutoFlow) -> Bool {
 }
 
 ///|
-/// `GridAutoFlow::parse` layout helper.
-pub fn GridAutoFlow::parse(raw : String) -> GridAutoFlow? {
+/// Parse CSS `grid-auto-flow` (`row`, `column`, `dense`, `row dense`, `column dense`).
+pub fn GridAutoFlow::parse(raw : StringView) -> GridAutoFlow? {
   let s = raw.trim().to_lower().to_owned()
   if s == "row" {
     Some(Row)
@@ -506,8 +506,7 @@ pub(all) struct LayoutStyle {
 }
 
 ///|
-/// React Native unstyled layout defaults (`core-style::unstyled_layout`),
-/// direction left as Ltr; callers that compare ignore writing direction.
+/// Unstyled default layout (flex column, `flex_shrink: 0`), writing direction `Ltr`.
 pub fn LayoutStyle::unstyled_layout() -> LayoutStyle {
   {
     display: Flex,

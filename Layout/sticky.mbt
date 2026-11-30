@@ -1,8 +1,8 @@
 /// - **Overlay**: c-procedural — CSS `position: sticky` travel-range calculation, scroll-padding/margin adjustments, and scrollport grouping.
 
 ///|
-/// Portable sticky math from `nsh:crates/core/src/core/sticky.rs`.
-/// LayoutTree → MountItem::StickyCells emit: `sticky_mount_items` (animation still TODO).
+/// Portable CSS `position: sticky` travel-range calculation and scrollport
+/// grouping (`LayoutTree::sticky_groups`).
 
 ///|
 /// Inset on one edge: length, % of viewport, or auto (unsupported trail).
@@ -45,6 +45,7 @@ pub(all) struct ViewStickyRange {
 
 ///|
 /// Inputs for one sticky view's range (caller supplies layout facts).
+#derive(Eq, Debug)
 pub(all) struct StickyRangeInput {
   cell : Int32
   horizontal : Bool
@@ -60,6 +61,12 @@ pub(all) struct StickyRangeInput {
   bound : Double
   /// Animated sticky offset node id.
   anim_offset : Int32?
+}
+
+///|
+/// Format `StickyRangeInput` using its debug representation.
+pub impl Show for StickyRangeInput with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
 }
 
 ///|

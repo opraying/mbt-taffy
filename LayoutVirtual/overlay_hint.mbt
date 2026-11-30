@@ -5,8 +5,7 @@
 pub const OVERLAY_TOOLTIP_GAP : Double = 4.0
 
 ///|
-/// Hint / tooltip bookkeeping from `nsh:crates/core/src/core/overlay.rs`.
-/// Executor `act_after` / Op Create stay TODO Core.
+/// Headless hint-delay and tooltip bookkeeping for [`OverlayBook`].
 
 ///|
 pub fn OverlayBook::tooltip_of(

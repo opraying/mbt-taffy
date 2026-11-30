@@ -1,13 +1,10 @@
 /// - **Overlay**: builder-values — Post-layout `Measurement` (parent-relative frame + root page coordinates) and overflow extent tracking.
 
 ///|
-/// Where a view is, from the last layout (`ref.measure()`).
-/// Port of `nsh:crates/core/src/core/measure.rs` `Measurement`.
+/// Post-layout node measurement (`frame` + root-relative `page` origin).
 ///
-/// `frame` is parent-relative (as `onLayout` reports). `page` is the top-left
-/// in the root view's coordinates (touches' `pageX` / `pageY`). The walk
-/// stops at `Modal` / `HeaderItem` / `InputAccessory`. Scroll offsets / zoom
-/// on this tree stay TODO.
+/// `frame` is parent-relative. `page` is the top-left in the root coordinate
+/// space; ancestor accumulation stops at any node with `breaks_page_walk = true`.
 #derive(Eq, Debug)
 pub(all) struct Measurement {
   frame : Rect

@@ -1,6 +1,6 @@
 ///|
-/// Locks device-pixel snap via `@geom.Points::to_device_pixels` (Double.round
-/// → Int). Same as layout-engine `roundf` = `floor(x + 0.5)`: 10.5 → 11, -10.5 → -10.
+/// Locks device-pixel rounding (`Double.round` -> `Int`, half-up):
+/// 10.5 -> 11, -10.5 -> -10.
 test "round_points_to_device scale 1 half-up" {
   assert_eq(@Layout.round_points_to_device(10.0, 1.0), 10.0)
   assert_eq(@Layout.round_points_to_device(10.4, 1.0), 10.0)

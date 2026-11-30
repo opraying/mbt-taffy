@@ -1,7 +1,7 @@
 /// - **Overlay**: c-procedural — Cumulative 1/64-pixel zero-seam device-pixel rounding (`snap_pixel`, `span`, `round_box_cumulative`, `LayoutTree::round_tree_cumulative`).
 
 ///|
-/// Device-pixel rounding for layout boxes (`nsgo/internal/layout/compute.go`).
+/// Device-pixel rounding for layout boxes.
 ///
 /// Layout runs in points (`LayoutBox` Doubles). `snap_pixel` snaps each
 /// cumulative edge to 1/64th of a device pixel before rounding half-up (`+0.5`),

@@ -1,9 +1,7 @@
 /// - **Overlay**: higher-order — Scoped layout-animation transition bookkeeping (`LayoutScope`, `LayoutScopeBook`, `layout_scope_split_frames`).
 
 ///|
-/// Scoped layout-animation bookkeeping from
-/// `nsh:crates/core/src/core/layout_scope.rs`.
-/// MountItem batch rewrite stays TODO Core.
+/// Scoped layout-animation transition bookkeeping (`LayoutScope`, `LayoutScopeBook`).
 
 ///|
 /// A queued scope: animate frames moved by `key` (or own-only).

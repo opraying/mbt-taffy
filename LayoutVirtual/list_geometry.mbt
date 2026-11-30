@@ -1,8 +1,8 @@
 /// - **Overlay**: c-procedural — Virtualized list geometry helpers (header/body/footer blocks, column grids, inverted & RTL coordinate transforms).
 
 ///|
-/// Geometry helpers for [`ListState`] (natural / content coords, blocks,
-/// columns, padding). From `list.rs` Geometry section.
+/// Geometry helpers for [`ListState`] (natural/content coords, header/body/footer
+/// blocks, multi-column grids, and padding).
 
 ///|
 fn ListState::effective(self : ListState, i : Int32) -> Double {

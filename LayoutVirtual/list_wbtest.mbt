@@ -24,7 +24,7 @@ fn run_take_paced(
 }
 
 ///|
-/// Focused ports of `nsh:crates/core/src/core/list.rs` tests.
+/// Unit tests for `Fenwick`, `ListState` windowing, overscan, anchoring, and sticky pins.
 
 ///|
 fn list_fixture(

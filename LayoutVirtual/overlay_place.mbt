@@ -1,12 +1,8 @@
 /// - **Overlay**: c-procedural — Pure viewport-clamped flip/shift/cover overlay placement geometry (`overlay_place`, `overlay_place_fitted`, `overlay_cover_origin`).
 
 ///|
-/// Overlay placement math from `nsh:crates/core/src/overlay.rs`
-/// (`crate::overlay::{place, inset, …}`). Core sync/hint/tooltip stay stubbed
-/// in [`overlay_book.mbt`].
-///
-/// Named `OverlaySide` (not `Placement`) to avoid clashing with component
-/// slot [`Placement`].
+/// Viewport-clamped flip/shift/cover overlay placement math (`overlay_place`,
+/// `overlay_place_fitted`, `overlay_cover_origin`, `overlay_inset`).
 
 ///|
 /// What an overlay is placed against (`anchor`).
@@ -263,7 +259,7 @@ pub fn overlay_place_fitted(
 
 ///|
 /// Cover-mode origin: overlay start on anchor start; cover middle on anchor
-/// middle; clamped into `area` (`core/overlay.rs` covering branch).
+/// middle; clamped into `area`.
 pub fn overlay_cover_origin(
   anchor : @Layout.Rect,
   overlay_w~ : Double,

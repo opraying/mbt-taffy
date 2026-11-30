@@ -3,11 +3,18 @@
 ///|
 /// 1-indexed Binary Indexed Tree (Fenwick tree) over variable row extents
 /// supporting O(log N) prefix sums, point updates, and lower-bound offset search.
+#derive(Eq, Debug)
 pub(all) struct Fenwick {
   /// 1-indexed BIT storage; `tree.length() == len + 1`.
   tree : Array[Double]
   /// Current element count.
   len : Int32
+}
+
+///|
+/// Format `Fenwick` using its debug representation.
+pub impl Show for Fenwick with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
 }
 
 ///|

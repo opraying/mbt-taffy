@@ -94,7 +94,7 @@ test "sticky_compute_range with scroll-pad adjusted inputs" {
 }
 
 ///|
-test "sticky_mount_items emits StickyCells from layout ranges" {
+test "sticky_groups emits grouped sticky ranges from layout tree" {
   let tree = LayoutTree::new()
   let sticky = tree.new_leaf(
     LayoutStyle::default()

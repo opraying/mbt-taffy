@@ -1,8 +1,7 @@
 /// - **Overlay**: builder-values — Headless overlay state registry (`OverlayState`, `OverlayBook`, `OverlayTooltip`, `overlay_depth`).
 
 ///|
-/// Overlay bookkeeping from `nsh:crates/core/src/core/overlay.rs`.
-/// Sync/hint/tooltip/MountItem wiring is TODO Core.
+/// Headless overlay state registry (`OverlayState`, `OverlayBook`, `OverlayTooltip`).
 
 ///|
 /// Watch bits (`overlay::watch`).

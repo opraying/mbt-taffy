@@ -1,10 +1,8 @@
 /// - **Overlay**: raii-async — Headless virtualized list state machine (`ListState`) managing variable item heights, slot pools, and anchor tracking.
 
 ///|
-/// Virtualized list state from `nsh:crates/core/src/core/list.rs`.
-/// Pure bookkeeping: item sizes, offsets, render window and cell recycling.
-/// TODO(Core/Op/host): feed measurements / scroll reports; apply binds /
-/// spare cells / sticky ranges / spacer NodeId to the tree.
+/// Headless virtualized list state: item sizes, Fenwick row offsets, render
+/// window, cell recycling, sticky headers, and scroll anchoring.
 
 ///|
 pub(all) struct ListState {
