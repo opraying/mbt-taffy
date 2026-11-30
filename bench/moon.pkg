@@ -1,0 +1,10 @@
+import {
+  "opraying/layout/Layout",
+  "opraying/layout/LayoutVirtual",
+}
+
+options(
+  "is-main": true,
+)
+
+supported_targets = "native+js"

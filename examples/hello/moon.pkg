@@ -1,0 +1,8 @@
+import {
+  "opraying/layout/Layout",
+  "opraying/layout/LayoutVirtual",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "native+js"

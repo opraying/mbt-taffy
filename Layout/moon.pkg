@@ -1,0 +1,12 @@
+// Pure-MoonBit CSS layout engine (Flexbox, Grid, Block, Table, Out-of-Flow, Sticky, rounding, measurement).
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/math",
+}
+
+import {
+  "moonbitlang/core/double",
+} for "wbtest"
+
+supported_targets = "native+js"

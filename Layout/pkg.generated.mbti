@@ -1,0 +1,1181 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/layout/Layout"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const DEFAULT_BORDER_COLOR : UInt32 = 0x000000FF
+
+pub const MEASURED : Int32 = 8
+
+pub const OVERFLOW_EPSILON : Double = 0.5
+
+pub fn block_establishes_new_bfc(LayoutStyle) -> Bool
+
+pub fn compute_block_layout(LayoutTree, NodeId, LayoutInput, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
+
+pub fn compute_flexbox_layout(LayoutTree, NodeId, LayoutInput, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
+
+pub fn compute_grid_layout(LayoutTree, NodeId, LayoutInput) -> LayoutOutput
+
+pub fn compute_table_layout(LayoutTree, NodeId, LayoutInput, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
+
+pub fn compute_table_row_layout(LayoutTree, NodeId, LayoutInput, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
+
+pub fn containing_block_claims_accepts(ContainingBlockClaims, Position) -> Bool
+
+pub fn default_leaf_measure(LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput
+
+pub fn establishes_fixed_containing_block(LayoutStyle) -> Bool
+
+pub fn establishes_stacking_context(LayoutStyle) -> Bool
+
+pub fn flex_algo_constants(LayoutStyle, Double?, Double?) -> FlexAlgoConstants
+
+pub fn flex_align_flex_lines(ArrayView[FlexLine], FlexAlgoConstants) -> Unit
+
+pub fn flex_align_items_cross(ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants) -> Unit
+
+pub fn flex_apply_base_sizes(LayoutTree, ArrayView[FlexItem], FlexAlgoConstants, SizeSpace, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> Unit
+
+pub fn flex_available_definite(AvailableSpace) -> Double?
+
+pub fn flex_calculate_children_base_lines(LayoutTree, ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> Unit
+
+pub fn flex_clamp_size(Double?, Double?, Double?) -> Double?
+
+pub fn flex_collect_lines(ArrayView[FlexItem], Bool, Bool, AvailableSpace, Double) -> Array[FlexLine]
+
+pub fn flex_determine_available_space(Double?, Double?, SizeSpace, Double, Double) -> SizeSpace
+
+pub fn flex_determine_hypothetical_cross(LayoutTree, ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants, SizeSpace, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> Unit
+
+pub fn flex_determine_line_cross_sizes(ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants) -> Unit
+
+pub fn flex_determine_used_cross(LayoutTree, ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants) -> Unit
+
+pub fn flex_distribute_main_auto_margins(ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants) -> Unit
+
+pub fn flex_edges_sum_axes(Edges) -> (Double, Double)
+
+pub fn flex_generate_anonymous_items(LayoutTree, NodeId, FlexAlgoConstants) -> Array[FlexItem]
+
+pub fn flex_handle_align_content_stretch(ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants) -> Unit
+
+pub fn flex_max_outer_cross(ArrayView[FlexItem]) -> Double
+
+pub fn flex_participates_in_baseline_alignment(FlexItem, Bool) -> Bool
+
+pub fn flex_place_items(LayoutTree, ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants, Edges, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> Unit
+
+pub fn flex_refresh_targets_as_outer(ArrayView[FlexItem]) -> Unit
+
+pub fn flex_resolve_dimension(Dimension, Double?) -> Double?
+
+pub fn flex_resolve_flexible_lengths(ArrayView[FlexItem], FlexLine, Double?, Double, allow_shrink? : Bool) -> Unit
+
+pub fn flex_resolve_normal_alignment(AlignItems) -> AlignItems
+
+pub fn flex_styled_known_size(LayoutStyle, Double?, Double?) -> (Double?, Double?)
+
+pub fn flex_sum_axis_gaps(Double, Int32) -> Double
+
+pub fn flex_sum_line_cross(ArrayView[FlexLine], Double) -> Double
+
+pub fn flex_sum_outer_main(ArrayView[FlexItem], Double) -> Double
+
+pub fn flex_sum_outer_main_intrinsic(ArrayView[FlexItem], Double) -> Double
+
+pub fn grid_align_item_within_area(Double, Double, AlignItems, Double, Double, Double) -> Double
+
+pub fn grid_align_tracks(ArrayView[Double], Double, Double, Double, AlignContent) -> Array[Double]
+
+pub fn grid_align_tracks_with_sizes(ArrayView[Double], Double, Double, Double, AlignContent) -> (Array[Double], Array[Double])
+
+pub fn grid_available_definite(AvailableSpace) -> Double?
+
+pub fn grid_clamp_size(Double?, Double?, Double?) -> Double?
+
+pub fn grid_clamp_track_sizes(ArrayView[GridTrackSize], ArrayView[Double], Double?) -> Array[Double]
+
+pub fn grid_edges_sum_axes(Edges) -> (Double, Double)
+
+pub fn grid_outer_node_size(Double?, Double?, Double?, Double?, Double, Double) -> (Double?, Double?)
+
+pub fn grid_resolve_dimension(Dimension, Double?) -> Double?
+
+pub fn grid_styled_known_size(LayoutStyle, Double?, Double?) -> (Double?, Double?)
+
+pub fn grid_tracks_from_dimensions(ArrayView[Dimension]) -> Array[GridTrackSize]
+
+pub fn inline_start_x(Double, Double, Double, Double, Double, Bool) -> Double
+
+pub fn inset_length(Dimension) -> Double?
+
+pub fn inset_resolve(Dimension, Double?) -> Double?
+
+pub fn inset_to_sticky_edge(Dimension) -> StickyEdge
+
+pub fn layout_scope_ancestors(Int32, (Int32) -> Int32?, own_only~ : Bool) -> Array[Int32]
+
+pub fn layout_scope_moves(LayoutScope, Int32, (Int32) -> Int32?, ArrayView[Int32]) -> Bool
+
+pub fn layout_scope_split_frames(ArrayView[ScopedItem], ArrayView[LayoutScope], (Int32) -> Int32?, ArrayView[Int32], already_has_root_anim~ : Bool) -> Array[ScopedOut]
+
+pub fn layout_scope_wanted(ArrayView[LayoutScope], Int32, (Int32) -> Int32?, ArrayView[Int32]) -> Int32?
+
+pub fn layout_style_clips(LayoutStyle) -> Bool
+
+pub fn layout_style_containing_block_claims(LayoutStyle, Bool) -> ContainingBlockClaims
+
+pub fn layout_style_is_unstyled(LayoutStyle) -> Bool
+
+pub fn locate_caret(Point, Rect?) -> CaretLocated
+
+pub fn measure(FlexNode, Available) -> Unit
+
+pub fn measure_page_walk(ArrayView[MeasureWalkStep]) -> Point
+
+pub fn measure_with(FlexNode, Available, ((FlexNode, Double, Double) -> (Double, Double))?) -> Unit
+
+pub fn measurement_answer(Measurement?) -> MeasurementReport?
+
+pub fn measurement_valid(Rect) -> Bool
+
+pub fn oof_float_avoid_x(Double, Double, Double?, Double?) -> Double
+
+pub fn oof_relative_offset(InsetEdges, Double?, Double?) -> (Double, Double)
+
+pub fn oof_scaffold_place(OofPositioningArea, OofCandidate, InsetEdges, Edges, Double?, Double?) -> (Double, Double, Double, Double)
+
+pub fn oof_sticky_range(Int32, Bool, Double, InsetEdges, Double, Double, Double) -> ViewStickyRange?
+
+pub fn parse_grid_line_pair(String) -> (GridLine, GridLine)
+
+pub fn parse_grid_template_areas(String) -> Array[GridTemplateArea]
+
+pub fn parse_named_grid_tracks(String) -> (Array[GridTrackSize], Array[Array[String]])
+
+pub fn points_to_device_pixels(Double, Double) -> Int32
+
+pub fn resolve_horizontal_auto_margins(Double, Double, Double, Double, Bool, Bool) -> (Double, Double)
+
+pub fn round_box_cumulative(LayoutBox, Double, Double, Double) -> LayoutBox
+
+pub fn round_layout_box_to_device(LayoutBox, Double) -> LayoutBox
+
+pub fn round_points_to_device(Double, Double) -> Double
+
+pub fn same_snap(Double, Double, Double, Double, Double) -> Bool
+
+pub fn size_apply_aspect_ratio(Double?, Double?, Double?) -> (Double?, Double?)
+
+pub fn snap_pixel(Double, Double) -> Double
+
+pub fn span(Double, Double, Double) -> Double
+
+pub fn stack_paint_key(Int32, Int32) -> (Int32, Int32)
+
+pub fn stack_paint_key3(Int32, Int32, Int32) -> (Int32, Int32, Int32)
+
+pub fn stack_paint_layer(LayoutStyle, Bool, Bool) -> Int32
+
+pub fn stack_paint_order_walk(ArrayView[NodeId], (NodeId) -> LayoutStyle) -> Array[NodeId]
+
+pub fn stack_sort_siblings(ArrayView[NodeId], (NodeId) -> Int32) -> Array[NodeId]
+
+pub fn sticky_apply_scroll_pad(Double, Double, Double, Double, Double, Double, Double) -> (Double, Double, Double)
+
+pub fn sticky_compute_range(StickyRangeInput) -> ViewStickyRange?
+
+pub fn sticky_offset_in(ArrayView[Double]) -> Double?
+
+pub fn sticky_resolve_inset(StickyEdge, StickyEdge, Double, Bool) -> Double?
+
+pub fn style_content_size_stub(LayoutStyle, AvailableSpace, AvailableSpace) -> (Double?, Double?)
+
+pub fn style_sized_axes(LayoutStyle, Double?, Double?) -> (Double?, Double?)
+
+pub fn table_border_conflict(TableBorderPaint, TableBorderPaint) -> TableBorderPaint
+
+pub fn table_cell_paint_info(LayoutTree, NodeId) -> TableCellPaintInfo?
+
+pub fn table_stamp_cell_paint(LayoutTree, NodeId, Bool, TableBorderPaint, TableBorderPaint, TableBorderPaint, TableBorderPaint) -> Unit
+
+pub fn version() -> String
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AlignContent {
+  Stretch
+  FlexStart
+  FlexEnd
+  Center
+  SpaceBetween
+  SpaceAround
+  SpaceEvenly
+  Start
+  End
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AlignItems {
+  Stretch
+  FlexStart
+  FlexEnd
+  Center
+  Baseline
+  Normal
+}
+pub fn AlignItems::is_baseline(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Available {
+  width : Double
+  height : Double
+}
+pub fn Available::new(width~ : Double, height~ : Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AvailableSpace {
+  Definite(Double)
+  MinContent
+  MaxContent
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BorderCollapse {
+  Separate
+  Collapse
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BorderStyle {
+  BorderNone
+  BorderHidden
+  Dotted
+  Dashed
+  Solid
+  Double
+  Groove
+  Ridge
+  Inset
+  Outset
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CaptionSide {
+  Top
+  Bottom
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CaretLocated {
+  bounds_x : Double
+  bounds_y : Double
+  bounds_w : Double
+  bounds_h : Double
+  page_x : Double
+  page_y : Double
+  page_w : Double
+  page_h : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Clear {
+  ClearNone
+  ClearLeft
+  ClearRight
+  ClearBoth
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ClipRect {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+pub impl Show for ClipRect
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ContainingBlockClaims {
+  absolute : Bool
+  fixed : Bool
+}
+pub fn ContainingBlockClaims::absolute_and_fixed() -> Self
+pub fn ContainingBlockClaims::absolute_only() -> Self
+pub fn ContainingBlockClaims::none() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CssFloat {
+  FloatNone
+  FloatLeft
+  FloatRight
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DetailedLayoutInfo {
+  DetailedNone
+  TableCellPaint(TableCellPaintInfo)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Dimension {
+  Auto
+  Length(Double)
+  Percent(Double)
+  Fr(Double)
+}
+pub fn Dimension::auto() -> Self
+pub fn Dimension::fr(Double) -> Self
+pub fn Dimension::is_fixed_length(Self) -> Bool
+pub fn Dimension::length(Double) -> Self
+pub fn Dimension::percent(Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Edges {
+  top : Double
+  right : Double
+  bottom : Double
+  left : Double
+}
+pub fn Edges::all(Double) -> Self
+pub fn Edges::horizontal(Self) -> Double
+pub fn Edges::symmetric(horizontal~ : Double, vertical~ : Double) -> Self
+pub fn Edges::vertical(Self) -> Double
+pub fn Edges::zero() -> Self
+pub impl Show for Edges
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EmptyCells {
+  Show
+  Hide
+}
+
+#derive(@debug.Debug)
+pub(all) struct FlexAlgoConstants {
+  dir : FlexDirection
+  is_row : Bool
+  is_rtl : Bool
+  mut is_wrap : Bool
+  is_wrap_reverse : Bool
+  gap_main : Double
+  gap_cross : Double
+  justify_content : AlignContent
+  align_items : AlignItems
+  align_content : AlignContent
+  mut container_main : Double
+  mut container_cross : Double
+  mut inner_main : Double
+  mut inner_cross : Double
+  content_box_main : Double
+  content_box_cross : Double
+  mut has_definite_main : Bool
+  mut has_definite_cross : Bool
+  known_main_size_is_definite : Bool
+  mut min_main : Double?
+  mut max_main : Double?
+  is_scroll_main : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlexAlign {
+  Stretch
+  Start
+  Center
+  End
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlexDirection {
+  Row
+  Column
+}
+pub fn FlexDirection::is_row(Self) -> Bool
+
+#derive(@debug.Debug)
+pub(all) struct FlexItem {
+  node : NodeId
+  order : UInt32
+  mut flex_grow : Double
+  mut flex_shrink : Double
+  mut flex_basis : Double
+  mut inner_flex_basis : Double
+  mut flex_basis_is_definite : Bool
+  mut violation : Double
+  mut frozen : Bool
+  mut target_main : Double
+  mut target_cross : Double
+  mut outer_target_main : Double
+  mut offset_main : Double
+  mut offset_cross : Double
+  mut hypothetical_main : Double
+  mut hypothetical_cross : Double
+  mut hypothetical_outer_main : Double
+  mut resolved_minimum_main : Double
+  mut max_main : Double?
+  mut align_self : AlignItems
+  mut margin_main_start : Double
+  mut margin_main_end : Double
+  mut margin_cross_start : Double
+  mut margin_cross_end : Double
+  mut margin_main_start_auto : Bool
+  mut margin_main_end_auto : Bool
+  mut margin_cross_start_auto : Bool
+  mut margin_cross_end_auto : Bool
+  mut baseline : Double
+  mut first_baseline : Double?
+  mut overflow_main : LayoutOverflow
+}
+pub fn FlexItem::margin_main_sum(Self) -> Double
+pub fn FlexItem::new(NodeId, order~ : UInt32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlexJustify {
+  Start
+  Center
+  End
+  SpaceBetween
+}
+
+#derive(@debug.Debug)
+pub(all) struct FlexLine {
+  start : Int32
+  count : Int32
+  mut cross_size : Double
+  mut offset_cross : Double
+}
+pub fn FlexLine::new(start~ : Int32, count~ : Int32) -> Self
+
+#derive(@debug.Debug)
+pub(all) struct FlexNode {
+  id : Int32
+  flags : NodeFlags
+  text : String
+  style : FlexStyle
+  children : Array[FlexNode]
+  mut frame : Rect
+}
+pub fn FlexNode::branch(id~ : Int32, flags? : NodeFlags, style~ : FlexStyle, children~ : ArrayView[Self]) -> Self
+pub fn FlexNode::for_each(Self, (Self) -> Unit) -> Unit
+pub fn FlexNode::leaf(id~ : Int32, flags? : NodeFlags, style~ : FlexStyle, text~ : String) -> Self
+
+#derive(@debug.Debug)
+pub(all) struct FlexStyle {
+  direction : FlexDirection
+  gap : Double
+  padding : Edges
+  margin : Edges
+  width : Double?
+  height : Double?
+  min_width : Double?
+  max_width : Double?
+  min_height : Double?
+  max_height : Double?
+  flex_grow : Double
+  flex_shrink : Double
+  align_items : FlexAlign
+  justify_content : FlexJustify
+}
+pub fn FlexStyle::column() -> Self
+pub fn FlexStyle::row() -> Self
+pub fn FlexStyle::with_align_items(Self, FlexAlign) -> Self
+pub fn FlexStyle::with_gap(Self, Double) -> Self
+pub fn FlexStyle::with_grow(Self, Double) -> Self
+pub fn FlexStyle::with_height(Self, Double) -> Self
+pub fn FlexStyle::with_justify_content(Self, FlexJustify) -> Self
+pub fn FlexStyle::with_margin(Self, Edges) -> Self
+pub fn FlexStyle::with_max_height(Self, Double) -> Self
+pub fn FlexStyle::with_max_width(Self, Double) -> Self
+pub fn FlexStyle::with_min_height(Self, Double) -> Self
+pub fn FlexStyle::with_min_width(Self, Double) -> Self
+pub fn FlexStyle::with_padding(Self, Edges) -> Self
+pub fn FlexStyle::with_shrink(Self, Double) -> Self
+pub fn FlexStyle::with_size(Self, width~ : Double, height~ : Double) -> Self
+pub fn FlexStyle::with_width(Self, Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlexWrap {
+  NoWrap
+  Wrap
+  WrapReverse
+}
+pub fn FlexWrap::is_wrap(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GridAutoFlow {
+  Row
+  Column
+  RowDense
+  ColumnDense
+}
+pub fn GridAutoFlow::is_column(Self) -> Bool
+pub fn GridAutoFlow::is_dense(Self) -> Bool
+pub fn GridAutoFlow::parse(String) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GridLine {
+  GridLineAuto
+  GridLineIndex(Int32)
+  GridLineSpan(Int32)
+  GridLineNamed(String, Int32)
+}
+pub fn GridLine::auto() -> Self
+pub fn GridLine::line(Int32) -> Self
+pub fn GridLine::named(String, occurrence? : Int32) -> Self
+pub fn GridLine::parse(String) -> Self
+pub fn GridLine::span(Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GridTemplateArea {
+  name : String
+  row_start : Int32
+  row_end : Int32
+  column_start : Int32
+  column_end : Int32
+}
+pub fn GridTemplateArea::new(name~ : String, row_start~ : Int32, row_end~ : Int32, column_start~ : Int32, column_end~ : Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum GridTrackSize {
+  Simple(Dimension)
+  MinMax(Dimension, Dimension)
+}
+pub fn GridTrackSize::auto() -> Self
+pub fn GridTrackSize::fr(Double) -> Self
+pub fn GridTrackSize::from_dimension(Dimension) -> Self
+pub fn GridTrackSize::length(Double) -> Self
+pub fn GridTrackSize::minmax(Dimension, Dimension) -> Self
+pub fn GridTrackSize::percent(Double) -> Self
+pub fn GridTrackSize::simple(Dimension) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct InsetEdges {
+  top : Dimension
+  right : Dimension
+  bottom : Dimension
+  left : Dimension
+}
+pub fn InsetEdges::auto() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutBox {
+  order : UInt32
+  z_index : Int32
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+  clip : ClipRect?
+}
+pub fn LayoutBox::new() -> Self
+pub fn LayoutBox::round_to_device_pixels(Self, Double) -> Self
+pub fn LayoutBox::with_order(UInt32) -> Self
+pub impl Show for LayoutBox
+
+pub(all) struct LayoutCache {
+  mut entries : Array[(LayoutInput, LayoutOutput)]
+}
+pub fn LayoutCache::clear(Self) -> Unit
+pub fn LayoutCache::get(Self, LayoutInput) -> LayoutOutput?
+pub fn LayoutCache::is_empty(Self) -> Bool
+pub fn LayoutCache::new() -> Self
+pub fn LayoutCache::store(Self, LayoutInput, LayoutOutput) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LayoutDisplay {
+  DisplayNone
+  Flex
+  Block
+  Grid
+  FlowRoot
+  Table
+  TableRow
+  TableCell
+  TableCaption
+  TableHeaderGroup
+  TableRowGroup
+  TableFooterGroup
+  TableColumn
+  TableColumnGroup
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutInput {
+  run_mode : RunMode
+  available : SizeSpace
+  known_width : Double?
+  known_height : Double?
+}
+pub fn LayoutInput::compute_size(SizeSpace) -> Self
+pub fn LayoutInput::hidden() -> Self
+pub fn LayoutInput::perform_layout(SizeSpace) -> Self
+pub fn LayoutInput::perform_layout_known(SizeSpace, Double?, Double?) -> Self
+
+pub(all) struct LayoutNode {
+  mut style : LayoutStyle
+  mut parent : NodeId?
+  mut children : Array[NodeId]
+  mut cache : LayoutCache
+  mut unrounded : LayoutBox
+  mut detailed : DetailedLayoutInfo
+  mut context : LeafContext?
+  mut tag : UInt32?
+  mut last : (LayoutInput, LayoutOutput)?
+  mut queued : Bool
+  mut holder : Bool
+  mut unstyled : Bool
+  mut stale : Bool
+  mut measured : Array[(LayoutInput, LayoutOutput)]?
+  mut overflow : Rect?
+  mut hoisted : Array[NodeId]
+  mut sticky_range : ViewStickyRange?
+  mut scrollport : ScrollPortInfo?
+  mut flags : NodeFlags
+  mut paint_order : Array[NodeId]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutOutput {
+  width : Double
+  height : Double
+  first_baseline : Double?
+  oof_candidates : Array[OofCandidate]
+}
+pub fn LayoutOutput::hidden() -> Self
+pub fn LayoutOutput::new(width~ : Double, height~ : Double) -> Self
+pub fn LayoutOutput::with_baseline(width~ : Double, height~ : Double, Double?) -> Self
+pub fn LayoutOutput::with_first_baseline(Self, Double?) -> Self
+pub fn LayoutOutput::with_oof(Self, ArrayView[OofCandidate]) -> Self
+pub fn LayoutOutput::zero() -> Self
+pub impl Show for LayoutOutput
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LayoutOverflow {
+  Visible
+  Hidden
+  Clip
+  Scroll
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutScope {
+  key : Int32
+  ancestors : Array[Int32]
+  transition : Int32
+  own_only : Bool
+}
+
+pub(all) struct LayoutScopeBook {
+  mut scoped : Array[(Int32, Int32, Bool)]
+  mut resized : Array[Int32]
+}
+pub fn LayoutScopeBook::new() -> Self
+pub fn LayoutScopeBook::note_resized(Self, Int32, resized~ : Bool) -> Unit
+pub fn LayoutScopeBook::scope_frame(Self, Int32, Int32) -> Unit
+pub fn LayoutScopeBook::scope_layout(Self, Int32, Int32) -> Unit
+pub fn LayoutScopeBook::take_scopes(Self, (Int32) -> Int32?, (Int32) -> Int32?) -> (Array[LayoutScope], Array[Int32])
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LayoutStyle {
+  display : LayoutDisplay
+  flex_direction : FlexDirection
+  flex_wrap : FlexWrap
+  writing_direction : WritingDirection
+  writing_mode : WritingMode
+  flex_grow : Double
+  flex_shrink : Double
+  flex_basis : Dimension
+  width : Dimension
+  height : Dimension
+  min_width : Dimension
+  min_height : Dimension
+  max_width : Dimension
+  max_height : Dimension
+  padding : Edges
+  margin : Edges
+  gap : Double
+  row_gap : Double
+  column_gap : Double
+  justify_content : AlignContent
+  align_items : AlignItems
+  align_content : AlignContent
+  align_self : AlignItems?
+  css_float : CssFloat
+  clear : Clear
+  grid_template_columns : Array[GridTrackSize]
+  grid_template_rows : Array[GridTrackSize]
+  grid_template_areas : Array[GridTemplateArea]
+  grid_template_column_names : Array[Array[String]]
+  grid_template_row_names : Array[Array[String]]
+  grid_auto_flow : GridAutoFlow
+  grid_column_start : GridLine
+  grid_column_end : GridLine
+  grid_row_start : GridLine
+  grid_row_end : GridLine
+  grid_area : String?
+  position : Position
+  inset : InsetEdges
+  z_index : Int32
+  opacity : Double
+  has_transform : Bool
+  has_filter : Bool
+  overflow_x : LayoutOverflow
+  overflow_y : LayoutOverflow
+  aspect_ratio : Double?
+  intrinsic_width : Double?
+  intrinsic_height : Double?
+  margin_auto : MarginAutos
+  scroll_padding : Edges
+  scroll_margin : Edges
+  border_collapse : BorderCollapse
+  border : Edges
+  colspan : Int32
+  rowspan : Int32
+  caption_side : CaptionSide
+  vertical_align : VerticalAlign
+  table_layout : TableLayout
+  empty_cells : EmptyCells
+  visibility : Visibility
+  border_style : BorderStyle
+  border_color : UInt32
+}
+pub fn LayoutStyle::default() -> Self
+pub fn LayoutStyle::fixed(Double, Double) -> Self
+pub fn LayoutStyle::flex_column() -> Self
+pub fn LayoutStyle::flex_row() -> Self
+pub fn LayoutStyle::from_flex(FlexStyle) -> Self
+pub fn LayoutStyle::unstyled_layout() -> Self
+pub fn LayoutStyle::with_align_content(Self, AlignContent) -> Self
+pub fn LayoutStyle::with_align_items(Self, AlignItems) -> Self
+pub fn LayoutStyle::with_align_self(Self, AlignItems?) -> Self
+pub fn LayoutStyle::with_aspect_ratio(Self, Double?) -> Self
+pub fn LayoutStyle::with_border(Self, Edges) -> Self
+pub fn LayoutStyle::with_border_collapse(Self, BorderCollapse) -> Self
+pub fn LayoutStyle::with_border_color(Self, UInt32) -> Self
+pub fn LayoutStyle::with_border_style(Self, BorderStyle) -> Self
+pub fn LayoutStyle::with_caption_side(Self, CaptionSide) -> Self
+pub fn LayoutStyle::with_clear(Self, Clear) -> Self
+pub fn LayoutStyle::with_colspan(Self, Int32) -> Self
+pub fn LayoutStyle::with_column_gap(Self, Double) -> Self
+pub fn LayoutStyle::with_display(Self, LayoutDisplay) -> Self
+pub fn LayoutStyle::with_empty_cells(Self, EmptyCells) -> Self
+pub fn LayoutStyle::with_flex_direction(Self, FlexDirection) -> Self
+pub fn LayoutStyle::with_float(Self, CssFloat) -> Self
+pub fn LayoutStyle::with_gap(Self, Double) -> Self
+pub fn LayoutStyle::with_grid_area(Self, String?) -> Self
+pub fn LayoutStyle::with_grid_auto_flow(Self, GridAutoFlow) -> Self
+pub fn LayoutStyle::with_grid_column_line(Self, GridLine, GridLine) -> Self
+pub fn LayoutStyle::with_grid_row_line(Self, GridLine, GridLine) -> Self
+pub fn LayoutStyle::with_grid_template_areas(Self, ArrayView[GridTemplateArea]) -> Self
+pub fn LayoutStyle::with_grid_template_areas_css(Self, String) -> Self
+pub fn LayoutStyle::with_grid_template_column_names(Self, ArrayView[Array[String]]) -> Self
+pub fn LayoutStyle::with_grid_template_columns(Self, ArrayView[Dimension]) -> Self
+pub fn LayoutStyle::with_grid_template_row_names(Self, ArrayView[Array[String]]) -> Self
+pub fn LayoutStyle::with_grid_template_rows(Self, ArrayView[Dimension]) -> Self
+pub fn LayoutStyle::with_grid_tracks_columns(Self, ArrayView[GridTrackSize]) -> Self
+pub fn LayoutStyle::with_grid_tracks_rows(Self, ArrayView[GridTrackSize]) -> Self
+pub fn LayoutStyle::with_grow(Self, Double) -> Self
+pub fn LayoutStyle::with_has_filter(Self, Bool) -> Self
+pub fn LayoutStyle::with_has_transform(Self, Bool) -> Self
+pub fn LayoutStyle::with_inset(Self, InsetEdges) -> Self
+pub fn LayoutStyle::with_intrinsic_size(Self, width~ : Double?, height~ : Double?) -> Self
+pub fn LayoutStyle::with_justify_content(Self, AlignContent) -> Self
+pub fn LayoutStyle::with_margin(Self, Edges) -> Self
+pub fn LayoutStyle::with_margin_auto(Self, MarginAutos) -> Self
+pub fn LayoutStyle::with_min_height(Self, Dimension) -> Self
+pub fn LayoutStyle::with_min_width(Self, Dimension) -> Self
+pub fn LayoutStyle::with_named_grid_template_columns_css(Self, String) -> Self
+pub fn LayoutStyle::with_named_grid_template_rows_css(Self, String) -> Self
+pub fn LayoutStyle::with_opacity(Self, Double) -> Self
+pub fn LayoutStyle::with_overflow(Self, LayoutOverflow, LayoutOverflow) -> Self
+pub fn LayoutStyle::with_padding(Self, Edges) -> Self
+pub fn LayoutStyle::with_position(Self, Position) -> Self
+pub fn LayoutStyle::with_row_gap(Self, Double) -> Self
+pub fn LayoutStyle::with_rowspan(Self, Int32) -> Self
+pub fn LayoutStyle::with_scroll_margin(Self, Edges) -> Self
+pub fn LayoutStyle::with_scroll_padding(Self, Edges) -> Self
+pub fn LayoutStyle::with_shrink(Self, Double) -> Self
+pub fn LayoutStyle::with_size(Self, width~ : Double, height~ : Double) -> Self
+pub fn LayoutStyle::with_table_layout(Self, TableLayout) -> Self
+pub fn LayoutStyle::with_vertical_align(Self, VerticalAlign) -> Self
+pub fn LayoutStyle::with_visibility(Self, Visibility) -> Self
+pub fn LayoutStyle::with_wrap(Self, FlexWrap) -> Self
+pub fn LayoutStyle::with_writing_direction(Self, WritingDirection) -> Self
+pub fn LayoutStyle::with_writing_mode(Self, WritingMode) -> Self
+pub fn LayoutStyle::with_z_index(Self, Int32) -> Self
+
+pub(all) struct LayoutTree {
+  mut nodes : Array[LayoutNode?]
+  mut free : Array[Int32]
+  mut dirty_boundaries : Array[NodeId]
+  mut compute_count : Int32
+}
+pub fn LayoutTree::add_child(Self, NodeId, NodeId) -> Unit
+pub fn LayoutTree::cache_clear(Self, NodeId) -> Unit
+pub fn LayoutTree::cache_get(Self, NodeId, LayoutInput) -> LayoutOutput?
+pub fn LayoutTree::cache_store(Self, NodeId, LayoutInput, LayoutOutput) -> Unit
+pub fn LayoutTree::child_count(Self, NodeId) -> Int32
+pub fn LayoutTree::children(Self, NodeId) -> Array[NodeId]
+pub fn LayoutTree::clear_hoisted(Self, NodeId) -> Unit
+pub fn LayoutTree::clear_scrollport(Self, NodeId) -> Unit
+pub fn LayoutTree::compute_child_layout(Self, NodeId, LayoutInput, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
+pub fn LayoutTree::compute_count(Self) -> Int32
+pub fn LayoutTree::compute_layout_then_measure(Self, NodeId, NodeId, SizeSpace, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> Measurement?
+pub fn LayoutTree::compute_layout_with_measure(Self, NodeId, SizeSpace, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
+pub fn LayoutTree::compute_sticky_range(Self, NodeId) -> ViewStickyRange?
+pub fn LayoutTree::detailed(Self, NodeId) -> DetailedLayoutInfo
+pub fn LayoutTree::dirty(Self, NodeId) -> Bool
+pub fn LayoutTree::dirty_boundary_count(Self) -> Int32
+pub fn LayoutTree::emitted(Self, NodeId) -> Unit
+pub fn LayoutTree::flags(Self, NodeId) -> NodeFlags
+pub fn LayoutTree::get_child_id(Self, NodeId, Int32) -> NodeId
+pub fn LayoutTree::get_node_context(Self, NodeId) -> LeafContext?
+pub fn LayoutTree::hoisted(Self, NodeId) -> Array[NodeId]
+pub fn LayoutTree::in_tree(Self, NodeId, NodeId) -> Bool
+pub fn LayoutTree::insert_child_at_index(Self, NodeId, Int32, NodeId) -> Unit
+pub fn LayoutTree::is_holder(Self, NodeId) -> Bool
+pub fn LayoutTree::laid_out(Self, NodeId) -> NodeId
+pub fn LayoutTree::mark_content_dirty(Self, NodeId, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> Bool
+pub fn LayoutTree::mark_dirty(Self, NodeId) -> Unit
+pub fn LayoutTree::mark_stale(Self, NodeId) -> Unit
+pub fn LayoutTree::measure(Self, NodeId, root~ : NodeId) -> Measurement?
+pub fn LayoutTree::measures_as_before(Self, NodeId, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> Bool
+pub fn LayoutTree::new() -> Self
+pub fn LayoutTree::new_leaf(Self, LayoutStyle) -> NodeId
+pub fn LayoutTree::new_leaf_with_context(Self, LayoutStyle, LeafContext) -> NodeId
+pub fn LayoutTree::new_with_children(Self, LayoutStyle, ArrayView[NodeId]) -> NodeId
+pub fn LayoutTree::overflow(Self, NodeId) -> Rect?
+pub fn LayoutTree::paint_order(Self, NodeId) -> Array[NodeId]
+pub fn LayoutTree::parent(Self, NodeId) -> NodeId?
+pub fn LayoutTree::refresh_paint_order(Self, NodeId) -> Unit
+pub fn LayoutTree::refresh_sticky_range(Self, NodeId) -> Unit
+pub fn LayoutTree::relayout_boundaries(Self, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> Array[UInt32]
+pub fn LayoutTree::remove(Self, NodeId) -> Unit
+pub fn LayoutTree::remove_child(Self, NodeId, NodeId) -> Unit
+pub fn LayoutTree::reset_compute_count(Self) -> Unit
+pub fn LayoutTree::round_tree_cumulative(Self, NodeId, Double) -> Map[NodeId, LayoutBox]
+pub fn LayoutTree::scrollport(Self, NodeId) -> ScrollPortInfo?
+pub fn LayoutTree::set_children(Self, NodeId, ArrayView[NodeId]) -> Unit
+pub fn LayoutTree::set_detailed(Self, NodeId, DetailedLayoutInfo) -> Unit
+pub fn LayoutTree::set_flags(Self, NodeId, NodeFlags) -> Unit
+pub fn LayoutTree::set_hoisted(Self, NodeId, ArrayView[NodeId]) -> Unit
+pub fn LayoutTree::set_holder(Self, NodeId) -> Unit
+pub fn LayoutTree::set_node_context(Self, NodeId, LeafContext?) -> Unit
+pub fn LayoutTree::set_scrollport(Self, NodeId, Bool) -> Unit
+pub fn LayoutTree::set_sticky_range(Self, NodeId, ViewStickyRange?) -> Unit
+pub fn LayoutTree::set_style(Self, NodeId, LayoutStyle) -> Unit
+pub fn LayoutTree::set_tag(Self, NodeId, UInt32) -> Unit
+pub fn LayoutTree::set_unrounded_layout(Self, NodeId, LayoutBox) -> Unit
+pub fn LayoutTree::stale(Self, NodeId) -> Bool
+pub fn LayoutTree::sticky_groups(Self) -> Array[StickyGroup]
+pub fn LayoutTree::sticky_offset_in_tree(Self, NodeId, NodeId, Bool) -> Double?
+pub fn LayoutTree::sticky_parent_bound(Self, NodeId, NodeId, Bool) -> Double?
+pub fn LayoutTree::sticky_range(Self, NodeId) -> ViewStickyRange?
+pub fn LayoutTree::sticky_scroller(Self, NodeId) -> (NodeId, Bool)?
+pub fn LayoutTree::style(Self, NodeId) -> LayoutStyle
+pub fn LayoutTree::unrounded_layout(Self, NodeId) -> LayoutBox
+pub fn LayoutTree::update_context_only(Self, NodeId, LeafContext?) -> Unit
+pub fn LayoutTree::update_overflow(Self, NodeId, root~ : NodeId, clips~ : Bool) -> Bool
+pub fn LayoutTree::with_capacity(Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LeafContext {
+  text : String
+}
+pub fn LeafContext::new(text~ : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MarginAutos {
+  left : Bool
+  right : Bool
+  top : Bool
+  bottom : Bool
+}
+pub fn MarginAutos::none() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MeasureWalkStep {
+  origin_x : Double
+  origin_y : Double
+  valid : Bool
+  breaks_page : Bool
+  scroll_zoom : Double?
+  scroll_ox : Double
+  scroll_oy : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Measurement {
+  frame : Rect
+  page : Point
+}
+pub fn Measurement::new(frame~ : Rect, page~ : Point) -> Self
+pub fn Measurement::to_report(Self) -> MeasurementReport
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MeasurementReport {
+  origin_x : Double
+  origin_y : Double
+  width : Double
+  height : Double
+  page_x : Double
+  page_y : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NodeFlags {
+  is_scrollport : Bool
+  breaks_page_walk : Bool
+}
+pub fn NodeFlags::default() -> Self
+pub fn NodeFlags::page_boundary() -> Self
+pub fn NodeFlags::scrollport() -> Self
+pub impl Show for NodeFlags
+
+#derive(Compare, Eq, Hash, @debug.Debug)
+pub(all) struct NodeId {
+  index : Int32
+}
+pub fn NodeId::from_index(Int32) -> Self
+pub fn NodeId::key(Self) -> Int32
+pub impl Show for NodeId
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OofCandidate {
+  node : NodeId
+  position : Position
+  static_x : Double
+  static_y : Double
+  avoid_left : Double?
+  avoid_right : Double?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OofPositioningArea {
+  width : Double
+  height : Double
+  offset_x : Double
+  offset_y : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Point {
+  x : Double
+  y : Double
+}
+pub fn Point::add(Self, Self) -> Self
+pub fn Point::dot(Self, Self) -> Double
+pub fn Point::length(Self) -> Double
+pub fn Point::max(Self, Self) -> Self
+pub fn Point::min(Self, Self) -> Self
+pub fn Point::neg(Self) -> Self
+pub fn Point::new(x~ : Double, y~ : Double) -> Self
+pub fn Point::scale(Self, Double) -> Self
+pub fn Point::splat(Double) -> Self
+pub fn Point::sub(Self, Self) -> Self
+pub fn Point::zero() -> Self
+pub impl Show for Point
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Position {
+  Relative
+  Absolute
+  Fixed
+  Sticky
+}
+pub fn Position::is_out_of_flow(Self) -> Bool
+pub fn Position::is_relative(Self) -> Bool
+pub fn Position::is_sticky(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Rect {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+pub fn Rect::bottom(Self) -> Double
+pub fn Rect::contains(Self, Point) -> Bool
+pub fn Rect::from_origin_size(origin~ : Point, size~ : Size) -> Self
+pub fn Rect::height(Self) -> Double
+pub fn Rect::inset(Self, dx~ : Double, dy~ : Double) -> Self
+pub fn Rect::intersect(Self, Self) -> Self
+pub fn Rect::is_empty(Self) -> Bool
+pub fn Rect::left(Self) -> Double
+pub fn Rect::new(x~ : Double, y~ : Double, w~ : Double, h~ : Double) -> Self
+pub fn Rect::origin(Self) -> Point
+pub fn Rect::right(Self) -> Double
+pub fn Rect::size(Self) -> Size
+pub fn Rect::top(Self) -> Double
+pub fn Rect::translate(Self, Point) -> Self
+pub fn Rect::union(Self, Self) -> Self
+pub fn Rect::width(Self) -> Double
+pub fn Rect::zero() -> Self
+pub impl Show for Rect
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RunMode {
+  PerformLayout
+  ComputeSize
+  PerformHiddenLayout
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScopedItem {
+  ScopedFrame(Int32)
+  ScopedOther
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScopedOut {
+  ScopedLead(Int32?)
+  ScopedKeep(ScopedItem)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ScrollPortInfo {
+  horizontal : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Size {
+  width : Double
+  height : Double
+}
+pub fn Size::new(width~ : Double, height~ : Double) -> Self
+pub fn Size::splat(Double) -> Self
+pub fn Size::zero() -> Self
+pub impl Show for Size
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SizeSpace {
+  width : AvailableSpace
+  height : AvailableSpace
+}
+pub fn SizeSpace::definite(width~ : Double, height~ : Double) -> Self
+
+pub(all) struct StickyBook {
+  mut nodes : Array[Int32]
+  mut changed : Bool
+  mut scrollers : Array[Int32]
+  mut warned_inset : Bool
+  mut warned_axis : Bool
+}
+pub fn StickyBook::new() -> Self
+pub fn StickyBook::set_sticky(Self, Int32, Bool) -> Unit
+pub fn StickyBook::take_changed(Self, Bool) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StickyEdge {
+  StickyLength(Double)
+  StickyPercent(Double)
+  StickyAuto
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StickyGroup {
+  scroller : Int32
+  cells : Array[ViewStickyRange]
+}
+pub impl Show for StickyGroup
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StickyInsets {
+  top : StickyEdge
+  right : StickyEdge
+  bottom : StickyEdge
+  left : StickyEdge
+}
+pub fn StickyInsets::top_left(top~ : StickyEdge, left~ : StickyEdge) -> Self
+
+pub(all) struct StickyRangeInput {
+  cell : Int32
+  horizontal : Bool
+  viewport_main : Double
+  lead : StickyEdge
+  trail : StickyEdge
+  at : Double
+  size_main : Double
+  bound : Double
+  anim_offset : Int32?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TableBorderPaint {
+  width : Double
+  style : BorderStyle
+  color : UInt32
+}
+pub fn TableBorderPaint::from_style(Double, BorderStyle, UInt32) -> Self
+pub fn TableBorderPaint::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TableCellPaintInfo {
+  suppress_chrome : Bool
+  border_top : TableBorderPaint
+  border_right : TableBorderPaint
+  border_bottom : TableBorderPaint
+  border_left : TableBorderPaint
+}
+pub fn TableCellPaintInfo::default() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TableColHintKind {
+  ColAuto
+  ColLength
+  ColPercent
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TableLayout {
+  TableAuto
+  TableFixed
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum VerticalAlign {
+  Top
+  Middle
+  Bottom
+  Baseline
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ViewStickyRange {
+  cell : Int32
+  start : Double
+  end : Double
+  offset : Int32?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Visibility {
+  Visible
+  Hidden
+  Collapse
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WritingDirection {
+  Ltr
+  Rtl
+}
+pub fn WritingDirection::is_rtl(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WritingMode {
+  HorizontalTb
+  VerticalRl
+  VerticalLr
+}
+pub fn WritingMode::is_horizontal(Self) -> Bool
+
+// Type aliases
+
+// Traits
