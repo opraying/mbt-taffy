@@ -46,7 +46,12 @@ test "compute_flexbox empty with definite style" {
     ),
     @Layout.default_leaf_measure,
   )
-  assert_eq(out, @Layout.LayoutOutput::new(width=120.0, height=40.0))
+  assert_eq(
+    out,
+    @Layout.LayoutOutput::new(width=120.0, height=40.0).with_overflow_rect(
+      0.0, 0.0, 0.0, 0.0, 120.0, 40.0,
+    ),
+  )
 }
 
 ///|
@@ -57,12 +62,9 @@ test "compute_flexbox ComputeSize short-circuit" {
   let out = @Layout.compute_flexbox_layout(
     tree,
     root,
-    {
-      run_mode: @Layout.ComputeSize,
-      available: @Layout.SizeSpace::definite(width=100.0, height=100.0),
-      known_width: None,
-      known_height: None,
-    },
+    @Layout.LayoutInput::compute_size(
+      @Layout.SizeSpace::definite(width=100.0, height=100.0),
+    ),
     @Layout.default_leaf_measure,
   )
   assert_eq(out, @Layout.LayoutOutput::new(width=50.0, height=25.0))

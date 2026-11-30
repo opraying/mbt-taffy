@@ -59,6 +59,9 @@ pub fn flex_apply_base_sizes(
       style.border.vertical()
     }
     let pb_main = pad_main + border_main
+    let (adj_w, adj_h) = style_box_sizing_adjustment(style)
+    let adj_main = if constants.is_row { adj_w } else { adj_h }
+    let adj_cross = if constants.is_row { adj_h } else { adj_w }
     let (size_w2, size_h2) = if constants.is_row {
       flex_styled_known_size(
         style,
@@ -82,69 +85,127 @@ pub fn flex_apply_base_sizes(
     }
     let main_from_size = if constants.is_row { size_w2 } else { size_h2 }
     let cross_from_size = if constants.is_row { size_h2 } else { size_w2 }
-    let resolved_basis = flex_resolve_dimension(style.flex_basis, percent_main)
-    let (basis0, definite) = match resolved_basis {
-      Some(v) => (v, true)
-      None =>
-        match main_from_size {
+    let resolved_basis = match
+      flex_resolve_dimension(style.flex_basis, percent_main) {
+      Some(v) => Some(v + adj_main)
+      None => None
+    }
+    let main_stretch_size : Double? = match percent_main {
+      Some(pm) => {
+        let s = pm - item.margin_main_sum()
+        Some(if s > 0.0 { s } else { 0.0 })
+      }
+      None => None
+    }
+    let main_dim_style = if constants.is_row {
+      style.width
+    } else {
+      style.height
+    }
+    let kw_res : SizingKeywordResolution? = if style.flex_basis.is_sizing_keyword() {
+      resolve_sizing_keyword(style.flex_basis, main_stretch_size, percent_main)
+    } else if style.flex_basis == Auto &&
+      resolved_basis is None &&
+      main_from_size is None &&
+      main_dim_style.is_sizing_keyword() {
+      resolve_sizing_keyword(main_dim_style, main_stretch_size, percent_main)
+    } else {
+      None
+    }
+    let (basis0, definite) = match kw_res {
+      Some(Exact(v)) => (v, true)
+      _ =>
+        match resolved_basis {
           Some(v) => (v, true)
-          None => {
-            // A definite available size still caps content measurement when
-            // this container's own size is auto, so a paragraph wraps to the
-            // parent instead of reporting its one-line max-content.
-            let offered_main = if constants.is_row {
-              available.width
-            } else {
-              available.height
+          None =>
+            match main_from_size {
+              Some(v) => (v, true)
+              None =>
+                // CSS Flexbox §9.2 Case B: aspect-ratio + definite cross size transfers to flex base size.
+                match (style.aspect_ratio, cross_from_size) {
+                  (Some(ratio), Some(c_sz)) if ratio > 0.0 => {
+                    let derived = if constants.is_row {
+                      c_sz * ratio
+                    } else {
+                      c_sz / ratio
+                    }
+                    (derived, true)
+                  }
+                  _ => {
+                    let offered_main = if constants.is_row {
+                      available.width
+                    } else {
+                      available.height
+                    }
+                    let offered_cross = if constants.is_row {
+                      available.height
+                    } else {
+                      available.width
+                    }
+                    let avail_main : AvailableSpace = match kw_res {
+                      Some(Measure(avs)) => avs
+                      _ =>
+                        if constants.is_scroll_main {
+                          MaxContent
+                        } else if constants.has_definite_main {
+                          Definite(constants.inner_main)
+                        } else {
+                          offered_main
+                        }
+                    }
+                    let avail_cross : AvailableSpace = if constants.has_definite_cross {
+                      Definite(constants.inner_cross)
+                    } else {
+                      offered_cross
+                    }
+                    let child_avail : SizeSpace = if constants.is_row {
+                      { width: avail_main, height: avail_cross, }
+                    } else {
+                      { width: avail_cross, height: avail_main, }
+                    }
+                    let measured = tree.compute_child_layout(
+                      item.node,
+                      LayoutInput::compute_size_axis(
+                        child_avail,
+                        if constants.is_row {
+                          Horizontal
+                        } else {
+                          Vertical
+                        },
+                        known_width=if constants.is_row {
+                          None
+                        } else {
+                          cross_from_size
+                        },
+                        known_height=if constants.is_row {
+                          cross_from_size
+                        } else {
+                          None
+                        },
+                      ),
+                      measure,
+                    )
+                    item.first_baseline = measured.first_baseline
+                    let mut m = if constants.is_row {
+                      measured.width
+                    } else {
+                      measured.height
+                    }
+                    let item_ov = if constants.is_row {
+                      style.overflow_x
+                    } else {
+                      style.overflow_y
+                    }
+                    if item_ov == LayoutOverflow::Scroll {
+                      match avail_main {
+                        Definite(limit) => if m > limit { m = limit }
+                        _ => ()
+                      }
+                    }
+                    (m, false)
+                  }
+                }
             }
-            let offered_cross = if constants.is_row {
-              available.height
-            } else {
-              available.width
-            }
-            // Pass MinContent through too: an auto minimum measured as
-            // max-content can never shrink, so a paragraph would not wrap.
-            let avail_main : AvailableSpace = if constants.is_scroll_main {
-              MaxContent
-            } else if constants.has_definite_main {
-              Definite(constants.inner_main)
-            } else {
-              offered_main
-            }
-            let avail_cross : AvailableSpace = if constants.has_definite_cross {
-              Definite(constants.inner_cross)
-            } else {
-              offered_cross
-            }
-            let available : SizeSpace = if constants.is_row {
-              { width: avail_main, height: avail_cross, }
-            } else {
-              { width: avail_cross, height: avail_main, }
-            }
-            let measured = tree.compute_child_layout(
-              item.node,
-              LayoutInput::compute_size(available),
-              measure,
-            )
-            item.first_baseline = measured.first_baseline
-            let mut m = if constants.is_row {
-              measured.width
-            } else {
-              measured.height
-            }
-            let item_ov = if constants.is_row {
-              style.overflow_x
-            } else {
-              style.overflow_y
-            }
-            if item_ov == LayoutOverflow::Scroll {
-              match avail_main {
-                Definite(limit) => if m > limit { m = limit }
-                _ => ()
-              }
-            }
-            (m, false)
-          }
         }
     }
     // Floor flex basis at padding+border main sum.
@@ -165,11 +226,81 @@ pub fn flex_apply_base_sizes(
     } else {
       style.min_height
     }
-    let max_main = if constants.is_row {
-      flex_resolve_dimension(style.max_width, percent_main)
+    let cross_basis = if constants.has_definite_cross {
+      Some(constants.inner_cross)
     } else {
-      flex_resolve_dimension(style.max_height, percent_main)
+      None
     }
+    let raw_max_w = match
+      flex_resolve_dimension(
+        style.max_width,
+        if constants.is_row {
+          percent_main
+        } else {
+          cross_basis
+        },
+      ) {
+      Some(v) => Some(v + adj_w)
+      None => None
+    }
+    let raw_max_h = match
+      flex_resolve_dimension(
+        style.max_height,
+        if constants.is_row {
+          cross_basis
+        } else {
+          percent_main
+        },
+      ) {
+      Some(v) => Some(v + adj_h)
+      None => None
+    }
+    let (tr_max_w, tr_max_h) = if style.aspect_ratio is Some(_) {
+      size_apply_aspect_ratio(raw_max_w, raw_max_h, style.aspect_ratio)
+    } else {
+      (raw_max_w, raw_max_h)
+    }
+    let raw_min_w = match
+      flex_resolve_dimension(
+        style.min_width,
+        if constants.is_row {
+          percent_main
+        } else {
+          cross_basis
+        },
+      ) {
+      Some(v) => Some(v + adj_w)
+      None => None
+    }
+    let raw_min_h = match
+      flex_resolve_dimension(
+        style.min_height,
+        if constants.is_row {
+          cross_basis
+        } else {
+          percent_main
+        },
+      ) {
+      Some(v) => Some(v + adj_h)
+      None => None
+    }
+    let (tr_min_w, tr_min_h) = if style.aspect_ratio is Some(_) {
+      size_apply_aspect_ratio(raw_min_w, raw_min_h, style.aspect_ratio)
+    } else {
+      (raw_min_w, raw_min_h)
+    }
+    let max_main = if constants.is_row { raw_max_w } else { raw_max_h }
+    let transferred_max_main = if constants.is_row {
+      tr_max_w
+    } else {
+      tr_max_h
+    }
+    let transferred_min_main = if constants.is_row {
+      tr_min_w
+    } else {
+      tr_min_h
+    }
+    ignore(adj_cross)
     item.max_main = max_main
     let item_overflow_main = if constants.is_row {
       style.overflow_x
@@ -189,8 +320,7 @@ pub fn flex_apply_base_sizes(
           } else {
             unshrunk
           }
-        } else if item_overflow_main == LayoutOverflow::Hidden ||
-          item_overflow_main == LayoutOverflow::Scroll {
+        } else if item_overflow_main.is_scroll_container() {
           pb_main
         } else {
           let avail_cross : AvailableSpace = if constants.has_definite_cross {
@@ -198,14 +328,29 @@ pub fn flex_apply_base_sizes(
           } else {
             MaxContent
           }
-          let available : SizeSpace = if constants.is_row {
+          let child_avail : SizeSpace = if constants.is_row {
             { width: MinContent, height: avail_cross, }
           } else {
             { width: avail_cross, height: MinContent, }
           }
           let measured = tree.compute_child_layout(
             item.node,
-            LayoutInput::compute_size(available),
+            LayoutInput::compute_size_axis(
+              child_avail,
+              if constants.is_row {
+                Horizontal
+              } else {
+                Vertical
+              },
+              known_width=if constants.is_row { None } else { cross_from_size },
+              known_height=if constants.is_row { cross_from_size } else { None },
+              sizing_mode=if main_from_size is Some(_) ||
+                cross_from_size is Some(_) {
+                ContentSize
+              } else {
+                InherentSize
+              },
+            ),
             measure,
           )
           let mut min_content = if constants.is_row {
@@ -217,7 +362,7 @@ pub fn flex_apply_base_sizes(
             Some(s) => if min_content > s { min_content = s }
             None => ()
           }
-          match max_main {
+          match transferred_max_main {
             Some(hi) => if min_content > hi { min_content = hi }
             None => ()
           }
@@ -229,18 +374,30 @@ pub fn flex_apply_base_sizes(
         }
       other =>
         match flex_resolve_dimension(other, percent_main) {
-          Some(v) => v
+          Some(v) => v + adj_main
           None => 0.0
         }
     }
     // taffy `maybe_clamp`: max first, then min, so min wins when min > max.
     let mut hypo = basis
-    match item.max_main {
+    match transferred_max_main {
       Some(hi) => if hypo > hi { hypo = hi }
       None => ()
     }
-    if hypo < item.resolved_minimum_main {
-      hypo = item.resolved_minimum_main
+    let hypo_min = match transferred_min_main {
+      Some(tm) =>
+        if tm > item.resolved_minimum_main {
+          tm
+        } else {
+          item.resolved_minimum_main
+        }
+      None => item.resolved_minimum_main
+    }
+    if hypo < hypo_min {
+      hypo = hypo_min
+    }
+    if hypo < pb_main {
+      hypo = pb_main
     }
     item.hypothetical_main = hypo
     item.target_main = hypo
@@ -506,16 +663,27 @@ pub fn flex_determine_hypothetical_cross(
       } else {
         (style.min_width, style.max_width)
       }
-      let min_cross = flex_resolve_dimension(min_dim, basis)
-      let max_cross = flex_resolve_dimension(max_dim, basis)
+      let (adj_w, adj_h) = style_box_sizing_adjustment(style)
+      let adj_cross = if constants.is_row { adj_h } else { adj_w }
+      let (pb_w, pb_h) = style_padding_border_axes(style)
+      let pb_cross = if constants.is_row { pb_h } else { pb_w }
+      let min_cross = match flex_resolve_dimension(min_dim, basis) {
+        Some(v) => Some(v + adj_cross)
+        None => None
+      }
+      let max_cross = match flex_resolve_dimension(max_dim, basis) {
+        Some(v) => Some(v + adj_cross)
+        None => None
+      }
+      let cross_dim_style = if constants.is_row {
+        style.height
+      } else {
+        style.width
+      }
       // CSS Sizing Level 4: when cross dimension is Auto and aspect-ratio is
       // set, derive the hypothetical cross size from the resolved target_main
       // (after flex-grow / flex-shrink).
-      let cross_is_auto = if constants.is_row {
-        style.height == Auto
-      } else {
-        style.width == Auto
-      }
+      let cross_is_auto = cross_dim_style == Auto
       match style.aspect_ratio {
         Some(ratio) if ratio > 0.0 && cross_is_auto && item.target_main > 0.0 => {
           let derived = if constants.is_row {
@@ -523,7 +691,8 @@ pub fn flex_determine_hypothetical_cross(
           } else {
             item.target_main * ratio
           }
-          let cross = flex_clamp_size(Some(derived), min_cross, max_cross).unwrap()
+          let cross0 = flex_clamp_size(Some(derived), min_cross, max_cross).unwrap()
+          let cross = if cross0 < pb_cross { pb_cross } else { cross0 }
           item.hypothetical_cross = cross
           item.target_cross = cross
           continue
@@ -533,15 +702,37 @@ pub fn flex_determine_hypothetical_cross(
       if item.target_cross > 0.0 || item.hypothetical_cross > 0.0 {
         continue
       }
-      // taffy `determine_hypothetical_cross_size`: the available cross size
-      // and the measured result are both `maybe_clamp`ed by the item's
-      // cross min/max, so `max-width` on a column item wraps its content.
-      let avail_cross : AvailableSpace = match container_cross {
+      // Cross sizing keyword (`min-content` / `max-content` / `fit-content` / `stretch`).
+      let cross_stretch : Double? = match container_cross {
         Some(v) => {
-          let limited = flex_clamp_size(Some(v), min_cross, max_cross)
-          Definite(limited.unwrap())
+          let s = v - item.margin_cross_start - item.margin_cross_end
+          Some(if s > 0.0 { s } else { 0.0 })
         }
-        None => MaxContent
+        None => None
+      }
+      let kw_cross = resolve_sizing_keyword(
+        cross_dim_style, cross_stretch, container_cross,
+      )
+      match kw_cross {
+        Some(Exact(v)) => {
+          let cross0 = flex_clamp_size(Some(v), min_cross, max_cross).unwrap()
+          let cross = if cross0 < pb_cross { pb_cross } else { cross0 }
+          item.hypothetical_cross = cross
+          item.target_cross = cross
+          continue
+        }
+        _ => ()
+      }
+      let avail_cross : AvailableSpace = match kw_cross {
+        Some(Measure(avs)) => avs
+        _ =>
+          match container_cross {
+            Some(v) => {
+              let limited = flex_clamp_size(Some(v), min_cross, max_cross)
+              Definite(limited.unwrap())
+            }
+            None => MaxContent
+          }
       }
       let available : SizeSpace = if constants.is_row {
         { width: Definite(item.target_main), height: avail_cross, }
@@ -550,18 +741,37 @@ pub fn flex_determine_hypothetical_cross(
       }
       let measured = tree.compute_child_layout(
         item.node,
-        LayoutInput::compute_size(available),
+        LayoutInput::compute_size_axis(
+          available,
+          if constants.is_row {
+            Vertical
+          } else {
+            Horizontal
+          },
+          known_width=if constants.is_row {
+            Some(item.target_main)
+          } else {
+            None
+          },
+          known_height=if constants.is_row {
+            None
+          } else {
+            Some(item.target_main)
+          },
+        ),
         measure,
       )
       if item.first_baseline is None {
         item.first_baseline = measured.first_baseline
       }
       let raw = if constants.is_row { measured.height } else { measured.width }
-      let capped = match container_cross {
-        Some(v) => if raw > v { v } else { raw }
-        None => raw
+      let capped = match (kw_cross, container_cross) {
+        (Some(Measure(_)), _) => raw
+        (None, Some(v)) => if raw > v { v } else { raw }
+        _ => raw
       }
-      let cross = flex_clamp_size(Some(capped), min_cross, max_cross).unwrap()
+      let cross0 = flex_clamp_size(Some(capped), min_cross, max_cross).unwrap()
+      let cross = if cross0 < pb_cross { pb_cross } else { cross0 }
       item.hypothetical_cross = cross
       item.target_cross = cross
     }

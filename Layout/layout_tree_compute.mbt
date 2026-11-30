@@ -25,7 +25,9 @@ fn LayoutTree::record_measured(
           return
         }
       }
-      if measured.length() < MEASURED {
+      if measured.is_empty() {
+        n.measured = Some([(input, output)])
+      } else if measured.length() < MEASURED {
         measured.push((input, output))
       } else {
         n.measured = None
@@ -59,6 +61,8 @@ pub fn LayoutTree::set_unrounded_layout(
             y: 0.0,
             width: layout.width,
             height: layout.height,
+            content_width: layout.content_width,
+            content_height: layout.content_height,
             clip: layout.clip,
           }
           self.set_unrounded(at, own)
@@ -70,6 +74,8 @@ pub fn LayoutTree::set_unrounded_layout(
             y: layout.y,
             width: layout.width,
             height: layout.height,
+            content_width: layout.content_width,
+            content_height: layout.content_height,
             clip: layout.clip,
           }
         } else {
@@ -159,171 +165,14 @@ fn compute_block_layout_stub(
 }
 
 ///|
-/// taffy `compute_oof_layout` claim pass + full Absolute/Fixed place lite:
-/// style/intrinsic size → shrink-to-fit measure when Auto → `oof_scaffold_place`
-/// (Length/% insets, auto-inset stretch) → child PerformLayout → CB-relative box.
+/// Taffy `compute_oof_layout` claim pass delegating to `compute_oof_layout_full`.
 fn compute_oof_layout_stub(
   tree : LayoutTree,
   node : NodeId,
   output : LayoutOutput,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
-  // Claim Absolute on every CB; Fixed at root or transform/filter ancestor.
-  let style = tree.require(node).style
-  let is_root = match tree.parent(node) {
-    None => true
-    Some(_) => false
-  }
-  let claims = layout_style_containing_block_claims(style, is_root)
-  let area = {
-    width: output.width,
-    height: output.height,
-    offset_x: 0.0,
-    offset_y: 0.0,
-  }
-  let hoisted : Array[NodeId] = []
-  let unclaimed : Array[OofCandidate] = []
-  for cand in output.oof_candidates {
-    if containing_block_claims_accepts(claims, cand.position) {
-      hoisted.push(cand.node)
-      let child_style = tree.require(cand.node).style
-      let inset = child_style.inset
-      let margin = child_style.margin
-      let left = inset_resolve(inset.left, Some(area.width))
-      let right = inset_resolve(inset.right, Some(area.width))
-      let top = inset_resolve(inset.top, Some(area.height))
-      let bottom = inset_resolve(inset.bottom, Some(area.height))
-      // Max content box available for shrink-to-fit (CB − resolved insets − margins).
-      fn axis_avail(
-        cb : Double,
-        start : Double?,
-        end : Double?,
-        ms : Double,
-        me : Double,
-      ) -> Double {
-        let s = match start {
-          Some(v) => v
-          None => 0.0
-        }
-        let e = match end {
-          Some(v) => v
-          None => 0.0
-        }
-        let inner = cb - s - e - ms - me
-        if inner > 0.0 {
-          inner
-        } else {
-          0.0
-        }
-      }
-      let avail_w = axis_avail(
-        area.width,
-        left,
-        right,
-        margin.left,
-        margin.right,
-      )
-      let avail_h = axis_avail(
-        area.height,
-        top,
-        bottom,
-        margin.top,
-        margin.bottom,
-      )
-      let known_w0 = inset_resolve(child_style.width, Some(area.width))
-      let known_h0 = inset_resolve(child_style.height, Some(area.height))
-      let known_w1 = match known_w0 {
-        Some(v) => Some(v)
-        None => child_style.intrinsic_width
-      }
-      let known_h1 = match known_h0 {
-        Some(v) => Some(v)
-        None => child_style.intrinsic_height
-      }
-      let (known_w2, known_h2) = size_apply_aspect_ratio(
-        known_w1,
-        known_h1,
-        child_style.aspect_ratio,
-      )
-      // Shrink-to-fit lite: size Auto and at most one inset on that axis. Both
-      // insets set → oof_scaffold_place stretch path.
-      let needs_measure_w = match (left, right, known_w2) {
-        (_, _, Some(_)) => false
-        (Some(_), Some(_), None) => false
-        _ => true
-      }
-      let needs_measure_h = match (top, bottom, known_h2) {
-        (_, _, Some(_)) => false
-        (Some(_), Some(_), None) => false
-        _ => true
-      }
-      let (known_w, known_h) = if needs_measure_w || needs_measure_h {
-        let measured = tree.compute_child_layout(
-          cand.node,
-          LayoutInput::compute_size(
-            SizeSpace::definite(width=avail_w, height=avail_h),
-          ),
-          measure,
-        )
-        let mw = match known_w2 {
-          Some(v) => Some(v)
-          None =>
-            if needs_measure_w {
-              let v = measured.width
-              Some(if v > avail_w && avail_w > 0.0 { avail_w } else { v })
-            } else {
-              None
-            }
-        }
-        let mh = match known_h2 {
-          Some(v) => Some(v)
-          None =>
-            if needs_measure_h {
-              let v = measured.height
-              Some(if v > avail_h && avail_h > 0.0 { avail_h } else { v })
-            } else {
-              None
-            }
-        }
-        size_apply_aspect_ratio(mw, mh, child_style.aspect_ratio)
-      } else {
-        (known_w2, known_h2)
-      }
-      let (x0, y, w, h) = oof_scaffold_place(
-        area, cand, inset, margin, known_w, known_h,
-      )
-      let x = oof_float_avoid_x(x0, w, cand.avoid_left, cand.avoid_right)
-      // Full place: lay out OOF subtree under the resolved border box.
-      let _ = tree.compute_child_layout(
-        cand.node,
-        LayoutInput::perform_layout_known(
-          SizeSpace::definite(width=w, height=h),
-          Some(w),
-          Some(h),
-        ),
-        measure,
-      )
-      let oof_clip : ClipRect? = if layout_style_clips(child_style) {
-        Some({ x: 0.0, y: 0.0, w, h, })
-      } else {
-        None
-      }
-      // Re-stamp CB-relative position (child PerformLayout writes local 0,0).
-      tree.set_unrounded_layout(cand.node, {
-        order: 0U,
-        z_index: child_style.z_index,
-        x,
-        y,
-        width: w,
-        height: h,
-        clip: oof_clip,
-      })
-    } else {
-      unclaimed.push(cand)
-    }
-  }
-  tree.set_hoisted(node, hoisted)
-  output.with_oof(unclaimed)
+  compute_oof_layout_full(tree, node, output, measure)
 }
 
 ///|
@@ -357,7 +206,8 @@ pub fn LayoutTree::compute_child_layout(
     (Block, true) => compute_block_layout_stub(self, node, inputs, measure)
     (FlowRoot, true) => compute_block_layout_stub(self, node, inputs, measure)
     (Flex, true) => compute_flexbox_layout(self, node, inputs, measure)
-    (Grid, true) => compute_grid_layout(self, node, inputs)
+    (Grid, true) =>
+      compute_grid_layout_with_measure(self, node, inputs, measure)
     (Table, _) => compute_table_layout(self, node, inputs, measure)
     (TableRow, true) => compute_table_row_layout(self, node, inputs, measure)
     (TableCell, true) => compute_block_layout_stub(self, node, inputs, measure)
@@ -379,7 +229,11 @@ pub fn LayoutTree::compute_child_layout(
       out
     }
   }
-  let output = if inputs.run_mode == PerformLayout {
+  let output = if inputs.run_mode == PerformLayout &&
+    (
+      !output.oof_candidates.is_empty() ||
+      !self.require(node).hoisted.is_empty()
+    ) {
     compute_oof_layout_stub(self, node, output, measure)
   } else {
     output
@@ -388,7 +242,12 @@ pub fn LayoutTree::compute_child_layout(
   if inputs.run_mode == PerformLayout {
     self.require(node).last = Some((inputs, output))
     // Write a simple unrounded box for leaves / stubs so callers can read frames.
-    if !has_children || (style.display != Flex && style.display != DisplayNone) {
+    if !has_children ||
+      (
+        style.display != Flex &&
+        style.display != Grid &&
+        style.display != DisplayNone
+      ) {
       let stub_style = self.require(node).style
       let stub_clip : ClipRect? = if layout_style_clips(stub_style) {
         Some({ x: 0.0, y: 0.0, w: output.width, h: output.height, })
@@ -402,6 +261,16 @@ pub fn LayoutTree::compute_child_layout(
         y: 0.0,
         width: output.width,
         height: output.height,
+        content_width: if output.content_width > 0.0 {
+          output.content_width
+        } else {
+          output.width
+        },
+        content_height: if output.content_height > 0.0 {
+          output.content_height
+        } else {
+          output.height
+        },
         clip: stub_clip,
       })
     }
@@ -470,6 +339,16 @@ pub fn LayoutTree::relayout_boundaries(
                 y: prev_box.y,
                 width: after.width,
                 height: after.height,
+                content_width: if after.content_width > 0.0 {
+                  after.content_width
+                } else {
+                  after.width
+                },
+                content_height: if after.content_height > 0.0 {
+                  after.content_height
+                } else {
+                  after.height
+                },
                 clip: prev_box.clip,
               })
               match self.require(node).tag {
@@ -528,6 +407,8 @@ pub fn LayoutTree::compute_layout_with_measure(
           y: 0.0,
           width: w,
           height: h,
+          content_width: w,
+          content_height: h,
           clip: root_clip,
         })
         self.require(root).last = Some((inputs, seeded))

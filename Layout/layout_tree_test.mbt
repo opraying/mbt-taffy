@@ -321,22 +321,18 @@ test "perform_hidden_layout_run_mode_zeros" {
   )
   // Seed a non-zero box then hide.
   tree.set_unrounded_layout(root, {
-    order: 0U,
-    z_index: 0,
+    ..@Layout.LayoutBox::new(),
     x: 3.0,
     y: 4.0,
     width: 40.0,
     height: 20.0,
-    clip: None,
   })
   tree.set_unrounded_layout(leaf, {
-    order: 0U,
-    z_index: 0,
+    ..@Layout.LayoutBox::new(),
     x: 1.0,
     y: 2.0,
     width: 40.0,
     height: 20.0,
-    clip: None,
   })
   let out = tree.compute_child_layout(
     root,

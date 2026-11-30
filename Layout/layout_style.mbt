@@ -32,7 +32,7 @@ pub(all) enum LayoutDisplay {
 
 ///|
 /// Length used by layout style size / flex-basis / grid track fields
-/// (taffy `Dimension` subset + `fr`).
+/// (taffy 0.16 `Dimension` + `fr` + intrinsic sizing keywords).
 #derive(Eq, Debug)
 pub(all) enum Dimension {
   Auto
@@ -40,6 +40,18 @@ pub(all) enum Dimension {
   Percent(Double)
   /// CSS `fr` flexible length (grid track sizing). Treat as Auto outside grid.
   Fr(Double)
+  /// CSS `min-content` intrinsic sizing keyword.
+  MinContent
+  /// CSS `max-content` intrinsic sizing keyword.
+  MaxContent
+  /// CSS `fit-content(<length>)` bounded intrinsic sizing function.
+  FitContent(Double)
+  /// CSS `fit-content(<percentage>)` bounded intrinsic sizing function (fraction `0.0..=1.0`).
+  FitContentPercent(Double)
+  /// CSS `fit-content` keyword (clamped to available stretch size).
+  FitContentKeyword
+  /// CSS `stretch` sizing keyword.
+  Stretch
 }
 
 ///|
@@ -67,12 +79,70 @@ pub fn Dimension::fr(v : Double) -> Dimension {
 }
 
 ///|
+/// Construct `Dimension::MinContent`.
+pub fn Dimension::min_content() -> Dimension {
+  MinContent
+}
+
+///|
+/// Construct `Dimension::MaxContent`.
+pub fn Dimension::max_content() -> Dimension {
+  MaxContent
+}
+
+///|
+/// Construct `Dimension::FitContent(v)` (`fit-content(<length>)`).
+pub fn Dimension::fit_content(v : Double) -> Dimension {
+  FitContent(v)
+}
+
+///|
+/// Construct `Dimension::FitContentPercent(v)` (`fit-content(<percentage>)`).
+pub fn Dimension::fit_content_percent(v : Double) -> Dimension {
+  FitContentPercent(v)
+}
+
+///|
+/// Construct `Dimension::FitContentKeyword` (bare `fit-content` keyword).
+pub fn Dimension::fit_content_keyword() -> Dimension {
+  FitContentKeyword
+}
+
+///|
+/// Construct `Dimension::Stretch` (`stretch` keyword).
+pub fn Dimension::stretch() -> Dimension {
+  Stretch
+}
+
+///|
 /// Fixed points length (taffy `CompactLength::LENGTH_TAG`), for boundary checks.
 pub fn Dimension::is_fixed_length(self : Dimension) -> Bool {
   match self {
     Length(_) => true
-    Auto | Percent(_) | Fr(_) => false
+    Auto
+    | Percent(_)
+    | Fr(_)
+    | MinContent
+    | MaxContent
+    | FitContent(_)
+    | FitContentPercent(_)
+    | FitContentKeyword
+    | Stretch => false
   }
+}
+
+///|
+/// CSS `box-sizing` (`border-box` vs `content-box`).
+#derive(Eq, Debug)
+pub(all) enum BoxSizing {
+  BorderBox
+  ContentBox
+}
+
+///|
+/// Format `BoxSizing` using its debug representation.
+pub impl Show for BoxSizing with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
 }
 
 ///|
@@ -131,12 +201,14 @@ pub fn WritingMode::is_horizontal(self : WritingMode) -> Bool {
 }
 
 ///|
-/// CSS flex-wrap (taffy FlexWrap subset).
+/// CSS flex-wrap (taffy 0.16 `FlexWrap`, including Flexbox Level 2 `Balanced`).
 #derive(Eq, Debug)
 pub(all) enum FlexWrap {
   NoWrap
   Wrap
   WrapReverse
+  /// CSS Flexbox Level 2 `flex-wrap: balance`.
+  Balanced
 }
 
 ///|
@@ -144,7 +216,16 @@ pub(all) enum FlexWrap {
 pub fn FlexWrap::is_wrap(self : FlexWrap) -> Bool {
   match self {
     NoWrap => false
-    Wrap | WrapReverse => true
+    Wrap | WrapReverse | Balanced => true
+  }
+}
+
+///|
+/// Return `true` when `self` uses CSS Flexbox Level 2 balanced line wrapping.
+pub fn FlexWrap::is_balanced(self : FlexWrap) -> Bool {
+  match self {
+    Balanced => true
+    NoWrap | Wrap | WrapReverse => false
   }
 }
 
@@ -427,17 +508,31 @@ pub(all) struct LayoutStyle {
   row_gap : Double
   column_gap : Double
   justify_content : AlignContent
+  /// Grid inline-axis item default alignment (`justify-items`). Default `Normal`.
+  justify_items : AlignItems
+  /// Grid / OOF inline-axis self alignment (`justify-self`). `None` = `auto`.
+  justify_self : AlignItems?
   align_items : AlignItems
   align_content : AlignContent
   /// `None` = `align-self: auto`.
   align_self : AlignItems?
+  /// CSS `box-sizing` (`BorderBox` default, or `ContentBox`).
+  box_sizing : BoxSizing
+  /// Classic scrollbar gutter width reserved when `overflow` is `Scroll`.
+  scrollbar_width : Double
+  /// Minimum flex line count (`flex-line-count`) for `FlexWrap::Balanced`.
+  flex_line_count : Int32?
   /// CSS float (lite).
   css_float : CssFloat
   clear : Clear
-  /// Explicit grid column tracks (Length / Percent / Fr / Auto / minmax).
+  /// Explicit grid column tracks (Length / Percent / Fr / Auto / minmax / repeat).
   grid_template_columns : Array[GridTrackSize]
-  /// Explicit grid row tracks (Length / Percent / Fr / Auto / minmax).
+  /// Explicit grid row tracks (Length / Percent / Fr / Auto / minmax / repeat).
   grid_template_rows : Array[GridTrackSize]
+  /// Implicit grid column track sizing list (`grid-auto-columns`, cycled).
+  grid_auto_columns : Array[GridTrackSize]
+  /// Implicit grid row track sizing list (`grid-auto-rows`, cycled).
+  grid_auto_rows : Array[GridTrackSize]
   /// Named grid areas (`grid-template-areas`).
   grid_template_areas : Array[GridTemplateArea]
   /// Explicit column grid line names (`0..=col_n`).
@@ -506,321 +601,118 @@ pub(all) struct LayoutStyle {
 }
 
 ///|
+let default_edges_zero_singleton : Edges = {
+  top: 0.0,
+  right: 0.0,
+  bottom: 0.0,
+  left: 0.0,
+}
+
+///|
+let default_inset_auto_singleton : InsetEdges = {
+  top: Auto,
+  right: Auto,
+  bottom: Auto,
+  left: Auto,
+}
+
+///|
+let default_margin_autos_singleton : MarginAutos = {
+  top: false,
+  right: false,
+  bottom: false,
+  left: false,
+}
+
+///|
+let default_empty_tracks : Array[GridTrackSize] = []
+
+///|
+let default_empty_areas : Array[GridTemplateArea] = []
+
+///|
+let default_empty_line_names : Array[Array[String]] = []
+
+///|
+let default_layout_style_singleton : LayoutStyle = {
+  display: Flex,
+  flex_direction: Column,
+  flex_wrap: NoWrap,
+  writing_direction: Ltr,
+  writing_mode: HorizontalTb,
+  flex_grow: 0.0,
+  flex_shrink: 0.0,
+  flex_basis: Auto,
+  width: Auto,
+  height: Auto,
+  min_width: Length(0.0),
+  min_height: Length(0.0),
+  max_width: Auto,
+  max_height: Auto,
+  padding: default_edges_zero_singleton,
+  margin: default_edges_zero_singleton,
+  gap: 0.0,
+  row_gap: 0.0,
+  column_gap: 0.0,
+  justify_content: FlexStart,
+  justify_items: Normal,
+  justify_self: None,
+  align_items: Stretch,
+  align_content: Stretch,
+  align_self: None,
+  box_sizing: BorderBox,
+  scrollbar_width: 0.0,
+  flex_line_count: None,
+  css_float: FloatNone,
+  clear: ClearNone,
+  grid_template_columns: default_empty_tracks,
+  grid_template_rows: default_empty_tracks,
+  grid_auto_columns: default_empty_tracks,
+  grid_auto_rows: default_empty_tracks,
+  grid_template_areas: default_empty_areas,
+  grid_template_column_names: default_empty_line_names,
+  grid_template_row_names: default_empty_line_names,
+  grid_auto_flow: Row,
+  grid_column_start: GridLineAuto,
+  grid_column_end: GridLineAuto,
+  grid_row_start: GridLineAuto,
+  grid_row_end: GridLineAuto,
+  grid_area: None,
+  position: Relative,
+  inset: default_inset_auto_singleton,
+  z_index: 0,
+  opacity: 1.0,
+  has_transform: false,
+  has_filter: false,
+  overflow_x: Visible,
+  overflow_y: Visible,
+  aspect_ratio: None,
+  intrinsic_width: None,
+  intrinsic_height: None,
+  margin_auto: default_margin_autos_singleton,
+  scroll_padding: default_edges_zero_singleton,
+  scroll_margin: default_edges_zero_singleton,
+  border_collapse: Separate,
+  border: default_edges_zero_singleton,
+  colspan: 1,
+  rowspan: 1,
+  caption_side: Top,
+  vertical_align: Baseline,
+  table_layout: TableAuto,
+  empty_cells: Show,
+  visibility: Visible,
+  border_style: Solid,
+  border_color: DEFAULT_BORDER_COLOR,
+}
+
+///|
 /// Unstyled default layout (flex column, `flex_shrink: 0`), writing direction `Ltr`.
 pub fn LayoutStyle::unstyled_layout() -> LayoutStyle {
-  {
-    display: Flex,
-    flex_direction: Column,
-    flex_wrap: NoWrap,
-    writing_direction: Ltr,
-    writing_mode: HorizontalTb,
-    flex_grow: 0.0,
-    flex_shrink: 0.0,
-    flex_basis: Auto,
-    width: Auto,
-    height: Auto,
-    min_width: Length(0.0),
-    min_height: Length(0.0),
-    max_width: Auto,
-    max_height: Auto,
-    padding: Edges::zero(),
-    margin: Edges::zero(),
-    gap: 0.0,
-    row_gap: 0.0,
-    column_gap: 0.0,
-    justify_content: FlexStart,
-    align_items: Stretch,
-    align_content: Stretch,
-    align_self: None,
-    css_float: FloatNone,
-    clear: ClearNone,
-    grid_template_columns: [],
-    grid_template_rows: [],
-    grid_template_areas: [],
-    grid_template_column_names: [],
-    grid_template_row_names: [],
-    grid_auto_flow: Row,
-    grid_column_start: GridLineAuto,
-    grid_column_end: GridLineAuto,
-    grid_row_start: GridLineAuto,
-    grid_row_end: GridLineAuto,
-    grid_area: None,
-    position: Relative,
-    inset: InsetEdges::auto(),
-    z_index: 0,
-    opacity: 1.0,
-    has_transform: false,
-    has_filter: false,
-    overflow_x: Visible,
-    overflow_y: Visible,
-    aspect_ratio: None,
-    intrinsic_width: None,
-    intrinsic_height: None,
-    margin_auto: MarginAutos::none(),
-    scroll_padding: Edges::zero(),
-    scroll_margin: Edges::zero(),
-    border_collapse: Separate,
-    border: Edges::zero(),
-    colspan: 1,
-    rowspan: 1,
-    caption_side: Top,
-    vertical_align: Baseline,
-    table_layout: TableAuto,
-    empty_cells: Show,
-    visibility: Visible,
-    border_style: Solid,
-    border_color: DEFAULT_BORDER_COLOR,
-  }
+  default_layout_style_singleton
 }
 
 ///|
 /// Default new-node style: same as unstyled RN flex column.
 pub fn LayoutStyle::default() -> LayoutStyle {
-  LayoutStyle::unstyled_layout()
-}
-
-///|
-/// Bridge from the MVP flex façade style into a flex `LayoutStyle`.
-pub fn LayoutStyle::from_flex(flex : FlexStyle) -> LayoutStyle {
-  fn dim(v : Double?) -> Dimension {
-    match v {
-      Some(x) => Length(x)
-      None => Auto
-    }
-  }
-
-  let justify : AlignContent = match flex.justify_content {
-    Start => FlexStart
-    Center => Center
-    End => FlexEnd
-    SpaceBetween => SpaceBetween
-  }
-  let align : AlignItems = match flex.align_items {
-    Start => FlexStart
-    Center => Center
-    End => FlexEnd
-    Stretch => Stretch
-  }
-  {
-    display: Flex,
-    flex_direction: flex.direction,
-    flex_wrap: NoWrap,
-    writing_direction: Ltr,
-    writing_mode: HorizontalTb,
-    flex_grow: flex.flex_grow,
-    flex_shrink: flex.flex_shrink,
-    flex_basis: Auto,
-    width: dim(flex.width),
-    height: dim(flex.height),
-    min_width: dim(flex.min_width),
-    min_height: dim(flex.min_height),
-    max_width: dim(flex.max_width),
-    max_height: dim(flex.max_height),
-    padding: flex.padding,
-    margin: flex.margin,
-    gap: flex.gap,
-    row_gap: flex.gap,
-    column_gap: flex.gap,
-    justify_content: justify,
-    align_items: align,
-    align_content: Stretch,
-    align_self: None,
-    css_float: FloatNone,
-    clear: ClearNone,
-    grid_template_columns: [],
-    grid_template_rows: [],
-    grid_template_areas: [],
-    grid_template_column_names: [],
-    grid_template_row_names: [],
-    grid_auto_flow: Row,
-    grid_column_start: GridLineAuto,
-    grid_column_end: GridLineAuto,
-    grid_row_start: GridLineAuto,
-    grid_row_end: GridLineAuto,
-    grid_area: None,
-    position: Relative,
-    inset: InsetEdges::auto(),
-    z_index: 0,
-    opacity: 1.0,
-    has_transform: false,
-    has_filter: false,
-    overflow_x: Visible,
-    overflow_y: Visible,
-    aspect_ratio: None,
-    intrinsic_width: None,
-    intrinsic_height: None,
-    margin_auto: MarginAutos::none(),
-    scroll_padding: Edges::zero(),
-    scroll_margin: Edges::zero(),
-    border_collapse: Separate,
-    border: Edges::zero(),
-    colspan: 1,
-    rowspan: 1,
-    caption_side: Top,
-    vertical_align: Baseline,
-    table_layout: TableAuto,
-    empty_cells: Show,
-    visibility: Visible,
-    border_style: Solid,
-    border_color: DEFAULT_BORDER_COLOR,
-  }
-}
-
-///|
-fn LayoutStyle::clone_with(
-  _self : LayoutStyle,
-  display : LayoutDisplay,
-  flex_direction : FlexDirection,
-  flex_wrap : FlexWrap,
-  writing_direction : WritingDirection,
-  writing_mode : WritingMode,
-  flex_grow : Double,
-  flex_shrink : Double,
-  flex_basis : Dimension,
-  width : Dimension,
-  height : Dimension,
-  min_width : Dimension,
-  min_height : Dimension,
-  max_width : Dimension,
-  max_height : Dimension,
-  padding : Edges,
-  margin : Edges,
-  gap : Double,
-  align_items : AlignItems,
-  align_content : AlignContent,
-  align_self : AlignItems?,
-  css_float : CssFloat,
-  clear : Clear,
-  grid_template_columns : Array[GridTrackSize],
-  grid_template_rows : Array[GridTrackSize],
-  position : Position,
-  inset : InsetEdges,
-  z_index : Int32,
-  opacity : Double,
-  has_transform : Bool,
-  has_filter : Bool,
-  overflow_x : LayoutOverflow,
-  overflow_y : LayoutOverflow,
-  aspect_ratio : Double?,
-  intrinsic_width : Double?,
-  intrinsic_height : Double?,
-  margin_auto : MarginAutos,
-  scroll_padding : Edges,
-  scroll_margin : Edges,
-  border_collapse : BorderCollapse,
-  border : Edges,
-) -> LayoutStyle {
-  {
-    display,
-    flex_direction,
-    flex_wrap,
-    writing_direction,
-    writing_mode,
-    flex_grow,
-    flex_shrink,
-    flex_basis,
-    width,
-    height,
-    min_width,
-    min_height,
-    max_width,
-    max_height,
-    padding,
-    margin,
-    gap,
-    row_gap: _self.row_gap,
-    column_gap: _self.column_gap,
-    justify_content: _self.justify_content,
-    align_items,
-    align_content,
-    align_self,
-    css_float,
-    clear,
-    grid_template_columns,
-    grid_template_rows,
-    grid_template_areas: _self.grid_template_areas,
-    grid_template_column_names: _self.grid_template_column_names,
-    grid_template_row_names: _self.grid_template_row_names,
-    grid_auto_flow: _self.grid_auto_flow,
-    grid_column_start: _self.grid_column_start,
-    grid_column_end: _self.grid_column_end,
-    grid_row_start: _self.grid_row_start,
-    grid_row_end: _self.grid_row_end,
-    grid_area: _self.grid_area,
-    position,
-    inset,
-    z_index,
-    opacity,
-    has_transform,
-    has_filter,
-    overflow_x,
-    overflow_y,
-    aspect_ratio,
-    intrinsic_width,
-    intrinsic_height,
-    margin_auto,
-    scroll_padding,
-    scroll_margin,
-    border_collapse,
-    border,
-    colspan: _self.colspan,
-    rowspan: _self.rowspan,
-    caption_side: _self.caption_side,
-    vertical_align: _self.vertical_align,
-    table_layout: _self.table_layout,
-    empty_cells: _self.empty_cells,
-    visibility: _self.visibility,
-    border_style: _self.border_style,
-    border_color: _self.border_color,
-  }
-}
-
-///|
-/// `LayoutStyle::with_gap` layout helper.
-pub fn LayoutStyle::with_gap(self : LayoutStyle, gap : Double) -> LayoutStyle {
-  { ..self, gap, row_gap: gap, column_gap: gap, }
-}
-
-///|
-/// `LayoutStyle::with_row_gap` layout helper.
-pub fn LayoutStyle::with_row_gap(
-  self : LayoutStyle,
-  row_gap : Double,
-) -> LayoutStyle {
-  if row_gap == 0.0 && self.gap != 0.0 {
-    { ..self, gap: 0.0, row_gap, }
-  } else {
-    { ..self, row_gap, }
-  }
-}
-
-///|
-/// `LayoutStyle::with_column_gap` layout helper.
-pub fn LayoutStyle::with_column_gap(
-  self : LayoutStyle,
-  column_gap : Double,
-) -> LayoutStyle {
-  if column_gap == 0.0 && self.gap != 0.0 {
-    { ..self, gap: 0.0, column_gap, }
-  } else {
-    { ..self, column_gap, }
-  }
-}
-
-///|
-/// Convenience style with fixed `width` and `height` in points.
-pub fn LayoutStyle::fixed(width : Double, height : Double) -> LayoutStyle {
-  { ..LayoutStyle::default(), width: Length(width), height: Length(height), }
-}
-
-///|
-/// Convenience style for a horizontal flex container (`display: Flex`, `flex_direction: Row`).
-pub fn LayoutStyle::flex_row() -> LayoutStyle {
-  { ..LayoutStyle::default(), display: Flex, flex_direction: Row, }
-}
-
-///|
-/// Convenience style for a vertical flex container (`display: Flex`, `flex_direction: Column`).
-pub fn LayoutStyle::flex_column() -> LayoutStyle {
-  { ..LayoutStyle::default(), display: Flex, flex_direction: Column, }
+  default_layout_style_singleton
 }

@@ -1,4 +1,4 @@
-/// - **Overlay**: builder-values — Core layout arena types (`NodeId`, `RunMode`, `AvailableSpace`, `SizeSpace`, `LayoutInput`, `LayoutOutput`, `LayoutBox`, `ClipRect`, `LayoutCache`, `LeafContext`).
+/// - **Overlay**: builder-values — Core layout arena types (`NodeId`, `RunMode`, `RequestedAxis`, `SizingMode`, `AvailableSpace`, `SizeSpace`, `LayoutInput`, `LayoutOutput`, `LayoutBox`, `ClipRect`, `AxisStaticPosition`, `LeafContext`).
 
 ///|
 /// Stable index into [`LayoutTree`]’s slab (taffy `NodeId` / host-layout `LayoutId`).
@@ -25,6 +25,7 @@ pub fn NodeId::key(self : NodeId) -> Int32 {
 pub const MEASURED : Int32 = 8
 
 ///|
+/// Layout execution mode (taffy `RunMode`).
 #derive(Eq, Debug)
 pub(all) enum RunMode {
   PerformLayout
@@ -33,6 +34,37 @@ pub(all) enum RunMode {
 }
 
 ///|
+/// Which axis size is requested during `ComputeSize` (taffy `RequestedAxis`).
+#derive(Eq, Debug)
+pub(all) enum RequestedAxis {
+  Horizontal
+  Vertical
+  Both
+}
+
+///|
+/// Format `RequestedAxis` using its debug representation.
+pub impl Show for RequestedAxis with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+/// Whether a node's own style sizes (`width`/`height`) apply or only content size
+/// is measured (taffy `SizingMode`).
+#derive(Eq, Debug)
+pub(all) enum SizingMode {
+  ContentSize
+  InherentSize
+}
+
+///|
+/// Format `SizingMode` using its debug representation.
+pub impl Show for SizingMode with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+/// Available space constraint in one axis (taffy `AvailableSpace`).
 #derive(Eq, Debug)
 pub(all) enum AvailableSpace {
   Definite(Double)
@@ -41,6 +73,7 @@ pub(all) enum AvailableSpace {
 }
 
 ///|
+/// Two-axis available space passed into layout / measure passes.
 #derive(Eq, Debug)
 pub(all) struct SizeSpace {
   width : AvailableSpace
@@ -54,10 +87,55 @@ pub fn SizeSpace::definite(width~ : Double, height~ : Double) -> SizeSpace {
 }
 
 ///|
-/// Parent-relative unrounded box (taffy `Layout` subset).
+/// Physical edge alignment for an out-of-flow box's static position in one axis.
+#derive(Eq, Debug)
+pub(all) enum AxisStaticEdge {
+  Start
+  End
+  Center
+}
 
 ///|
-/// Local overflow clip rect in border-box coordinates (lite).
+/// Format `AxisStaticEdge` using its debug representation.
+pub impl Show for AxisStaticEdge with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+/// Static-position rectangle and alignment in one physical axis (taffy `AxisStaticPosition`).
+#derive(Eq, Debug)
+pub(all) struct AxisStaticPosition {
+  area_start : Double
+  area_end : Double
+  edge : AxisStaticEdge
+  safe : Bool
+}
+
+///|
+/// Construct a point-aligned static position at `coord` aligned to `Start`.
+pub fn AxisStaticPosition::point(coord : Double) -> AxisStaticPosition {
+  { area_start: coord, area_end: coord, edge: Start, safe: false, }
+}
+
+///|
+/// Construct a static position spanning `[area_start, area_end]` with `edge` alignment.
+pub fn AxisStaticPosition::new(
+  area_start~ : Double,
+  area_end~ : Double,
+  edge~ : AxisStaticEdge = Start,
+  safe~ : Bool = false,
+) -> AxisStaticPosition {
+  { area_start, area_end, edge, safe, }
+}
+
+///|
+/// Format `AxisStaticPosition` using its debug representation.
+pub impl Show for AxisStaticPosition with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+/// Local overflow clip rect in border-box coordinates.
 #derive(Eq, Debug)
 pub(all) struct ClipRect {
   x : Double
@@ -67,15 +145,20 @@ pub(all) struct ClipRect {
 }
 
 ///|
+/// Parent-relative unrounded layout box (taffy `Layout` parity, including scrollable content size).
 #derive(Eq, Debug)
 pub(all) struct LayoutBox {
   order : UInt32
-  /// CSS z-index lite (stacking). Default 0.
+  /// CSS z-index (stacking). Default 0.
   z_index : Int32
   x : Double
   y : Double
   width : Double
   height : Double
+  /// Scrollable content extent width (matching W3C `scrollWidth` / Taffy `content_size.width`).
+  content_width : Double
+  /// Scrollable content extent height (matching W3C `scrollHeight` / Taffy `content_size.height`).
+  content_height : Double
   /// Local clip rect (border-box origin) when overflow clips; None = visible.
   clip : ClipRect?
 }
@@ -90,6 +173,8 @@ pub fn LayoutBox::new() -> LayoutBox {
     y: 0.0,
     width: 0.0,
     height: 0.0,
+    content_width: 0.0,
+    content_height: 0.0,
     clip: None,
   }
 }
@@ -97,30 +182,105 @@ pub fn LayoutBox::new() -> LayoutBox {
 ///|
 /// `LayoutBox::with_order` layout helper.
 pub fn LayoutBox::with_order(order : UInt32) -> LayoutBox {
-  { order, z_index: 0, x: 0.0, y: 0.0, width: 0.0, height: 0.0, clip: None, }
+  {
+    order,
+    z_index: 0,
+    x: 0.0,
+    y: 0.0,
+    width: 0.0,
+    height: 0.0,
+    content_width: 0.0,
+    content_height: 0.0,
+    clip: None,
+  }
 }
 
 ///|
-/// Inputs to a layout/measure pass (taffy `LayoutInput` stub — identity fields only).
+/// Return a copy of `self` with updated scrollable `content_width` and `content_height`.
+pub fn LayoutBox::with_content_size(
+  self : LayoutBox,
+  content_width~ : Double,
+  content_height~ : Double,
+) -> LayoutBox {
+  { ..self, content_width, content_height, }
+}
+
+///|
+/// Inputs to a layout/measure pass (taffy `LayoutInput`).
 #derive(Eq, Debug)
 pub(all) struct LayoutInput {
   run_mode : RunMode
+  sizing_mode : SizingMode
+  axis : RequestedAxis
   available : SizeSpace
   /// Parent-resolved outer size (taffy `known_dimensions`); `None` = unknown.
   known_width : Double?
   known_height : Double?
+  /// Containing block / parent size for percentage resolution; `None` falls back to `available`.
+  parent_width : Double?
+  parent_height : Double?
+  /// Whether vertical margins can collapse with parent at top/bottom (Block layout).
+  collapsible_top : Bool
+  collapsible_bottom : Bool
 }
 
 ///|
 /// `LayoutInput::perform_layout` layout helper.
 pub fn LayoutInput::perform_layout(available : SizeSpace) -> LayoutInput {
-  { run_mode: PerformLayout, available, known_width: None, known_height: None, }
+  {
+    run_mode: PerformLayout,
+    sizing_mode: InherentSize,
+    axis: Both,
+    available,
+    known_width: None,
+    known_height: None,
+    parent_width: None,
+    parent_height: None,
+    collapsible_top: false,
+    collapsible_bottom: false,
+  }
 }
 
 ///|
 /// `LayoutInput::compute_size` layout helper.
 pub fn LayoutInput::compute_size(available : SizeSpace) -> LayoutInput {
-  { run_mode: ComputeSize, available, known_width: None, known_height: None, }
+  {
+    run_mode: ComputeSize,
+    sizing_mode: InherentSize,
+    axis: Both,
+    available,
+    known_width: None,
+    known_height: None,
+    parent_width: None,
+    parent_height: None,
+    collapsible_top: false,
+    collapsible_bottom: false,
+  }
+}
+
+///|
+/// Construct a single-axis or dual-axis `ComputeSize` input for cache-friendly measurement.
+pub fn LayoutInput::compute_size_axis(
+  available : SizeSpace,
+  axis : RequestedAxis,
+  known_width~ : Double? = None,
+  known_height~ : Double? = None,
+  parent_width~ : Double? = None,
+  parent_height~ : Double? = None,
+  sizing_mode~ : SizingMode = InherentSize,
+) -> LayoutInput {
+  {
+    run_mode: ComputeSize,
+    sizing_mode,
+    axis,
+    available,
+    known_width,
+    known_height,
+    parent_width,
+    parent_height,
+    collapsible_top: false,
+    collapsible_bottom: false,
+  }
 }
 
 ///|
@@ -130,7 +290,18 @@ pub fn LayoutInput::perform_layout_known(
   known_width : Double?,
   known_height : Double?,
 ) -> LayoutInput {
-  { run_mode: PerformLayout, available, known_width, known_height, }
+  {
+    run_mode: PerformLayout,
+    sizing_mode: InherentSize,
+    axis: Both,
+    available,
+    known_width,
+    known_height,
+    parent_width: None,
+    parent_height: None,
+    collapsible_top: false,
+    collapsible_bottom: false,
+  }
 }
 
 ///|
@@ -138,39 +309,138 @@ pub fn LayoutInput::perform_layout_known(
 pub fn LayoutInput::hidden() -> LayoutInput {
   {
     run_mode: PerformHiddenLayout,
+    sizing_mode: InherentSize,
+    axis: Both,
     available: SizeSpace::definite(width=0.0, height=0.0),
     known_width: None,
     known_height: None,
+    parent_width: None,
+    parent_height: None,
+    collapsible_top: false,
+    collapsible_bottom: false,
   }
 }
 
 ///|
-/// Result of a layout/measure pass (taffy `LayoutOutput` stub).
+/// Attach explicit containing-block parent dimensions for percentage resolution.
+pub fn LayoutInput::with_parent_size(
+  self : LayoutInput,
+  parent_width : Double?,
+  parent_height : Double?,
+) -> LayoutInput {
+  { ..self, parent_width, parent_height, }
+}
+
+///|
+/// Set the `SizingMode` (`InherentSize` vs `ContentSize`) on `LayoutInput`.
+pub fn LayoutInput::with_sizing_mode(
+  self : LayoutInput,
+  sizing_mode : SizingMode,
+) -> LayoutInput {
+  { ..self, sizing_mode, }
+}
+
+///|
+/// Set the `RequestedAxis` (`Horizontal`, `Vertical`, or `Both`) on `LayoutInput`.
+pub fn LayoutInput::with_axis(
+  self : LayoutInput,
+  axis : RequestedAxis,
+) -> LayoutInput {
+  { ..self, axis, }
+}
+
+///|
+/// Set whether vertical margins can collapse with parent at top/bottom.
+pub fn LayoutInput::with_collapsible_margins(
+  self : LayoutInput,
+  collapsible_top : Bool,
+  collapsible_bottom : Bool,
+) -> LayoutInput {
+  { ..self, collapsible_top, collapsible_bottom, }
+}
+
+///|
+/// Result of a layout/measure pass (taffy `LayoutOutput`).
 #derive(Eq, Debug)
 pub(all) struct LayoutOutput {
   width : Double
   height : Double
+  /// Scrollable content extent width (W3C `scrollWidth` / Taffy `content_size.width`).
+  content_width : Double
+  /// Scrollable content extent height (W3C `scrollHeight` / Taffy `content_size.height`).
+  content_height : Double
+  /// Scrollable overflow rectangle relative to inner border box (physical axes).
+  overflow_left : Double
+  overflow_top : Double
+  overflow_right : Double
+  overflow_bottom : Double
   first_baseline : Double?
-  /// Absolute/fixed candidates bubbling to a containing block (taffy lite).
+  /// Positive/negative collapsible top margin set (Block layout).
+  top_margin_pos : Double
+  top_margin_neg : Double
+  /// Positive/negative collapsible bottom margin set (Block layout).
+  bottom_margin_pos : Double
+  bottom_margin_neg : Double
+  /// Whether this block is empty/self-collapsing so top & bottom margins collapse through.
+  margins_can_collapse_through : Bool
+  /// Absolute/fixed candidates bubbling to a containing block.
   oof_candidates : Array[OofCandidate]
+}
+
+///|
+let empty_oof_candidates : Array[OofCandidate] = []
+
+///|
+let zero_layout_output_singleton : LayoutOutput = {
+  width: 0.0,
+  height: 0.0,
+  content_width: 0.0,
+  content_height: 0.0,
+  overflow_left: 0.0,
+  overflow_top: 0.0,
+  overflow_right: 0.0,
+  overflow_bottom: 0.0,
+  first_baseline: None,
+  top_margin_pos: 0.0,
+  top_margin_neg: 0.0,
+  bottom_margin_pos: 0.0,
+  bottom_margin_neg: 0.0,
+  margins_can_collapse_through: false,
+  oof_candidates: empty_oof_candidates,
 }
 
 ///|
 /// `LayoutOutput::zero` layout helper.
 pub fn LayoutOutput::zero() -> LayoutOutput {
-  { width: 0.0, height: 0.0, first_baseline: None, oof_candidates: [], }
+  zero_layout_output_singleton
 }
 
 ///|
 /// `LayoutOutput::hidden` layout helper.
 pub fn LayoutOutput::hidden() -> LayoutOutput {
-  LayoutOutput::zero()
+  zero_layout_output_singleton
 }
 
 ///|
 /// `LayoutOutput::new` layout helper.
 pub fn LayoutOutput::new(width~ : Double, height~ : Double) -> LayoutOutput {
-  { width, height, first_baseline: None, oof_candidates: [], }
+  {
+    width,
+    height,
+    content_width: 0.0,
+    content_height: 0.0,
+    overflow_left: 0.0,
+    overflow_top: 0.0,
+    overflow_right: 0.0,
+    overflow_bottom: 0.0,
+    first_baseline: None,
+    top_margin_pos: 0.0,
+    top_margin_neg: 0.0,
+    bottom_margin_pos: 0.0,
+    bottom_margin_neg: 0.0,
+    margins_can_collapse_through: false,
+    oof_candidates: empty_oof_candidates,
+  }
 }
 
 ///|
@@ -180,7 +450,23 @@ pub fn LayoutOutput::with_baseline(
   height~ : Double,
   baseline : Double?,
 ) -> LayoutOutput {
-  { width, height, first_baseline: baseline, oof_candidates: [], }
+  {
+    width,
+    height,
+    content_width: 0.0,
+    content_height: 0.0,
+    overflow_left: 0.0,
+    overflow_top: 0.0,
+    overflow_right: 0.0,
+    overflow_bottom: 0.0,
+    first_baseline: baseline,
+    top_margin_pos: 0.0,
+    top_margin_neg: 0.0,
+    bottom_margin_pos: 0.0,
+    bottom_margin_neg: 0.0,
+    margins_can_collapse_through: false,
+    oof_candidates: empty_oof_candidates,
+  }
 }
 
 ///|
@@ -193,75 +479,78 @@ pub fn LayoutOutput::with_first_baseline(
 }
 
 ///|
+/// Attach scrollable content size and overflow bounds to a `LayoutOutput`.
+pub fn LayoutOutput::with_content_size(
+  self : LayoutOutput,
+  content_width~ : Double,
+  content_height~ : Double,
+) -> LayoutOutput {
+  {
+    ..self,
+    content_width,
+    content_height,
+    overflow_right: if content_width > self.overflow_right {
+      content_width
+    } else {
+      self.overflow_right
+    },
+    overflow_bottom: if content_height > self.overflow_bottom {
+      content_height
+    } else {
+      self.overflow_bottom
+    },
+  }
+}
+
+///|
+/// Attach full physical scrollable overflow rectangle and computed content dimensions.
+pub fn LayoutOutput::with_overflow_rect(
+  self : LayoutOutput,
+  left : Double,
+  top : Double,
+  right : Double,
+  bottom : Double,
+  content_width : Double,
+  content_height : Double,
+) -> LayoutOutput {
+  {
+    ..self,
+    content_width,
+    content_height,
+    overflow_left: left,
+    overflow_top: top,
+    overflow_right: right,
+    overflow_bottom: bottom,
+  }
+}
+
+///|
+/// Attach block-axis collapsible margin metadata to a `LayoutOutput`.
+pub fn LayoutOutput::with_collapsible_margins(
+  self : LayoutOutput,
+  top_margin_pos : Double,
+  top_margin_neg : Double,
+  bottom_margin_pos : Double,
+  bottom_margin_neg : Double,
+  margins_can_collapse_through : Bool,
+) -> LayoutOutput {
+  {
+    ..self,
+    top_margin_pos,
+    top_margin_neg,
+    bottom_margin_pos,
+    bottom_margin_neg,
+    margins_can_collapse_through,
+  }
+}
+
+///|
 /// `LayoutOutput::with_oof` layout helper.
 pub fn LayoutOutput::with_oof(
   self : LayoutOutput,
   oof_candidates : ArrayView[OofCandidate],
 ) -> LayoutOutput {
-  {
-    width: self.width,
-    height: self.height,
-    first_baseline: self.first_baseline,
-    oof_candidates: oof_candidates.to_owned(),
-  }
-}
-
-///|
-/// Per-node layout cache (taffy `Cache` stand-in: list of input→output).
-pub(all) struct LayoutCache {
-  mut entries : Array[(LayoutInput, LayoutOutput)]
-}
-
-///|
-/// `LayoutCache::new` layout helper.
-pub fn LayoutCache::new() -> LayoutCache {
-  { entries: [], }
-}
-
-///|
-/// `LayoutCache::is_empty` layout helper.
-pub fn LayoutCache::is_empty(self : LayoutCache) -> Bool {
-  self.entries.length() == 0
-}
-
-///|
-/// `LayoutCache::clear` layout helper.
-pub fn LayoutCache::clear(self : LayoutCache) -> Unit {
-  self.entries.clear()
-}
-
-///|
-/// `LayoutCache::get` layout helper.
-pub fn LayoutCache::get(
-  self : LayoutCache,
-  input : LayoutInput,
-) -> LayoutOutput? {
-  for pair in self.entries {
-    let (asked, output) = pair
-    if asked == input {
-      return Some(output)
-    }
-  }
-  None
-}
-
-///|
-/// `LayoutCache::store` layout helper.
-pub fn LayoutCache::store(
-  self : LayoutCache,
-  input : LayoutInput,
-  output : LayoutOutput,
-) -> Unit {
-  let mut i = 0
-  while i < self.entries.length() {
-    let (asked, _) = self.entries[i]
-    if asked == input {
-      self.entries[i] = (input, output)
-      return
-    }
-    i = i + 1
-  }
-  self.entries.push((input, output))
+  { ..self, oof_candidates: oof_candidates.to_owned(), }
 }
 
 ///|
@@ -319,7 +608,6 @@ pub fn TableCellPaintInfo::default() -> TableCellPaintInfo {
 pub(all) enum DetailedLayoutInfo {
   DetailedNone
   TableCellPaint(TableCellPaintInfo)
-  // TODO(taffy): DetailedGrid(DetailedGridInfo) when grid compute lands.
 }
 
 ///|

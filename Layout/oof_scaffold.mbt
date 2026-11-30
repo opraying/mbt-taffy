@@ -60,18 +60,76 @@ pub fn InsetEdges::auto() -> InsetEdges {
 }
 
 ///|
-/// Bubbling absolute/fixed candidate (taffy `OofCandidate` lite — static pos +
-/// optional float-avoid edges from the collecting BFC).
+/// Bubbling absolute/fixed candidate (taffy `OofCandidate` — static position area & alignment
+/// plus optional float-avoid edges from the collecting BFC).
 #derive(Eq, Debug)
 pub(all) struct OofCandidate {
   node : NodeId
   position : Position
   static_x : Double
   static_y : Double
+  /// Static-position rectangle & alignment in the horizontal axis.
+  static_x_pos : AxisStaticPosition
+  /// Static-position rectangle & alignment in the vertical axis.
+  static_y_pos : AxisStaticPosition
   /// Content x past an active left float at static_y (None = no left float).
   avoid_left : Double?
   /// Content x before an active right float at static_y.
   avoid_right : Double?
+}
+
+///|
+/// Construct an `OofCandidate` with point static coordinates `(static_x, static_y)`.
+pub fn OofCandidate::new(
+  node : NodeId,
+  position : Position,
+  static_x~ : Double = 0.0,
+  static_y~ : Double = 0.0,
+  avoid_left~ : Double? = None,
+  avoid_right~ : Double? = None,
+) -> OofCandidate {
+  {
+    node,
+    position,
+    static_x,
+    static_y,
+    static_x_pos: AxisStaticPosition::point(static_x),
+    static_y_pos: AxisStaticPosition::point(static_y),
+    avoid_left,
+    avoid_right,
+  }
+}
+
+///|
+/// Translate an `OofCandidate`'s static position and float-avoid coordinates by `(dx, dy)`.
+pub fn oof_candidate_translate(
+  cand : OofCandidate,
+  dx : Double,
+  dy : Double,
+) -> OofCandidate {
+  {
+    ..cand,
+    static_x: cand.static_x + dx,
+    static_y: cand.static_y + dy,
+    static_x_pos: {
+      ..cand.static_x_pos,
+      area_start: cand.static_x_pos.area_start + dx,
+      area_end: cand.static_x_pos.area_end + dx,
+    },
+    static_y_pos: {
+      ..cand.static_y_pos,
+      area_start: cand.static_y_pos.area_start + dy,
+      area_end: cand.static_y_pos.area_end + dy,
+    },
+    avoid_left: match cand.avoid_left {
+      Some(v) => Some(v + dx)
+      None => None
+    },
+    avoid_right: match cand.avoid_right {
+      Some(v) => Some(v + dx)
+      None => None
+    },
+  }
 }
 
 ///|
@@ -139,7 +197,7 @@ pub fn containing_block_claims_accepts(
 
 ///|
 /// Resolve Length inset, or Percent against `axis` (CB width for L/R, height for T/B).
-/// `Auto` / Percent without axis → None.
+/// `Auto` / intrinsic / Percent without axis → None.
 pub fn inset_resolve(dim : Dimension, axis : Double?) -> Double? {
   match dim {
     Length(v) => Some(v)
@@ -148,7 +206,14 @@ pub fn inset_resolve(dim : Dimension, axis : Double?) -> Double? {
         None => None
         Some(basis) => Some(p * basis)
       }
-    Auto | Fr(_) => None
+    Auto
+    | Fr(_)
+    | MinContent
+    | MaxContent
+    | FitContent(_)
+    | FitContentPercent(_)
+    | FitContentKeyword
+    | Stretch => None
   }
 }
 
@@ -247,7 +312,14 @@ pub fn inset_to_sticky_edge(dim : Dimension) -> StickyEdge {
   match dim {
     Length(v) => StickyLength(v)
     Percent(p) => StickyPercent(p)
-    Auto | Fr(_) => StickyAuto
+    Auto
+    | Fr(_)
+    | MinContent
+    | MaxContent
+    | FitContent(_)
+    | FitContentPercent(_)
+    | FitContentKeyword
+    | Stretch => StickyAuto
   }
 }
 

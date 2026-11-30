@@ -1,24 +1,34 @@
-/// - **Overlay**: builder-values — CSS Grid track definitions (`GridTrackSize`), `minmax` bounds, and preferred-size helpers.
+/// - **Overlay**: builder-values — CSS Grid track definitions (`GridTrackSize`, `GridRepeatCount`), explicit/implicit track initialization (`repeat(auto-fill/auto-fit)`, `grid-auto-rows/columns`), and track sizing function predicates.
 
 ///|
-/// First slices of taffy 0.15 `compute/grid/mod.rs` into `LayoutTree`.
-/// Source mirror: `taffy 0.15 src/compute/grid/**`.
-/// Length + Percent + Fr + Auto + minmax explicit tracks + row-major auto-place;
-/// Auto track size = max preferred of 1×1 items in that track;
-/// uniform `LayoutStyle.gap` gutters between consecutive tracks (both axes);
-/// item align-items / justify-items lite inside 1×1 cells (Stretch default);
-/// place-content / align-content lite distributes free space across tracks;
-/// span/dense still TODO.
+/// Maximum explicit/implicit grid tracks per axis (CSS Grid overlarge-grid clamp).
+const MAX_GRID_TRACKS : Int32 = 1000
 
 ///|
-/// Grid track sizing function: plain `Dimension` or CSS `minmax(min, max)`.
-/// Kept local so `Dimension` matches in flex/block/oof stay exhaustive.
+/// CSS Grid `repeat(...)` count mode (`Count(n)`, `AutoFill`, `AutoFit`).
+#derive(Eq, Debug)
+pub(all) enum GridRepeatCount {
+  Count(Int32)
+  AutoFill
+  AutoFit
+}
+
+///|
+/// Format `GridRepeatCount` using its debug representation.
+pub impl Show for GridRepeatCount with fn output(self, logger) {
+  logger.write_string(@debug.to_string(self))
+}
+
+///|
+/// Grid track sizing function: plain `Dimension`, CSS `minmax(min, max)`, or `repeat(...)`.
 #derive(Eq, Debug)
 pub(all) enum GridTrackSize {
-  /// Auto / Length / Percent / Fr track.
+  /// Auto / Length / Percent / Fr / MinContent / MaxContent / FitContent track.
   Simple(Dimension)
-  /// CSS `minmax(min, max)` — Length/Percent/Fr-lite bounds.
+  /// CSS `minmax(min, max)` track sizing function.
   MinMax(Dimension, Dimension)
+  /// CSS `repeat(count | auto-fill | auto-fit, <track-list>)`.
+  Repeat(GridRepeatCount, Array[GridTrackSize])
 }
 
 ///|
@@ -52,9 +62,58 @@ pub fn GridTrackSize::auto() -> GridTrackSize {
 }
 
 ///|
+/// Construct a `min-content` grid track sizing function.
+pub fn GridTrackSize::min_content() -> GridTrackSize {
+  Simple(MinContent)
+}
+
+///|
+/// Construct a `max-content` grid track sizing function.
+pub fn GridTrackSize::max_content() -> GridTrackSize {
+  Simple(MaxContent)
+}
+
+///|
+/// Construct a `fit-content(<length>)` grid track sizing function.
+pub fn GridTrackSize::fit_content(v : Double) -> GridTrackSize {
+  Simple(FitContent(v))
+}
+
+///|
+/// Construct a `fit-content(<percentage>)` grid track sizing function.
+pub fn GridTrackSize::fit_content_percent(p : Double) -> GridTrackSize {
+  Simple(FitContentPercent(p))
+}
+
+///|
 /// `GridTrackSize::minmax` layout helper.
 pub fn GridTrackSize::minmax(min : Dimension, max : Dimension) -> GridTrackSize {
   MinMax(min, max)
+}
+
+///|
+/// Construct a fixed-count `repeat(count, tracks)` track template component.
+pub fn GridTrackSize::repeat_count(
+  count : Int32,
+  tracks : ArrayView[GridTrackSize],
+) -> GridTrackSize {
+  Repeat(Count(if count < 0 { 0 } else { count }), tracks.to_owned())
+}
+
+///|
+/// Construct a `repeat(auto-fill, tracks)` track template component.
+pub fn GridTrackSize::repeat_auto_fill(
+  tracks : ArrayView[GridTrackSize],
+) -> GridTrackSize {
+  Repeat(AutoFill, tracks.to_owned())
+}
+
+///|
+/// Construct a `repeat(auto-fit, tracks)` track template component.
+pub fn GridTrackSize::repeat_auto_fit(
+  tracks : ArrayView[GridTrackSize],
+) -> GridTrackSize {
+  Repeat(AutoFit, tracks.to_owned())
 }
 
 ///|
@@ -76,53 +135,9 @@ pub fn grid_tracks_from_dimensions(
 }
 
 ///|
-/// Resolve a style Dimension against an optional parent axis size
-/// (taffy `MaybeResolve` subset used by grid container constants).
-/// `Fr` needs a free-space pass → always None here.
+/// Resolve a style Dimension against an optional parent axis size.
 pub fn grid_resolve_dimension(dim : Dimension, parent : Double?) -> Double? {
-  match dim {
-    Fr(_) => None
-    Auto | Length(_) | Percent(_) => flex_resolve_dimension(dim, parent)
-  }
-}
-
-///|
-/// Resolve a minmax **min** bound to px (Fr/Auto → 0 lite).
-fn grid_minmax_min_px(dim : Dimension, basis : Double?) -> Double {
-  match dim {
-    Length(v) => v
-    Percent(p) =>
-      match basis {
-        Some(b) => p * b
-        None => 0.0
-      }
-    Auto | Fr(_) => 0.0
-  }
-}
-
-///|
-/// Resolve a minmax **max** bound to px. `None` = unlimited (Auto) or Fr
-/// (handled as flexible separately). Percent without basis → None.
-fn grid_minmax_max_px(dim : Dimension, basis : Double?) -> Double? {
-  match dim {
-    Length(v) => Some(v)
-    Percent(p) =>
-      match basis {
-        Some(b) => Some(p * b)
-        None => None
-      }
-    Auto | Fr(_) => None
-  }
-}
-
-///|
-/// CSS: if max < min, max is floored by min (minmax(min, min)).
-fn grid_minmax_floor_max(min_px : Double, max_px : Double) -> Double {
-  if max_px < min_px {
-    min_px
-  } else {
-    max_px
-  }
+  flex_resolve_dimension(dim, parent)
 }
 
 ///|
@@ -144,8 +159,7 @@ pub fn grid_available_definite(space : AvailableSpace) -> Double? {
 }
 
 ///|
-/// Style-based preferred outer size for a grid container (length/% against
-/// parent available; Auto → None). Aspect-ratio / box-sizing still TODO.
+/// Style-based preferred outer size for a grid container.
 pub fn grid_styled_known_size(
   style : LayoutStyle,
   parent_w : Double?,
@@ -184,178 +198,380 @@ pub fn grid_outer_node_size(
 }
 
 ///|
-/// Fallback outer size when tracks are not yet sized: known → available → pad.
-fn grid_fallback_axis(
-  known : Double?,
-  available : Double?,
-  pad : Double,
-) -> Double {
-  match known {
-    Some(v) => v
-    None =>
-      match available {
-        Some(v) => v
-        None => pad
-      }
-  }
-}
-
-///|
-/// True when every template entry is supported (Simple Length/Percent/Fr/Auto
-/// or MinMax). Empty ⇒ true. Other keywords stay TODO.
-fn grid_tracks_length_percent_or_fr(tracks : Array[GridTrackSize]) -> Bool {
-  for track in tracks {
-    match track {
-      Simple(Length(_) | Percent(_) | Fr(_) | Auto) => ()
-      MinMax(_, _) => ()
-    }
-  }
-  true
-}
-
-///|
-/// True when any template entry is Auto (needs item preferred contribution).
-fn grid_tracks_any_auto(tracks : Array[GridTrackSize]) -> Bool {
-  for track in tracks {
-    match track {
-      Simple(Auto) => return true
-      Simple(Length(_) | Percent(_) | Fr(_)) | MinMax(_, _) => ()
-    }
-  }
-  false
-}
-
-///|
-/// True when any template needs a definite content-box basis (Percent bound).
-fn grid_tracks_any_percent(tracks : Array[GridTrackSize]) -> Bool {
-  for track in tracks {
-    match track {
-      Simple(Percent(_)) => return true
-      MinMax(min_d, max_d) =>
-        match (min_d, max_d) {
-          (Percent(_), _) | (_, Percent(_)) => return true
-          (Auto | Length(_) | Fr(_), Auto | Length(_) | Fr(_)) => ()
+/// Clamp resolved grid track sizes against `minmax(min, max)` bounds and return a new array.
+pub fn grid_clamp_track_sizes(
+  tracks : ArrayView[GridTrackSize],
+  sizes : ArrayView[Double],
+  basis : Double?,
+) -> Array[Double] {
+  let out = sizes.to_owned()
+  let n = tracks.length()
+  let mut i = 0
+  while i < n && i < out.length() {
+    match tracks[i] {
+      MinMax(min_d, max_d) => {
+        let min_px = match grid_dim_definite(min_d, basis) {
+          Some(v) => v
+          None => 0.0
         }
-      Simple(Auto | Length(_) | Fr(_)) => ()
+        if out[i] < min_px {
+          out[i] = min_px
+        }
+        match max_d {
+          Fr(_) => ()
+          _ =>
+            match grid_dim_definite(max_d, basis) {
+              Some(m) => {
+                let hi = if m < min_px { min_px } else { m }
+                if out[i] > hi {
+                  out[i] = hi
+                }
+              }
+              None => ()
+            }
+        }
+      }
+      Simple(_) | Repeat(_, _) => ()
     }
+    i = i + 1
   }
-  false
+  out
 }
 
 ///|
-/// True when any template is `minmax(...)`.
-fn grid_tracks_any_minmax(tracks : Array[GridTrackSize]) -> Bool {
-  for track in tracks {
-    match track {
-      MinMax(_, _) => return true
-      Simple(_) => ()
-    }
-  }
-  false
+/// Counts of negative-implicit, explicit, and positive-implicit grid tracks along one axis.
+priv struct GridTrackCounts {
+  mut negative_implicit : Int32
+  explicit : Int32
+  mut positive_implicit : Int32
 }
 
 ///|
-/// Pack track origins sequentially from the first offset, inserting `gap`.
-/// Keeps `offsets[0]` (alignment start) and rewrites the rest after a size clamp.
-fn grid_repack_track_offsets(
-  offsets : Array[Double],
-  sizes : Array[Double],
-  gap : Double,
+fn GridTrackCounts::len(self : GridTrackCounts) -> Int32 {
+  self.negative_implicit + self.explicit + self.positive_implicit
+}
+
+///|
+fn GridTrackCounts::implicit_start_line(self : GridTrackCounts) -> Int32 {
+  -self.negative_implicit
+}
+
+///|
+fn GridTrackCounts::implicit_end_line(self : GridTrackCounts) -> Int32 {
+  self.explicit + self.positive_implicit
+}
+
+///|
+/// Convert an OriginZero grid line into an index into the interleaved `[Gutter, Track, ...]` array.
+fn GridTrackCounts::oz_line_to_vec_index(
+  self : GridTrackCounts,
+  oz : Int32,
+) -> Int32 {
+  let shifted = oz + self.negative_implicit
+  let clamped = if shifted < 0 {
+    0
+  } else if shifted > self.len() {
+    self.len()
+  } else {
+    shifted
+  }
+  clamped * 2
+}
+
+///|
+priv enum GridTrackKind {
+  Track
+  Gutter
+}
+
+///|
+/// Internal grid track or gutter used by the §11.4-11.8 CSS Grid Track Sizing Algorithm.
+priv struct GridTrack {
+  kind : GridTrackKind
+  mut is_collapsed : Bool
+  mut min_fn : Dimension
+  mut max_fn : Dimension
+  mut offset : Double
+  mut base_size : Double
+  mut growth_limit : Double
+  content_alignment_adjustment : Double
+  mut item_incurred_increase : Double
+  mut base_size_planned_increase : Double
+  mut growth_limit_planned_increase : Double
+  mut infinitely_growable : Bool
+  mut fit_content_limit : Double
+}
+
+///|
+const GRID_INF : Double = 1.0e308
+
+///|
+fn grid_is_inf(v : Double) -> Bool {
+  v >= 1.0e300
+}
+
+///|
+fn GridTrack::new(min_fn : Dimension, max_fn : Dimension) -> GridTrack {
+  {
+    kind: Track,
+    is_collapsed: false,
+    min_fn,
+    max_fn,
+    offset: 0.0,
+    base_size: 0.0,
+    growth_limit: 0.0,
+    content_alignment_adjustment: 0.0,
+    item_incurred_increase: 0.0,
+    base_size_planned_increase: 0.0,
+    growth_limit_planned_increase: 0.0,
+    infinitely_growable: false,
+    fit_content_limit: GRID_INF,
+  }
+}
+
+///|
+fn GridTrack::gutter(size : Double) -> GridTrack {
+  let d = Length(if size < 0.0 { 0.0 } else { size })
+  {
+    kind: Gutter,
+    is_collapsed: false,
+    min_fn: d,
+    max_fn: d,
+    offset: 0.0,
+    base_size: 0.0,
+    growth_limit: 0.0,
+    content_alignment_adjustment: 0.0,
+    item_incurred_increase: 0.0,
+    base_size_planned_increase: 0.0,
+    growth_limit_planned_increase: 0.0,
+    infinitely_growable: false,
+    fit_content_limit: GRID_INF,
+  }
+}
+
+///|
+fn GridTrack::collapse(self : GridTrack) -> Unit {
+  self.is_collapsed = true
+  self.min_fn = Length(0.0)
+  self.max_fn = Length(0.0)
+  self.fit_content_limit = GRID_INF
+}
+
+///|
+/// Decompose a single non-Repeat `GridTrackSize` into `(min_fn, max_fn)` per CSS Grid §7.2.
+fn grid_track_min_max_fns(ts : GridTrackSize) -> (Dimension, Dimension) {
+  match ts {
+    Simple(Fr(f)) => (Auto, Fr(f))
+    Simple(FitContent(px)) => (Auto, FitContent(px))
+    Simple(FitContentPercent(p)) => (Auto, FitContentPercent(p))
+    Simple(FitContentKeyword) => (Auto, Auto)
+    Simple(d) => (d, d)
+    MinMax(lo, hi) => {
+      // Fr is invalid as a minmax min bound -> behaves as auto per CSS Grid §7.2.1.
+      let min_d = match lo {
+        Fr(_) | FitContent(_) | FitContentPercent(_) | FitContentKeyword => Auto
+        other => other
+      }
+      (min_d, hi)
+    }
+    Repeat(_, _) => (Auto, Auto)
+  }
+}
+
+///|
+fn grid_dim_definite(dim : Dimension, basis : Double?) -> Double? {
+  match dim {
+    Length(v) => Some(if v < 0.0 { 0.0 } else { v })
+    Percent(p) =>
+      match basis {
+        Some(b) => {
+          let v = p * b
+          Some(if v < 0.0 { 0.0 } else { v })
+        }
+        None => None
+      }
+    Auto
+    | Fr(_)
+    | MinContent
+    | MaxContent
+    | FitContent(_)
+    | FitContentPercent(_)
+    | FitContentKeyword
+    | Stretch => None
+  }
+}
+
+///|
+fn grid_dim_is_fr(dim : Dimension) -> Bool {
+  match dim {
+    Fr(_) => true
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_fr_value(dim : Dimension) -> Double {
+  match dim {
+    Fr(v) => if v < 0.0 { 0.0 } else { v }
+    _ => 0.0
+  }
+}
+
+///|
+fn grid_dim_is_auto(dim : Dimension) -> Bool {
+  match dim {
+    Auto | Stretch | FitContentKeyword => true
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_is_min_content(dim : Dimension) -> Bool {
+  match dim {
+    MinContent => true
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_is_max_content(dim : Dimension) -> Bool {
+  match dim {
+    MaxContent => true
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_is_fit_content(dim : Dimension) -> Bool {
+  match dim {
+    FitContent(_) | FitContentPercent(_) => true
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_uses_percentage(dim : Dimension) -> Bool {
+  match dim {
+    Percent(_) | FitContentPercent(_) => true
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_behaves_as_auto(dim : Dimension, basis : Double?) -> Bool {
+  match dim {
+    Auto | Stretch | FitContentKeyword => true
+    Percent(_) => basis is None
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_is_intrinsic(dim : Dimension) -> Bool {
+  match dim {
+    Auto
+    | MinContent
+    | MaxContent
+    | FitContent(_)
+    | FitContentPercent(_)
+    | FitContentKeyword
+    | Stretch => true
+    Length(_) | Percent(_) | Fr(_) => false
+  }
+}
+
+///|
+fn grid_dim_is_max_content_alike(dim : Dimension) -> Bool {
+  match dim {
+    Auto
+    | MaxContent
+    | FitContent(_)
+    | FitContentPercent(_)
+    | FitContentKeyword => true
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_is_max_or_fit_content(dim : Dimension) -> Bool {
+  match dim {
+    MaxContent | FitContent(_) | FitContentPercent(_) => true
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_fit_content_limit(dim : Dimension, basis : Double?) -> Double {
+  match dim {
+    FitContent(px) => if px < 0.0 { 0.0 } else { px }
+    FitContentPercent(p) =>
+      match basis {
+        Some(b) => {
+          let v = p * b
+          if v < 0.0 {
+            0.0
+          } else {
+            v
+          }
+        }
+        None => GRID_INF
+      }
+    _ => GRID_INF
+  }
+}
+
+///|
+fn grid_dim_definite_limit(dim : Dimension, basis : Double?) -> Double? {
+  match dim {
+    Length(v) => Some(if v < 0.0 { 0.0 } else { v })
+    Percent(p) =>
+      match basis {
+        Some(b) => Some(if p * b < 0.0 { 0.0 } else { p * b })
+        None => None
+      }
+    FitContent(px) => Some(if px < 0.0 { 0.0 } else { px })
+    FitContentPercent(p) =>
+      match basis {
+        Some(b) => Some(if p * b < 0.0 { 0.0 } else { p * b })
+        None => None
+      }
+    _ => None
+  }
+}
+
+///|
+fn GridTrack::is_flexible(self : GridTrack) -> Bool {
+  grid_dim_is_fr(self.max_fn)
+}
+
+///|
+fn GridTrack::flex_factor(self : GridTrack) -> Double {
+  grid_dim_fr_value(self.max_fn)
+}
+
+///|
+fn GridTrack::uses_percentage(self : GridTrack) -> Bool {
+  grid_dim_uses_percentage(self.min_fn) || grid_dim_uses_percentage(self.max_fn)
+}
+
+///|
+fn GridTrack::has_intrinsic_sizing(self : GridTrack) -> Bool {
+  grid_dim_is_intrinsic(self.min_fn) || grid_dim_is_intrinsic(self.max_fn)
+}
+
+///|
+fn GridTrack::resolve_fit_content_limit(
+  self : GridTrack,
+  basis : Double?,
 ) -> Unit {
-  let n = sizes.length()
-  if n == 0 || offsets.length() < n {
-    return
-  }
-  let mut cursor = offsets[0] + sizes[0]
-  for i in 1..<n {
-    cursor = cursor + gap
-    offsets[i] = cursor
-    cursor = cursor + sizes[i]
-  }
+  self.fit_content_limit = grid_dim_fit_content_limit(self.max_fn, basis)
 }
 
 ///|
-/// True when any template is Fr or minmax(_, Fr) (flexes into free space).
-fn grid_tracks_any_fr(tracks : Array[GridTrackSize]) -> Bool {
-  for track in tracks {
-    match track {
-      Simple(Fr(_)) => return true
-      MinMax(_, Fr(_)) => return true
-      Simple(Auto | Length(_) | Percent(_))
-      | MinMax(_, Auto | Length(_) | Percent(_)) => ()
-    }
-  }
-  false
-}
-
-///|
-/// Sum of fixed Length contributions; Percent/Auto/Fr contribute 0.
-/// MinMax non-fr → min Length (when min is Length); callers gate Percent.
-fn grid_sum_length_tracks(tracks : Array[GridTrackSize]) -> Double {
-  let mut sum = 0.0
-  for track in tracks {
-    match track {
-      Simple(Length(v)) => sum = sum + v
-      MinMax(Length(v), Fr(_)) => sum = sum + v
-      MinMax(Length(v), Auto | Length(_) | Percent(_)) => sum = sum + v
-      Simple(Auto | Percent(_) | Fr(_))
-      | MinMax(Auto | Percent(_) | Fr(_), _) => ()
-    }
-  }
-  sum
-}
-
-///|
-/// Skip DisplayNone / OOF / floated children during 1×1 auto-place.
-fn grid_child_skips_auto_place(style : LayoutStyle) -> Bool {
-  let skip_float = match style.css_float {
-    FloatNone => false
-    FloatLeft | FloatRight => true
-  }
-  style.display == DisplayNone || style.position.is_out_of_flow() || skip_float
-}
-
-///|
-/// Preferred outer size of a grid item: style Length/% first, else
-/// `ComputeSize` via `tree.compute_child_layout` (+ `default_leaf_measure`).
-fn grid_item_preferred(
-  tree : LayoutTree,
-  child : NodeId,
-  parent_w : Double?,
-  parent_h : Double?,
-) -> (Double, Double) {
-  let style = tree.require(child).style
-  let (sw, sh) = style_sized_axes(style, parent_w, parent_h)
-  match (sw, sh) {
-    (Some(w), Some(h)) => (w, h)
-    (ow, oh) => {
-      let avail_w = match parent_w {
-        Some(v) => Definite(v)
-        None => MaxContent
-      }
-      let avail_h = match parent_h {
-        Some(v) => Definite(v)
-        None => MaxContent
-      }
-      let out = tree.compute_child_layout(
-        child,
-        {
-          run_mode: ComputeSize,
-          available: { width: avail_w, height: avail_h, },
-          known_width: ow,
-          known_height: oh,
-        },
-        default_leaf_measure,
-      )
-      let w = match ow {
-        Some(v) => v
-        None => out.width
-      }
-      let h = match oh {
-        Some(v) => v
-        None => out.height
-      }
-      (w, h)
-    }
+fn GridTrack::fit_content_limited_growth_limit(self : GridTrack) -> Double {
+  if self.fit_content_limit < self.growth_limit {
+    self.fit_content_limit
+  } else {
+    self.growth_limit
   }
 }

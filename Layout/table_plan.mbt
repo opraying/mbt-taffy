@@ -262,12 +262,12 @@ fn table_cell_preferred(
       }
       let out = tree.compute_child_layout(
         cell,
-        {
-          run_mode: ComputeSize,
-          available: { width: avail_w, height: avail_h, },
-          known_width: ow,
-          known_height: oh,
-        },
+        LayoutInput::compute_size_axis(
+          { width: avail_w, height: avail_h, },
+          Both,
+          known_width=ow,
+          known_height=oh,
+        ),
         measure,
       )
       let w = match ow {

@@ -6,48 +6,7 @@ pub fn LayoutStyle::with_writing_direction(
   self : LayoutStyle,
   writing_direction : WritingDirection,
 ) -> LayoutStyle {
-  self.clone_with(
-    self.display,
-    self.flex_direction,
-    self.flex_wrap,
-    writing_direction,
-    self.writing_mode,
-    self.flex_grow,
-    self.flex_shrink,
-    self.flex_basis,
-    self.width,
-    self.height,
-    self.min_width,
-    self.min_height,
-    self.max_width,
-    self.max_height,
-    self.padding,
-    self.margin,
-    self.gap,
-    self.align_items,
-    self.align_content,
-    self.align_self,
-    self.css_float,
-    self.clear,
-    self.grid_template_columns,
-    self.grid_template_rows,
-    self.position,
-    self.inset,
-    self.z_index,
-    self.opacity,
-    self.has_transform,
-    self.has_filter,
-    self.overflow_x,
-    self.overflow_y,
-    self.aspect_ratio,
-    self.intrinsic_width,
-    self.intrinsic_height,
-    self.margin_auto,
-    self.scroll_padding,
-    self.scroll_margin,
-    self.border_collapse,
-    self.border,
-  )
+  { ..self, writing_direction, }
 }
 
 ///|
@@ -56,48 +15,7 @@ pub fn LayoutStyle::with_writing_mode(
   self : LayoutStyle,
   writing_mode : WritingMode,
 ) -> LayoutStyle {
-  self.clone_with(
-    self.display,
-    self.flex_direction,
-    self.flex_wrap,
-    self.writing_direction,
-    writing_mode,
-    self.flex_grow,
-    self.flex_shrink,
-    self.flex_basis,
-    self.width,
-    self.height,
-    self.min_width,
-    self.min_height,
-    self.max_width,
-    self.max_height,
-    self.padding,
-    self.margin,
-    self.gap,
-    self.align_items,
-    self.align_content,
-    self.align_self,
-    self.css_float,
-    self.clear,
-    self.grid_template_columns,
-    self.grid_template_rows,
-    self.position,
-    self.inset,
-    self.z_index,
-    self.opacity,
-    self.has_transform,
-    self.has_filter,
-    self.overflow_x,
-    self.overflow_y,
-    self.aspect_ratio,
-    self.intrinsic_width,
-    self.intrinsic_height,
-    self.margin_auto,
-    self.scroll_padding,
-    self.scroll_margin,
-    self.border_collapse,
-    self.border,
-  )
+  { ..self, writing_mode, }
 }
 
 ///|
@@ -135,48 +53,7 @@ pub fn LayoutStyle::with_border_collapse(
   self : LayoutStyle,
   border_collapse : BorderCollapse,
 ) -> LayoutStyle {
-  self.clone_with(
-    self.display,
-    self.flex_direction,
-    self.flex_wrap,
-    self.writing_direction,
-    self.writing_mode,
-    self.flex_grow,
-    self.flex_shrink,
-    self.flex_basis,
-    self.width,
-    self.height,
-    self.min_width,
-    self.min_height,
-    self.max_width,
-    self.max_height,
-    self.padding,
-    self.margin,
-    self.gap,
-    self.align_items,
-    self.align_content,
-    self.align_self,
-    self.css_float,
-    self.clear,
-    self.grid_template_columns,
-    self.grid_template_rows,
-    self.position,
-    self.inset,
-    self.z_index,
-    self.opacity,
-    self.has_transform,
-    self.has_filter,
-    self.overflow_x,
-    self.overflow_y,
-    self.aspect_ratio,
-    self.intrinsic_width,
-    self.intrinsic_height,
-    self.margin_auto,
-    self.scroll_padding,
-    self.scroll_margin,
-    border_collapse,
-    self.border,
-  )
+  { ..self, border_collapse, }
 }
 
 ///|
@@ -185,48 +62,7 @@ pub fn LayoutStyle::with_border(
   self : LayoutStyle,
   border : Edges,
 ) -> LayoutStyle {
-  self.clone_with(
-    self.display,
-    self.flex_direction,
-    self.flex_wrap,
-    self.writing_direction,
-    self.writing_mode,
-    self.flex_grow,
-    self.flex_shrink,
-    self.flex_basis,
-    self.width,
-    self.height,
-    self.min_width,
-    self.min_height,
-    self.max_width,
-    self.max_height,
-    self.padding,
-    self.margin,
-    self.gap,
-    self.align_items,
-    self.align_content,
-    self.align_self,
-    self.css_float,
-    self.clear,
-    self.grid_template_columns,
-    self.grid_template_rows,
-    self.position,
-    self.inset,
-    self.z_index,
-    self.opacity,
-    self.has_transform,
-    self.has_filter,
-    self.overflow_x,
-    self.overflow_y,
-    self.aspect_ratio,
-    self.intrinsic_width,
-    self.intrinsic_height,
-    self.margin_auto,
-    self.scroll_padding,
-    self.scroll_margin,
-    self.border_collapse,
-    border,
-  )
+  { ..self, border, }
 }
 
 ///|
@@ -693,8 +529,41 @@ pub fn parse_grid_template_areas(css : StringView) -> Array[GridTemplateArea] {
 ///|
 fn parse_grid_dimension_token(raw : String) -> Dimension {
   let s = raw.trim().to_lower().to_owned()
-  if s == "auto" || s == "min-content" || s == "max-content" {
+  if s == "auto" {
     return Auto
+  }
+  if s == "min-content" {
+    return MinContent
+  }
+  if s == "max-content" {
+    return MaxContent
+  }
+  if s == "fit-content" {
+    return FitContentKeyword
+  }
+  if s == "stretch" {
+    return Stretch
+  }
+  if s.has_prefix("fit-content(") && s.has_suffix(")") {
+    let inner = s.clamped_view(start=12, end=s.length() - 1).trim().to_owned()
+    if inner.has_suffix("%") {
+      let num = inner.clamped_view(end=inner.length() - 1).to_owned()
+      match parse_double_token(num) {
+        Some(v) => return FitContentPercent(v / 100.0)
+        None => ()
+      }
+    } else if inner.has_suffix("px") {
+      let num = inner.clamped_view(end=inner.length() - 2).to_owned()
+      match parse_double_token(num) {
+        Some(v) => return FitContent(v)
+        None => ()
+      }
+    } else {
+      match parse_double_token(inner) {
+        Some(v) => return FitContent(v)
+        None => ()
+      }
+    }
   }
   if s.has_suffix("px") {
     let num = s.clamped_view(end=s.length() - 2).to_owned()
@@ -727,12 +596,62 @@ fn parse_grid_dimension_token(raw : String) -> Dimension {
 fn parse_grid_track_token(raw : String) -> GridTrackSize {
   let s = raw.trim().to_owned()
   let lower = s.to_lower()
+  if lower.has_prefix("repeat(") && lower.has_suffix(")") {
+    let inner = s.clamped_view(start=7, end=s.length() - 1).to_owned()
+    let mut comma_idx = -1
+    let mut depth = 0
+    let mut idx = 0
+    for c in inner {
+      if c == '(' {
+        depth = depth + 1
+      } else if c == ')' {
+        if depth > 0 {
+          depth = depth - 1
+        }
+      } else if c == ',' && depth == 0 {
+        comma_idx = idx
+        break
+      }
+      idx = idx + 1
+    }
+    if comma_idx > 0 {
+      let head = inner
+        .clamped_view(start=0, end=comma_idx)
+        .trim()
+        .to_lower()
+        .to_owned()
+      let tail = inner.clamped_view(start=comma_idx + 1).trim().to_owned()
+      let (sub_tracks, _) = parse_named_grid_tracks(tail)
+      if head == "auto-fill" {
+        return Repeat(AutoFill, sub_tracks)
+      } else if head == "auto-fit" {
+        return Repeat(AutoFit, sub_tracks)
+      } else {
+        match parse_double_token(head) {
+          Some(v) => {
+            let n = v.to_int()
+            return Repeat(Count(if n < 0 { 0 } else { n }), sub_tracks)
+          }
+          None => ()
+        }
+      }
+    }
+  }
   if lower.has_prefix("minmax(") && lower.has_suffix(")") {
     let inner = s.clamped_view(start=7, end=s.length() - 1).to_owned()
     let parts : Array[String] = []
     let cur = StringBuilder()
+    let mut depth = 0
     for c in inner {
-      if c == ',' {
+      if c == '(' {
+        depth = depth + 1
+        cur.write_char(c)
+      } else if c == ')' {
+        if depth > 0 {
+          depth = depth - 1
+        }
+        cur.write_char(c)
+      } else if c == ',' && depth == 0 {
         parts.push(cur.to_string())
         cur.reset()
       } else {

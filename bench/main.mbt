@@ -239,10 +239,164 @@ fn bench_virtual_fenwick_10k_scroll() -> Int64 {
 }
 
 ///|
+/// Multi-span CSS Grid benchmark: `repeat(auto-fit, minmax(80px, 1fr))`, `RowDense`,
+/// `span 2`/`span 3` items, and `fit-content(140px)` rows across 10 viewport widths.
+fn bench_grid_multispan_dense_autofit() -> Int64 {
+  let tree = @Layout.LayoutTree::new()
+  let items : Array[@Layout.NodeId] = []
+  for i in 0..<120 {
+    let cs = if i % 7 == 0 {
+      @Layout.GridLine::span(3)
+    } else if i % 3 == 0 {
+      @Layout.GridLine::span(2)
+    } else {
+      @Layout.GridLine::auto()
+    }
+    let rs = if i % 11 == 0 {
+      @Layout.GridLine::span(2)
+    } else {
+      @Layout.GridLine::auto()
+    }
+    let leaf = tree.new_leaf({
+      ..@Layout.LayoutStyle::default(),
+      width: @Layout.Length(48.0 + (i % 5).to_double() * 14.0),
+      height: @Layout.Length(24.0 + (i % 4).to_double() * 8.0),
+      grid_column_end: cs,
+      grid_row_end: rs,
+    })
+    items.push(leaf)
+  }
+  let grid = tree.new_with_children(
+    {
+      ..@Layout.LayoutStyle::default(),
+      display: @Layout.Grid,
+      width: @Layout.Length(960.0),
+      grid_template_columns: [
+        @Layout.GridTrackSize::repeat_auto_fit([
+          @Layout.GridTrackSize::minmax(@Layout.Length(80.0), @Layout.Fr(1.0)),
+        ]),
+      ],
+      grid_auto_rows: [@Layout.GridTrackSize::fit_content(140.0)],
+      grid_auto_flow: @Layout.RowDense,
+      column_gap: 6.0,
+      row_gap: 6.0,
+    },
+    items,
+  )
+  let mut acc = 0L
+  for step in 0..<10 {
+    let w = 640.0 + (step * 48).to_double()
+    tree.set_style(grid, { ..tree.style(grid), width: @Layout.Length(w), })
+    let _ = tree.compute_layout_with_measure(
+      grid,
+      @Layout.SizeSpace::definite(width=w, height=4000.0),
+      @Layout.default_leaf_measure,
+    )
+    for it in items {
+      let b = tree.unrounded_layout(it)
+      acc = acc +
+        (b.x * 10.0).round().to_int64() +
+        (b.y * 10.0).round().to_int64() +
+        (b.width * 10.0).round().to_int64()
+    }
+  }
+  acc
+}
+
+///|
+/// Deep Flex-inside-Grid tree (4 levels: Grid -> Flex -> Grid -> Flex -> leaves)
+/// exercising 9-slot bit-packed `LayoutCache` single-axis/dual-axis measure reuse.
+fn bench_flex_in_grid_deep() -> (Int64, Int32) {
+  let tree = @Layout.LayoutTree::new()
+  let sections : Array[@Layout.NodeId] = []
+  let leaves : Array[@Layout.NodeId] = []
+  for s in 0..<6 {
+    let cards : Array[@Layout.NodeId] = []
+    for c in 0..<4 {
+      let badges : Array[@Layout.NodeId] = []
+      for b in 0..<6 {
+        let leaf = tree.new_leaf_with_context(
+          {
+            ..@Layout.LayoutStyle::default(),
+            min_width: @Layout.Auto,
+            min_height: @Layout.Auto,
+            flex_shrink: 1.0,
+            padding: @Layout.Edges::symmetric(horizontal=4.0, vertical=2.0),
+          },
+          @Layout.LeafContext::new(text="b-" + (s * 24 + c * 6 + b).to_string()),
+        )
+        badges.push(leaf)
+        leaves.push(leaf)
+      }
+      let badge_row = tree.new_with_children(
+        {
+          ..@Layout.LayoutStyle::flex_row(),
+          flex_wrap: @Layout.Wrap,
+          column_gap: 4.0,
+          row_gap: 4.0,
+        },
+        badges,
+      )
+      let card = tree.new_with_children(
+        {
+          ..@Layout.LayoutStyle::default(),
+          display: @Layout.Grid,
+          grid_template_columns: [
+            @Layout.GridTrackSize::minmax(@Layout.Auto, @Layout.Fr(1.0)),
+          ],
+          padding: @Layout.Edges::all(6.0),
+        },
+        [badge_row],
+      )
+      cards.push(card)
+    }
+    let section = tree.new_with_children(
+      { ..@Layout.LayoutStyle::flex_column(), row_gap: 6.0, },
+      cards,
+    )
+    sections.push(section)
+  }
+  let root = tree.new_with_children(
+    {
+      ..@Layout.LayoutStyle::default(),
+      display: @Layout.Grid,
+      width: @Layout.Length(960.0),
+      grid_template_columns: [
+        @Layout.GridTrackSize::fr(1.0),
+        @Layout.GridTrackSize::fr(2.0),
+        @Layout.GridTrackSize::minmax(@Layout.MinContent, @Layout.Fr(1.0)),
+      ],
+      column_gap: 8.0,
+      row_gap: 8.0,
+    },
+    sections,
+  )
+  let mut acc = 0L
+  for step in 0..<12 {
+    let w = 720.0 + (step * 40).to_double()
+    tree.set_style(root, { ..tree.style(root), width: @Layout.Length(w), })
+    let _ = tree.compute_layout_with_measure(
+      root,
+      @Layout.SizeSpace::definite(width=w, height=3000.0),
+      @Layout.default_leaf_measure,
+    )
+    for l in leaves {
+      let b = tree.unrounded_layout(l)
+      acc = acc +
+        (b.x * 10.0).round().to_int64() +
+        (b.width * 10.0).round().to_int64()
+    }
+  }
+  (acc, tree.compute_count())
+}
+
+///|
 fn main {
   let c1 = bench_flex_grid_1k_full()
   let (c2, hits, counts) = bench_flex_1k_incremental_dirty()
   let c3 = bench_virtual_fenwick_10k_scroll()
+  let c4 = bench_grid_multispan_dense_autofit()
+  let (c5, c5_computes) = bench_flex_in_grid_deep()
   println("flex_grid_1k_full: checksum=" + c1.to_string())
   println(
     "flex_1k_incremental_dirty: checksum=" +
@@ -253,4 +407,11 @@ fn main {
     counts.to_string(),
   )
   println("virtual_fenwick_10k_scroll: checksum=" + c3.to_string())
+  println("grid_multispan_dense_autofit: checksum=" + c4.to_string())
+  println(
+    "flex_in_grid_deep: checksum=" +
+    c5.to_string() +
+    " computes=" +
+    c5_computes.to_string(),
+  )
 }

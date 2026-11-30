@@ -42,13 +42,25 @@ pub(all) struct LayoutNode {
 }
 
 ///|
+let empty_node_id_arr : Array[NodeId] = []
+
+///|
+let empty_measured_arr : Array[(LayoutInput, LayoutOutput)] = []
+
+///|
+let default_layout_box_singleton : LayoutBox = LayoutBox::new()
+
+///|
+let default_node_flags_singleton : NodeFlags = NodeFlags::default()
+
+///|
 fn LayoutNode::new(style : LayoutStyle, context : LeafContext?) -> LayoutNode {
   {
     style,
     parent: None,
-    children: [],
+    children: empty_node_id_arr,
     cache: LayoutCache::new(),
-    unrounded: LayoutBox::new(),
+    unrounded: default_layout_box_singleton,
     detailed: DetailedNone,
     context,
     tag: None,
@@ -57,20 +69,20 @@ fn LayoutNode::new(style : LayoutStyle, context : LeafContext?) -> LayoutNode {
     holder: false,
     unstyled: false,
     stale: true,
-    measured: Some([]),
+    measured: Some(empty_measured_arr),
     overflow: None,
-    hoisted: [],
+    hoisted: empty_node_id_arr,
     sticky_range: None,
     scrollport: None,
-    flags: NodeFlags::default(),
-    paint_order: [],
+    flags: default_node_flags_singleton,
+    paint_order: empty_node_id_arr,
   }
 }
 
 ///|
 fn LayoutNode::clear_cache(self : LayoutNode) -> Unit {
   self.cache.clear()
-  self.measured = Some([])
+  self.measured = Some(empty_measured_arr)
 }
 
 ///|
@@ -360,7 +372,12 @@ pub fn LayoutTree::insert_child_at_index(
   child : NodeId,
 ) -> Unit {
   self.require(child).parent = Some(parent)
-  self.require(parent).children.insert(index, child)
+  let p = self.require(parent)
+  if p.children.is_empty() {
+    p.children = [child]
+  } else {
+    p.children.insert(index, child)
+  }
   self.mark_dirty(parent)
   self.mark_stale(child)
 }
@@ -467,7 +484,7 @@ pub fn LayoutTree::emitted(self : LayoutTree, node : NodeId) -> Unit {
 fn is_px_or_pct(d : Dimension) -> Bool {
   match d {
     Length(_) | Percent(_) => true
-    Auto | Fr(_) => false
+    _ => false
   }
 }
 
@@ -475,7 +492,7 @@ fn is_px_or_pct(d : Dimension) -> Bool {
 fn is_auto_or_px(d : Dimension) -> Bool {
   match d {
     Auto | Length(_) => true
-    Percent(_) | Fr(_) => false
+    _ => false
   }
 }
 

@@ -1,8 +1,8 @@
-// Pure-MoonBit Taffy-0.15-class CSS layout engine & headless virtual geometry (`native + js`).
+// Pure-MoonBit Taffy-0.16-class CSS layout engine & headless virtual geometry (`native + js`).
 
 name = "opraying/layout"
 
-version = "0.1.0"
+version = "0.2.0"
 
 repository = "https://github.com/opraying/mbt-layout"
 

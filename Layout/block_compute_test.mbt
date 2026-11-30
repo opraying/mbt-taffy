@@ -9,12 +9,9 @@ test "block_compute_size_short_circuit_both_known" {
   let out = @Layout.compute_block_layout(
     tree,
     root,
-    {
-      run_mode: @Layout.ComputeSize,
-      available: @Layout.SizeSpace::definite(width=100.0, height=100.0),
-      known_width: None,
-      known_height: None,
-    },
+    @Layout.LayoutInput::compute_size(
+      @Layout.SizeSpace::definite(width=100.0, height=100.0),
+    ),
     @Layout.default_leaf_measure,
   )
   assert_eq(out, @Layout.LayoutOutput::new(width=80.0, height=40.0))
@@ -36,7 +33,12 @@ test "block_empty_perform_layout_uses_style_size" {
     ),
     @Layout.default_leaf_measure,
   )
-  assert_eq(out, @Layout.LayoutOutput::new(width=60.0, height=30.0))
+  assert_eq(
+    out,
+    @Layout.LayoutOutput::new(width=60.0, height=30.0).with_overflow_rect(
+      0.0, 0.0, 0.0, 0.0, 60.0, 30.0,
+    ),
+  )
   let lay = tree.unrounded_layout(root)
   assert_eq(lay.width, 60.0)
   assert_eq(lay.height, 30.0)
@@ -226,10 +228,15 @@ test "block_zero_height_margins_collapse_through" {
 }
 
 ///|
-/// Entry compute is always a BFC root (lite flag).
+/// CSS2 §9.4.1 BFC predicate: plain Block does not establish a new BFC, while
+/// FlowRoot / overflow != Visible / float / OOF do.
 test "block_establishes_new_bfc_entry_is_root" {
-  let style = @Layout.LayoutStyle::default().with_display(@Layout.Block)
-  assert_eq(@Layout.block_establishes_new_bfc(style), true)
+  let plain = @Layout.LayoutStyle::default().with_display(@Layout.Block)
+  assert_eq(@Layout.block_establishes_new_bfc(plain), false)
+  let flow_root = @Layout.LayoutStyle::default().with_display(@Layout.FlowRoot)
+  assert_eq(@Layout.block_establishes_new_bfc(flow_root), true)
+  let hidden = { ..plain, overflow_x: @Layout.Hidden, }
+  assert_eq(@Layout.block_establishes_new_bfc(hidden), true)
 }
 
 ///|

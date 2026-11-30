@@ -295,6 +295,8 @@ pub fn compute_table_layout(
       y: 0.0,
       width,
       height,
+      content_width: width,
+      content_height: height,
       clip: tclip,
     })
     let origin_x = style.padding.left
@@ -307,12 +309,11 @@ pub fn compute_table_layout(
         let cst = tree.require(cap).style
         let _ = tree.compute_child_layout(
           cap,
-          {
-            run_mode: PerformLayout,
-            available: SizeSpace::definite(width=content_w, height=ch),
-            known_width: Some(content_w),
-            known_height: Some(ch),
-          },
+          LayoutInput::perform_layout_known(
+            SizeSpace::definite(width=content_w, height=ch),
+            Some(content_w),
+            Some(ch),
+          ),
           measure,
         )
         tree.set_unrounded_layout(cap, {
@@ -322,6 +323,8 @@ pub fn compute_table_layout(
           y: cy,
           width: content_w,
           height: ch,
+          content_width: content_w,
+          content_height: ch,
           clip: None,
         })
         cy = cy + ch
@@ -385,6 +388,8 @@ pub fn compute_table_layout(
             y,
             width: content_w,
             height: rh,
+            content_width: content_w,
+            content_height: rh,
             clip: None,
           })
         }
@@ -448,12 +453,11 @@ pub fn compute_table_layout(
         if !fully_collapsed {
           let _ = tree.compute_child_layout(
             cell,
-            {
-              run_mode: PerformLayout,
-              available: SizeSpace::definite(width=cw, height=content_h_cell),
-              known_width: Some(cw),
-              known_height: Some(content_h_cell),
-            },
+            LayoutInput::perform_layout_known(
+              SizeSpace::definite(width=cw, height=content_h_cell),
+              Some(cw),
+              Some(content_h_cell),
+            ),
             measure,
           )
         }
@@ -466,6 +470,8 @@ pub fn compute_table_layout(
           y: y + y_off,
           width: cell_w,
           height: cell_h,
+          content_width: cell_w,
+          content_height: cell_h,
           clip: if layout_style_clips(cst) {
             Some({ x: 0.0, y: 0.0, w: cell_w, h: cell_h, })
           } else {
@@ -581,6 +587,8 @@ pub fn compute_table_layout(
               y: y0,
               width: content_w,
               height: y1 - y0,
+              content_width: content_w,
+              content_height: y1 - y0,
               clip: None,
             })
           _ =>
@@ -591,6 +599,8 @@ pub fn compute_table_layout(
               y: body_y0,
               width: content_w,
               height: 0.0,
+              content_width: content_w,
+              content_height: 0.0,
               clip: None,
             })
         }
@@ -670,6 +680,8 @@ pub fn compute_table_row_layout(
       y: 0.0,
       width,
       height,
+      content_width: width,
+      content_height: height,
       clip: None,
     })
     let mut x = style.padding.left
@@ -689,12 +701,11 @@ pub fn compute_table_row_layout(
       )
       let _ = tree.compute_child_layout(
         cell,
-        {
-          run_mode: PerformLayout,
-          available: SizeSpace::definite(width=cw, height=content_h),
-          known_width: Some(cw),
-          known_height: Some(content_h),
-        },
+        LayoutInput::perform_layout_known(
+          SizeSpace::definite(width=cw, height=content_h),
+          Some(cw),
+          Some(content_h),
+        ),
         measure,
       )
       tree.set_unrounded_layout(cell, {
@@ -704,6 +715,8 @@ pub fn compute_table_row_layout(
         y: y + y_off,
         width: cw,
         height: content_h,
+        content_width: cw,
+        content_height: content_h,
         clip: None,
       })
       x = x + cw

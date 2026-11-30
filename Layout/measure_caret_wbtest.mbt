@@ -101,31 +101,25 @@ test "LayoutTree measure breaks at Modal" {
   )
   tree.set_flags(modal, NodeFlags::page_boundary())
   tree.set_unrounded_layout(root, {
-    order: 0U,
-    z_index: 0,
+    ..LayoutBox::new(),
     x: 5.0,
     y: 7.0,
     width: 100.0,
     height: 100.0,
-    clip: None,
   })
   tree.set_unrounded_layout(modal, {
-    order: 0U,
-    z_index: 0,
+    ..LayoutBox::new(),
     x: 1.0,
     y: 2.0,
     width: 50.0,
     height: 50.0,
-    clip: None,
   })
   tree.set_unrounded_layout(child, {
-    order: 0U,
-    z_index: 0,
+    ..LayoutBox::new(),
     x: 3.0,
     y: 4.0,
     width: 10.0,
     height: 10.0,
-    clip: None,
   })
   match tree.measure(child, root~) {
     None => abort("expected measure")

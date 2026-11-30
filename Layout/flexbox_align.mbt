@@ -1,4 +1,4 @@
-/// - **Overlay**: c-procedural — Flexbox cross-axis line sizing, item alignment, `align-content`, and auto-margin distribution.
+/// - **Overlay**: c-procedural — Flexbox cross-axis line sizing, item alignment, `align-content`, auto-margin distribution, and Taffy 0.16.0 alignment offset helpers.
 
 ///|
 /// `flex_determine_line_cross_sizes` layout helper.
@@ -35,6 +35,9 @@ pub fn flex_determine_line_cross_sizes(
         max_cross = contrib
       }
     }
+    if line.cross_size > max_cross {
+      max_cross = line.cross_size
+    }
     line.cross_size = max_cross
   }
 }
@@ -57,60 +60,92 @@ pub fn flex_sum_line_cross(
 }
 
 ///|
-/// `flex_determine_used_cross` layout helper.
+/// `flex_determine_used_cross` layout helper (CSS Flexbox §9.4 step 11: stretch auto/stretch cross items
+/// without cross auto margins, honouring cross min/max & box-sizing).
 pub fn flex_determine_used_cross(
   tree : LayoutTree,
-  items : ArrayView[FlexItem],
-  lines : ArrayView[FlexLine],
-  _constants : FlexAlgoConstants,
-) -> Unit {
-  for line in lines {
-    let end = line.start + line.count
-    for i = line.start; i < end; i = i + 1 {
-      let item = items[i]
-      let style = tree.require(item.node).style
-      let cross_dim = if _constants.is_row { style.height } else { style.width }
-      let cross_is_auto = match cross_dim {
-        Auto => true
-        _ => false
-      }
-      if item.align_self == Stretch && cross_is_auto {
-        let stretched = line.cross_size -
-          item.margin_cross_start -
-          item.margin_cross_end
-        // taffy `determine_used_cross_size`: the stretched size still honours
-        // the item's cross min/max (`maybe_clamp`, min wins).
-        let basis = Some(_constants.inner_cross)
-        let (min_dim, max_dim) = if _constants.is_row {
-          (style.min_height, style.max_height)
-        } else {
-          (style.min_width, style.max_width)
-        }
-        let clamped = flex_clamp_size(
-          Some(if stretched < 0.0 { 0.0 } else { stretched }),
-          flex_resolve_dimension(min_dim, basis),
-          flex_resolve_dimension(max_dim, basis),
-        )
-        item.target_cross = clamped.unwrap()
-      }
-    }
-  }
-}
-
-///|
-/// `flex_align_items_cross` layout helper.
-pub fn flex_align_items_cross(
   items : ArrayView[FlexItem],
   lines : ArrayView[FlexLine],
   constants : FlexAlgoConstants,
 ) -> Unit {
   for line in lines {
     let end = line.start + line.count
-    let mut max_baseline = 0.0
     for i = line.start; i < end; i = i + 1 {
-      if flex_participates_in_baseline_alignment(items[i], constants.is_row) {
-        if items[i].baseline > max_baseline {
-          max_baseline = items[i].baseline
+      let item = items[i]
+      if item.margin_cross_start_auto || item.margin_cross_end_auto {
+        continue
+      }
+      let style = tree.require(item.node).style
+      let cross_dim = if constants.is_row { style.height } else { style.width }
+      let should_stretch = match cross_dim {
+        Stretch => true
+        Auto => item.align_self == Stretch
+        _ => false
+      }
+      if should_stretch {
+        let stretched = line.cross_size -
+          item.margin_cross_start -
+          item.margin_cross_end
+        let basis = if constants.has_definite_cross {
+          Some(constants.inner_cross)
+        } else {
+          None
+        }
+        let (adj_w, adj_h) = style_box_sizing_adjustment(style)
+        let adj_cross = if constants.is_row { adj_h } else { adj_w }
+        let (pb_w, pb_h) = style_padding_border_axes(style)
+        let pb_cross = if constants.is_row { pb_h } else { pb_w }
+        let (min_dim, max_dim) = if constants.is_row {
+          (style.min_height, style.max_height)
+        } else {
+          (style.min_width, style.max_width)
+        }
+        let min_c = match flex_resolve_dimension(min_dim, basis) {
+          Some(v) => Some(v + adj_cross)
+          None => None
+        }
+        let max_c = match flex_resolve_dimension(max_dim, basis) {
+          Some(v) => Some(v + adj_cross)
+          None => None
+        }
+        let clamped = flex_clamp_size(
+          Some(if stretched < 0.0 { 0.0 } else { stretched }),
+          min_c,
+          max_c,
+        ).unwrap()
+        item.target_cross = if clamped < pb_cross { pb_cross } else { clamped }
+      }
+    }
+  }
+}
+
+///|
+/// `flex_align_items_cross` layout helper: resolves cross-axis `margin: auto` first (CSS Flexbox §9.6 step 13),
+/// then aligns non-auto items along the cross axis (step 14) with full `wrap-reverse` and RTL-column support.
+pub fn flex_align_items_cross(
+  items : ArrayView[FlexItem],
+  lines : ArrayView[FlexLine],
+  constants : FlexAlgoConstants,
+) -> Unit {
+  let cross_rtl = !constants.is_row && constants.is_rtl
+  let flip_flex = (constants.is_wrap_reverse && !cross_rtl) ||
+    (!constants.is_wrap_reverse && cross_rtl)
+  for line in lines {
+    let end = line.start + line.count
+    let mut max_baseline = 0.0
+    let mut max_bl_to_bottom = 0.0
+    for i = line.start; i < end; i = i + 1 {
+      let it = items[i]
+      if flex_participates_in_baseline_alignment(it, constants.is_row) {
+        if it.baseline > max_baseline {
+          max_baseline = it.baseline
+        }
+        let outer_c = it.target_cross +
+          it.margin_cross_start +
+          it.margin_cross_end
+        let to_bottom = outer_c - it.baseline
+        if to_bottom > max_bl_to_bottom {
+          max_bl_to_bottom = to_bottom
         }
       }
     }
@@ -120,48 +155,79 @@ pub fn flex_align_items_cross(
         item.margin_cross_start +
         item.margin_cross_end
       let free = line.cross_size - outer
-      let align_off = match item.align_self {
-        FlexStart | Stretch | Normal => 0.0
-        FlexEnd => free
-        Center => free / 2.0
-        Baseline =>
-          if constants.is_row && !constants.is_wrap_reverse {
-            max_baseline - item.baseline
-          } else {
-            0.0
-          }
+      if item.margin_cross_start_auto && item.margin_cross_end_auto {
+        item.margin_cross_start = free / 2.0
+        item.margin_cross_end = free / 2.0
+        item.offset_cross = item.margin_cross_start
+      } else if item.margin_cross_start_auto {
+        item.margin_cross_start = free
+        item.offset_cross = item.margin_cross_start
+      } else if item.margin_cross_end_auto {
+        item.margin_cross_end = free
+        item.offset_cross = item.margin_cross_start
+      } else {
+        let align_off = match item.align_self {
+          FlexStart | Stretch | Normal => if flip_flex { free } else { 0.0 }
+          FlexEnd => if flip_flex { 0.0 } else { free }
+          Center => free / 2.0
+          Baseline =>
+            if constants.is_row {
+              if constants.is_wrap_reverse {
+                line.cross_size - max_bl_to_bottom - item.baseline
+              } else {
+                max_baseline - item.baseline
+              }
+            } else if flip_flex {
+              free
+            } else {
+              0.0
+            }
+        }
+        item.offset_cross = item.margin_cross_start + align_off
       }
-      item.offset_cross = item.margin_cross_start + align_off
     }
   }
 }
 
 ///|
-/// taffy `apply_alignment_fallback` (Safe + AlignContent).
+/// Taffy 0.16.0 `apply_alignment_fallback` (`compute/common/alignment.rs`):
+/// - When `num_items <= 1 || free_space <= 0.0`, distributed keywords (`Stretch`, `Space*`)
+///   fall back (`Stretch` -> `FlexStart`, `SpaceBetween` -> safe `FlexStart`,
+///   `SpaceAround`/`SpaceEvenly` -> safe `Center`).
+/// - Safe fallback collapses to `Start` when `free_space <= 0.0`.
+/// - Positional keywords (`Center`, `FlexEnd`, `End`) remain unsafe on overflow so items
+///   overflow symmetrically / past start just like W3C CSS & Chromium.
 fn flex_apply_alignment_fallback(
   free_space : Double,
   num_items : Int32,
   alignment_mode : AlignContent,
-  is_safe : Bool,
 ) -> AlignContent {
-  if is_safe && free_space < 0.0 {
-    match alignment_mode {
-      Start | End | FlexStart | FlexEnd | Center => Start
-      Stretch | SpaceBetween | SpaceAround | SpaceEvenly => alignment_mode
+  let mut mode = alignment_mode
+  let mut is_safe = false
+  if num_items <= 1 || free_space <= 0.0 {
+    match mode {
+      Stretch => mode = FlexStart
+      SpaceBetween => {
+        mode = FlexStart
+        is_safe = true
+      }
+      SpaceAround | SpaceEvenly => {
+        mode = Center
+        is_safe = true
+      }
+      other => mode = other
     }
-  } else if num_items <= 1 {
-    match alignment_mode {
-      SpaceBetween => FlexStart
-      SpaceAround | SpaceEvenly => Center
-      other => other
-    }
+  }
+  if free_space <= 0.0 && is_safe {
+    Start
   } else {
-    alignment_mode
+    mode
   }
 }
 
 ///|
-/// taffy `compute_alignment_offset` for AlignContent (+ gap for non-first).
+/// Taffy 0.16.0 `compute_alignment_offset` (`compute/common/alignment.rs`).
+/// Always preserves `gap` on non-first items even when `free_space < 0.0`.
 fn flex_compute_alignment_offset(
   free_space : Double,
   num_items : Int32,
@@ -170,9 +236,8 @@ fn flex_compute_alignment_offset(
   layout_is_flex_reversed : Bool,
   is_first : Bool,
 ) -> Double {
-  let fallback = if num_items <= 1 { true } else { free_space < 0.0 }
   let mode = flex_apply_alignment_fallback(
-    free_space, num_items, alignment_mode, fallback,
+    free_space, num_items, alignment_mode,
   )
   if is_first {
     match mode {
@@ -197,28 +262,14 @@ fn flex_compute_alignment_offset(
         }
     }
   } else {
-    let gap_v = if free_space >= 0.0 { gap } else { 0.0 }
-    match mode {
-      Start => gap_v
-      FlexStart => gap_v
-      End => gap_v
-      FlexEnd => gap_v
-      Center => gap_v
-      Stretch => gap_v
-      SpaceBetween => gap_v + free_space / (num_items.to_double() - 1.0)
-      SpaceAround =>
-        if free_space >= 0.0 {
-          gap_v + free_space / num_items.to_double()
-        } else {
-          gap_v
-        }
-      SpaceEvenly =>
-        if free_space >= 0.0 {
-          gap_v + free_space / (num_items.to_double() + 1.0)
-        } else {
-          gap_v
-        }
+    let pos_free = if free_space > 0.0 { free_space } else { 0.0 }
+    let extra = match mode {
+      Start | FlexStart | End | FlexEnd | Center | Stretch => 0.0
+      SpaceBetween => pos_free / (num_items.to_double() - 1.0)
+      SpaceAround => pos_free / num_items.to_double()
+      SpaceEvenly => pos_free / (num_items.to_double() + 1.0)
     }
+    gap + extra
   }
 }
 
@@ -265,7 +316,6 @@ pub fn flex_align_flex_lines(
   let free = constants.inner_cross - total
   let mode = constants.align_content
   let rev = constants.is_wrap_reverse
-  // wrap-reverse: reverse-enumerate so the last collected line is is_first.
   if rev {
     for i = 0; i < n; i = i + 1 {
       let line = lines[n - 1 - i]
@@ -294,9 +344,7 @@ pub fn flex_align_flex_lines(
 }
 
 ///|
-
-///|
-/// CSS flexbox §9.5: remaining main free space → auto margins equally (lite).
+/// CSS Flexbox §9.5: distribute positive remaining main free space equally among main-axis `margin: auto`.
 pub fn flex_distribute_main_auto_margins(
   items : ArrayView[FlexItem],
   lines : ArrayView[FlexLine],

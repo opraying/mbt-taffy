@@ -46,6 +46,7 @@ test "points_to_device_pixels mirrors geom" {
 test "round_layout_box_to_device snaps xywh keeps order z clip" {
   let clip = @Layout.ClipRect::{ x: 1.0, y: 2.0, w: 3.0, h: 4.0, }
   let box_ : @Layout.LayoutBox = {
+    ..@Layout.LayoutBox::new(),
     order: 7U,
     z_index: -2,
     x: 10.25,
@@ -71,13 +72,11 @@ test "round_layout_box_to_device snaps xywh keeps order z clip" {
 ///|
 test "round_layout_box_to_device scale 1 matches roundf on each edge" {
   let box_ : @Layout.LayoutBox = {
-    order: 0U,
-    z_index: 0,
+    ..@Layout.LayoutBox::new(),
     x: 1.4,
     y: 2.5,
     width: 3.6,
     height: 4.5,
-    clip: None,
   }
   let r = @Layout.round_layout_box_to_device(box_, 1.0)
   assert_eq(r.x, 1.0)

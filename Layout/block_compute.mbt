@@ -1,114 +1,7 @@
-/// - **Overlay**: c-procedural — CSS Block formatting context layout engine (margin collapse, floats/clear, baseline, `compute_block_layout`).
+/// - **Overlay**: c-procedural — CSS Block formatting context layout engine (margin collapse, BFC rules, floats/clear, intrinsic sizing, scrollable overflow, `compute_block_layout`).
 
 ///|
-/// Block layout port of taffy 0.15 `compute/block.rs` into `LayoutTree`.
-/// Source mirror: `taffy 0.15 src/compute/block.rs`.
-///
-/// Slice 1: ComputeSize short-circuit + empty container.
-/// Slice 2: simplified `compute_inner` — in-flow vertical stack, stretch
-/// width, point margins/padding.
-/// Slice 3: margin-collapse lite (`CollapsibleMarginSet`) between in-flow
-/// siblings + `block_establishes_new_bfc` root flag.
-/// Slice 4: floats lite — Left/Right placement + clear bottoms.
-/// Slice 5: absolute/fixed skipped in-flow; emit OofCandidate (static pos); full place later.
-
-///|
-/// Resolve outer width/height candidates from style + known + padding floor.
-fn block_known_axes(
-  style : LayoutStyle,
-  inputs : LayoutInput,
-) -> (Double?, Double?, Double, Double) {
-  let parent_w = flex_available_definite(inputs.available.width)
-  let parent_h = flex_available_definite(inputs.available.height)
-  let (styled_w0, styled_h0) = flex_styled_known_size(style, parent_w, parent_h)
-  // Min/max-content stub fills Auto axes from replaced intrinsic.
-  let (stub_w, stub_h) = style_content_size_stub(
-    style,
-    inputs.available.width,
-    inputs.available.height,
-  )
-  let styled_w = match styled_w0 {
-    Some(v) => Some(v)
-    None => stub_w
-  }
-  let styled_h = match styled_h0 {
-    Some(v) => Some(v)
-    None => stub_h
-  }
-  let (pb_w, pb_h) = flex_edges_sum_axes(style.padding)
-  let known_w = match inputs.known_width {
-    Some(v) => Some(if v < pb_w { pb_w } else { v })
-    None =>
-      match styled_w {
-        Some(v) => Some(if v < pb_w { pb_w } else { v })
-        None => None
-      }
-  }
-  let known_h = match inputs.known_height {
-    Some(v) => Some(if v < pb_h { pb_h } else { v })
-    None =>
-      match styled_h {
-        Some(v) => Some(if v < pb_h { pb_h } else { v })
-        None => None
-      }
-  }
-  // If only one axis known after style/stub, aspect fills the other.
-  let (known_w2, known_h2) = size_apply_aspect_ratio(
-    known_w,
-    known_h,
-    style.aspect_ratio,
-  )
-  (known_w2, known_h2, pb_w, pb_h)
-}
-
-///|
-/// Child known axes: Length + Percent vs CB content box; Auto width stretches
-/// (floats shrink-to-fit lite); then aspect-ratio; then min/max clamp.
-fn block_child_known_axes(
-  child_style : LayoutStyle,
-  content_w : Double,
-  content_h : Double?,
-  is_float : Bool,
-  ml_for_stretch : Double,
-  mr_for_stretch : Double,
-) -> (Double?, Double?, Bool) {
-  let resolved_w = flex_resolve_dimension(child_style.width, Some(content_w))
-  let resolved_h = flex_resolve_dimension(child_style.height, content_h)
-  let width_from_style = match resolved_w {
-    Some(_) => true
-    None => false
-  }
-  let w0 = match resolved_w {
-    Some(v) => Some(v)
-    None =>
-      match child_style.width {
-        Auto | Fr(_) | Percent(_) =>
-          if is_float {
-            Some(content_w)
-          } else {
-            let stretch = content_w - ml_for_stretch - mr_for_stretch
-            Some(if stretch > 0.0 { stretch } else { 0.0 })
-          }
-        Length(_) => None
-      }
-  }
-  let h0 = resolved_h
-  let (w1, h1) = size_apply_aspect_ratio(w0, h0, child_style.aspect_ratio)
-  let w2 = flex_clamp_size(
-    w1,
-    flex_resolve_dimension(child_style.min_width, Some(content_w)),
-    flex_resolve_dimension(child_style.max_width, Some(content_w)),
-  )
-  let h2 = flex_clamp_size(
-    h1,
-    flex_resolve_dimension(child_style.min_height, content_h),
-    flex_resolve_dimension(child_style.max_height, content_h),
-  )
-  (w2, h2, width_from_style)
-}
-
-///|
-/// Fallback outer axis when unknown: parent available, else padding floor.
+/// Fallback outer axis when unknown: parent available, else padding+border floor.
 fn block_axis_or_parent(
   known : Double?,
   parent : Double?,
@@ -125,203 +18,59 @@ fn block_axis_or_parent(
 }
 
 ///|
-/// taffy `CollapsibleMarginSet` (tree/layout.rs): largest positive + most
-/// negative adjoining margins; resolve = positive + negative.
-priv struct CollapsibleMarginSet {
-  positive : Double
-  negative : Double
-}
-
-///|
-fn CollapsibleMarginSet::zero() -> CollapsibleMarginSet {
-  { positive: 0.0, negative: 0.0, }
-}
-
-///|
-fn CollapsibleMarginSet::from_margin(margin : Double) -> CollapsibleMarginSet {
-  if margin >= 0.0 {
-    { positive: margin, negative: 0.0, }
-  } else {
-    { positive: 0.0, negative: margin, }
-  }
-}
-
-///|
-fn CollapsibleMarginSet::collapse_with_margin(
-  self : CollapsibleMarginSet,
-  margin : Double,
-) -> CollapsibleMarginSet {
-  if margin >= 0.0 {
-    let p = if margin > self.positive { margin } else { self.positive }
-    { positive: p, negative: self.negative, }
-  } else {
-    let n = if margin < self.negative { margin } else { self.negative }
-    { positive: self.positive, negative: n, }
-  }
-}
-
-///|
-fn CollapsibleMarginSet::resolve(self : CollapsibleMarginSet) -> Double {
-  self.positive + self.negative
-}
-
-///|
-/// Lite BFC root: every `compute_block_layout` entry is a new BFC (no inherited
-/// `BlockFormattingContext` / floats yet). Non-zero block-axis padding also
-/// separates own margins from children (CSS2 §8.3.1 / taffy `own_margins_collapse_with_children`).
+/// CSS2 §9.4.1 Block Formatting Context predicate (Taffy `block.rs`).
+/// Returns `true` for `FlowRoot`, scroll/clipped containers (`overflow != Visible`),
+/// floated or out-of-flow boxes, or non-Block display modes (Flex, Grid, Table, TableCell).
+/// Plain in-flow `display: block` returns `false` (unless it is the document root).
 pub fn block_establishes_new_bfc(style : LayoutStyle) -> Bool {
-  ignore(style)
-  true
+  if style.display != Block {
+    return true
+  }
+  if style.overflow_x.is_scroll_container() ||
+    style.overflow_y.is_scroll_container() {
+    return true
+  }
+  if style.css_float != FloatNone {
+    return true
+  }
+  if style.position.is_out_of_flow() {
+    return true
+  }
+  false
 }
 
 ///|
-/// Whether this container's block-start/end margins could collapse with children.
+/// Whether this container's block-start/end margins can collapse with its children
+/// (CSS2 §8.3.1 / Taffy `own_margins_collapse_with_children`).
 fn block_own_margins_collapse_with_children(
   style : LayoutStyle,
   establishes_new_bfc : Bool,
+  inputs : LayoutInput,
 ) -> (Bool, Bool) {
-  let start = if establishes_new_bfc { false } else { style.padding.top == 0.0 }
-  let end = if establishes_new_bfc {
-    false
-  } else {
-    style.padding.bottom == 0.0
+  let has_min_h = match style.min_height {
+    Length(v) => v > 0.0
+    Percent(p) => p > 0.0
+    _ => false
   }
+  let has_explicit_h = style.height != Auto
+  let start = !establishes_new_bfc &&
+    inputs.collapsible_top &&
+    style.padding.top == 0.0 &&
+    style.border.top == 0.0
+  let end = !establishes_new_bfc &&
+    inputs.collapsible_bottom &&
+    style.padding.bottom == 0.0 &&
+    style.border.bottom == 0.0 &&
+    !has_min_h &&
+    !has_explicit_h
   (start, end)
 }
 
 ///|
-/// Lite float occupancy (subset of taffy `FloatContext`): track left/right
-/// bottoms + ceiling. No segment list.
-priv struct FloatBands {
-  left_bottom : Double?
-  right_bottom : Double?
-  /// Right edge of the current left float (content x past it).
-  left_edge : Double?
-  /// Left edge of the current right float.
-  right_edge : Double?
-  ceiling : Double?
-}
-
-///|
-fn FloatBands::new(
-  _content_left : Double,
-  _content_width : Double,
-) -> FloatBands {
-  {
-    left_bottom: None,
-    right_bottom: None,
-    left_edge: None,
-    right_edge: None,
-    ceiling: None,
-  }
-}
-
-///|
-/// Float-avoid edges active at `y` (None when that side's float has ended).
-fn FloatBands::avoid_edges_at(
-  self : FloatBands,
-  y : Double,
-) -> (Double?, Double?) {
-  let left = match (self.left_bottom, self.left_edge) {
-    (Some(b), Some(e)) => if y < b { Some(e) } else { None }
-    (_, _) => None
-  }
-  let right = match (self.right_bottom, self.right_edge) {
-    (Some(b), Some(e)) => if y < b { Some(e) } else { None }
-    (_, _) => None
-  }
-  (left, right)
-}
-
-///|
-fn FloatBands::cleared_y(
-  self : FloatBands,
-  clear : Clear,
-  min_y : Double,
-) -> Double {
-  let mut y = min_y
-  match self.ceiling {
-    Some(c) => if c > y { y = c }
-    None => ()
-  }
-  match clear {
-    ClearNone => y
-    ClearLeft =>
-      match self.left_bottom {
-        Some(b) => if b > y { b } else { y }
-        None => y
-      }
-    ClearRight =>
-      match self.right_bottom {
-        Some(b) => if b > y { b } else { y }
-        None => y
-      }
-    ClearBoth => {
-      let lb = match self.left_bottom {
-        Some(b) => b
-        None => y
-      }
-      let rb = match self.right_bottom {
-        Some(b) => b
-        None => y
-      }
-      let side = if lb > rb { lb } else { rb }
-      if side > y {
-        side
-      } else {
-        y
-      }
-    }
-  }
-}
-
-///|
-/// Place a floated box; returns updated bands + border-box y (x from caller).
-fn FloatBands::place(
-  self : FloatBands,
-  direction : CssFloat,
-  margin_box_h : Double,
-  margin_top : Double,
-  min_y : Double,
-  border_x : Double,
-  border_w : Double,
-) -> (FloatBands, Double) {
-  let y0 = self.cleared_y(ClearNone, min_y)
-  let border_y = y0 + margin_top
-  let bottom = border_y + margin_box_h
-  let ceiling = Some(
-    match self.ceiling {
-      Some(c) => if border_y > c { border_y } else { c }
-      None => border_y
-    },
-  )
-  match direction {
-    FloatLeft => {
-      let left_bottom = Some(
-        match self.left_bottom {
-          Some(b) => if bottom > b { bottom } else { b }
-          None => bottom
-        },
-      )
-      let left_edge = Some(border_x + border_w)
-      ({ ..self, left_bottom, left_edge, ceiling, }, border_y)
-    }
-    FloatRight => {
-      let right_bottom = Some(
-        match self.right_bottom {
-          Some(b) => if bottom > b { bottom } else { b }
-          None => bottom
-        },
-      )
-      let right_edge = Some(border_x)
-      ({ ..self, right_bottom, right_edge, ceiling, }, border_y)
-    }
-    FloatNone => (self, border_y)
-  }
-}
-
-///|
-/// Simplified `compute_inner`: stack in-flow children top-to-bottom.
+/// Core Block Formatting Context layout (`compute_inner`):
+/// stacks in-flow children top-to-bottom with CSS2 margin collapsing, empty self-collapsing
+/// block margin propagation, multi-float placement + clearance + BFC float avoidance,
+/// `BoxSizing::ContentBox`, `scrollbar_width` gutters, and scrollable overflow.
 fn block_compute_inner(
   tree : LayoutTree,
   node : NodeId,
@@ -333,97 +82,175 @@ fn block_compute_inner(
   pb_h : Double,
 ) -> LayoutOutput {
   let style = tree.require(node).style
-  let establishes_new_bfc = block_establishes_new_bfc(style)
+  let is_root = match tree.parent(node) {
+    None => true
+    Some(_) => false
+  }
+  let establishes_new_bfc = is_root || block_establishes_new_bfc(style)
   let (collapse_start, collapse_end) = block_own_margins_collapse_with_children(
-    style, establishes_new_bfc,
+    style, establishes_new_bfc, inputs,
   )
-  let parent_w = flex_available_definite(inputs.available.width)
-  let outer_w = block_axis_or_parent(known_w, parent_w, pb_w)
-  let content_w = outer_w - pb_w
-  let content_w = if content_w > 0.0 { content_w } else { 0.0 }
-  let pad = style.padding
-  let mut y = if collapse_start { 0.0 } else { pad.top }
+  let (cbi_l, cbi_r, cbi_t, cbi_b) = style_content_box_inset(style)
+  let cbi_w = cbi_l + cbi_r
+  let cbi_h = cbi_t + cbi_b
+  let (adj_w, adj_h) = style_box_sizing_adjustment(style)
+  let parent_w = match inputs.parent_width {
+    Some(_) => inputs.parent_width
+    None => flex_available_definite(inputs.available.width)
+  }
+  let outer_w0 = match known_w {
+    Some(v) => v
+    None =>
+      match inputs.available.width {
+        Definite(av) => if av > pb_w { av } else { pb_w }
+        MinContent | MaxContent => {
+          let cw_in = block_content_based_width(
+            tree,
+            node,
+            inputs.available.width,
+            measure,
+          )
+          let cand = cw_in + cbi_w
+          if cand > pb_w {
+            cand
+          } else {
+            pb_w
+          }
+        }
+      }
+  }
+  let outer_w = match
+    flex_clamp_size(
+      Some(outer_w0),
+      match flex_resolve_dimension(style.min_width, parent_w) {
+        Some(v) => Some(if v + adj_w > pb_w { v + adj_w } else { pb_w })
+        None => Some(pb_w)
+      },
+      match flex_resolve_dimension(style.max_width, parent_w) {
+        Some(v) => Some(v + adj_w)
+        None => None
+      },
+    ) {
+    Some(v) => v
+    None => outer_w0
+  }
+  let content_w = if outer_w - cbi_w > 0.0 { outer_w - cbi_w } else { 0.0 }
+  let is_rtl = style.writing_direction.is_rtl()
+  let is_sc = style.overflow_x.is_scroll_container() ||
+    style.overflow_y.is_scroll_container()
+  let (gx, gy) = style_scrollbar_gutter(style)
+  let pb_inset_l = style.border.left + (if is_rtl { gx } else { 0.0 })
+  let pb_inset_t = style.border.top
+  let client_w = if outer_w - style.border.horizontal() - gx > 0.0 {
+    outer_w - style.border.horizontal() - gx
+  } else {
+    0.0
+  }
+  let mut y = cbi_t
   let mut active = CollapsibleMarginSet::zero()
+  let mut first_top_margin = CollapsibleMarginSet::zero()
   let mut collapsing_with_first = true
-  let mut bands = FloatBands::new(pad.left, content_w)
-  let mut float_extent_bottom = 0.0
+  let mut has_inflow_non_collapsing = false
+  let mut active_has_clearance = false
+  let bands = FloatBands::new(cbi_l, content_w)
   let oof_acc : Array[OofCandidate] = []
+  let mut ov_acc = OverflowRect::zero()
+  let ov_c : ScrollableOverflowContainer = {
+    parent_is_scroll_container: is_sc,
+    parent_width: client_w,
+    parent_height: 0.0,
+    reversed_x: is_rtl,
+    reversed_y: false,
+    padding: style.padding,
+  }
+  let mut first_baseline : Double? = None
   let mut i : Int32 = 0
   let n = tree.child_count(node)
   while i < n {
     let child = tree.get_child_id(node, i)
     let child_style = tree.require(child).style
+    if child_style.display == DisplayNone {
+      if inputs.run_mode == PerformLayout {
+        let _ = compute_hidden_layout(tree, child, measure)
+      }
+      i = i + 1
+      continue
+    }
     let margin = child_style.margin
+    let ma = child_style.margin_auto
     if child_style.position.is_out_of_flow() {
-      let (al, ar) = bands.avoid_edges_at(y)
+      let static_y = y +
+        (if collapsing_with_first && collapse_start {
+          0.0
+        } else {
+          active.resolve()
+        })
+      let (al, ar) = bands.avoid_edges_at(static_y)
+      let static_x_edge = if is_rtl { outer_w - cbi_r } else { cbi_l }
       oof_acc.push({
         node: child,
         position: child_style.position,
-        static_x: pad.left + margin.left,
-        static_y: y,
+        static_x: cbi_l + (if ma.left { 0.0 } else { margin.left }),
+        static_y,
+        static_x_pos: AxisStaticPosition::new(
+          area_start=static_x_edge,
+          area_end=static_x_edge,
+          edge=if is_rtl { End } else { Start },
+        ),
+        static_y_pos: AxisStaticPosition::point(static_y),
         avoid_left: al,
         avoid_right: ar,
       })
       i = i + 1
       continue
     }
-    let is_float = match child_style.css_float {
-      FloatNone => false
-      FloatLeft | FloatRight => true
-    }
-    // Clear applies to both floats and in-flow (CSS2 §9.5.2 lite).
-    let clear_y = bands.cleared_y(child_style.clear, y)
-    if clear_y > y {
-      // Clearance separates from the collapsing strut.
-      y = clear_y
-      active = CollapsibleMarginSet::zero()
-      collapsing_with_first = false
-    }
-    let after_top = active.collapse_with_margin(margin.top)
-    let y_margin_offset = if collapsing_with_first && collapse_start {
-      0.0
-    } else {
-      after_top.resolve()
-    }
-    let min_y = y + y_margin_offset
-    let ma = child_style.margin_auto
-    // Auto margins resolve to 0 when width is auto (CSS2 §10.3.3).
+    let is_float = child_style.css_float != FloatNone
+    let child_establishes_bfc = block_establishes_new_bfc(child_style)
+    let same_bfc = !is_float && !child_establishes_bfc
     let ml_for_stretch = if ma.left { 0.0 } else { margin.left }
     let mr_for_stretch = if ma.right { 0.0 } else { margin.right }
+    let mt_non_auto = if ma.top { 0.0 } else { margin.top }
+    let mb_non_auto = if ma.bottom { 0.0 } else { margin.bottom }
     let content_h_basis = match known_h {
       Some(h) => {
-        let inner = h - pad.top - pad.bottom
+        let inner = h - cbi_h
         Some(if inner > 0.0 { inner } else { 0.0 })
       }
       None => None
     }
     let (child_known_w, child_known_h, width_from_style) = block_child_known_axes(
-      child_style, content_w, content_h_basis, is_float, ml_for_stretch, mr_for_stretch,
+      tree, child, child_style, content_w, content_h_basis, is_float, ml_for_stretch,
+      mr_for_stretch, same_bfc, measure,
     )
-    let child_avail = match known_h {
-      Some(h) => {
-        let left = h - min_y - pad.bottom
-        SizeSpace::definite(
-          width=content_w,
-          height=if left > 0.0 { left } else { 0.0 },
-        )
-      }
-      None => { width: Definite(content_w), height: MaxContent, }
+    let child_avail : SizeSpace = {
+      width: Definite(content_w),
+      height: MaxContent,
     }
-    let child_in = LayoutInput::perform_layout_known(
-      child_avail, child_known_w, child_known_h,
-    )
-    let child_out = if inputs.run_mode == ComputeSize {
-      let size_in = {
-        run_mode: ComputeSize,
-        available: child_avail,
-        known_width: child_known_w,
-        known_height: child_known_h,
+    let child_in = if inputs.run_mode == ComputeSize {
+      {
+        ..LayoutInput::compute_size_axis(
+          child_avail,
+          Both,
+          known_width=child_known_w,
+          known_height=child_known_h,
+          parent_width=Some(content_w),
+          parent_height=content_h_basis,
+        ),
+        collapsible_top: same_bfc,
+        collapsible_bottom: same_bfc,
       }
-      tree.compute_child_layout(child, size_in, measure)
     } else {
-      tree.compute_child_layout(child, child_in, measure)
+      {
+        ..LayoutInput::perform_layout_known(
+          child_avail, child_known_w, child_known_h,
+        ),
+        parent_width: Some(content_w),
+        parent_height: content_h_basis,
+        collapsible_top: same_bfc,
+        collapsible_bottom: same_bfc,
+      }
     }
+    let child_out = tree.compute_child_layout(child, child_in, measure)
     let placed_w = match child_known_w {
       Some(v) => v
       None => child_out.width
@@ -434,18 +261,23 @@ fn block_compute_inner(
     }
     if is_float {
       let dir = child_style.css_float
-      let border_x = match dir {
-        FloatLeft => pad.left + margin.left
-        FloatRight => pad.left + content_w - placed_w - margin.right
-        FloatNone => pad.left + margin.left
-      }
-      // Place with bands (updates bottoms); use min_y as float top before margin.
-      let (bands2, border_y) = bands.place(
-        dir, placed_h, 0.0, min_y, border_x, placed_w,
+      let min_y_float = y +
+        (if collapsing_with_first && collapse_start {
+          0.0
+        } else {
+          active.resolve()
+        })
+      let mbox_w = placed_w + ml_for_stretch + mr_for_stretch
+      let mbox_h = placed_h + mt_non_auto + mb_non_auto
+      let (mx, my) = bands.place_float(
+        dir,
+        child_style.clear,
+        mbox_w,
+        mbox_h,
+        min_y_float,
       )
-      bands = bands2
-      let fy = border_y
-      let fx = border_x
+      let fx = mx + ml_for_stretch
+      let fy = my + mt_non_auto
       if inputs.run_mode == PerformLayout {
         let fclip : ClipRect? = if layout_style_clips(child_style) {
           Some({ x: 0.0, y: 0.0, w: placed_w, h: placed_h, })
@@ -459,143 +291,297 @@ fn block_compute_inner(
           y: fy,
           width: placed_w,
           height: placed_h,
+          content_width: if child_out.content_width > 0.0 {
+            child_out.content_width
+          } else {
+            placed_w
+          },
+          content_height: if child_out.content_height > 0.0 {
+            child_out.content_height
+          } else {
+            placed_h
+          },
           clip: fclip,
         })
+        let contrib = compute_scrollable_overflow_contribution(
+          fx - pb_inset_l,
+          fy - pb_inset_t,
+          placed_w,
+          placed_h,
+          {
+            left: child_out.overflow_left,
+            top: child_out.overflow_top,
+            right: child_out.overflow_right,
+            bottom: child_out.overflow_bottom,
+          },
+          child_style.border,
+          child_style.overflow_x,
+          child_style.overflow_y,
+          ov_c,
+          {
+            top: mt_non_auto,
+            right: mr_for_stretch,
+            bottom: mb_non_auto,
+            left: ml_for_stretch,
+          },
+        )
+        ov_acc = ov_acc.union(contrib)
       }
-      let fb = fy + placed_h + margin.bottom
-      if fb > float_extent_bottom {
-        float_extent_bottom = fb
-      }
-      // Floats do not advance the in-flow cursor or margin strut (out of flow).
-      // Nested Absolute static/avoid are relative to this float child's border box.
       for c in child_out.oof_candidates {
         if c.position is Absolute {
-          let al = match c.avoid_left {
-            Some(e) => Some(fx + e)
-            None => None
-          }
-          let ar = match c.avoid_right {
-            Some(e) => Some(fx + e)
-            None => None
-          }
-          oof_acc.push({
-            ..c,
-            static_x: fx + c.static_x,
-            static_y: fy + c.static_y,
-            avoid_left: al,
-            avoid_right: ar,
-          })
+          oof_acc.push(oof_candidate_translate(c, fx, fy))
         } else {
           oof_acc.push(c)
         }
+      }
+      i = i + 1
+      continue
+    }
+    // In-flow child: collapse child's own + bubbled top/bottom margins.
+    let child_top_set = CollapsibleMarginSet::from_parts(
+      child_out.top_margin_pos,
+      child_out.top_margin_neg,
+    ).collapse_with_margin(mt_non_auto)
+    let child_bottom_set = CollapsibleMarginSet::from_parts(
+      child_out.bottom_margin_pos,
+      child_out.bottom_margin_neg,
+    ).collapse_with_margin(mb_non_auto)
+    let combined_top = active.collapse_with_set(child_top_set)
+    let hypothetical_y = y + combined_top.resolve()
+    let clear_threshold = bands.cleared_y(
+      child_style.clear,
+      y,
+      respect_ceiling=false,
+    )
+    let mut has_clearance = false
+    let mut child_y0 = if collapsing_with_first && collapse_start {
+      y
+    } else {
+      hypothetical_y
+    }
+    if child_style.clear != ClearNone && clear_threshold > hypothetical_y {
+      has_clearance = true
+      let escaped = if collapsing_with_first && collapse_start {
+        active.resolve()
+      } else {
+        0.0
+      }
+      child_y0 = clear_threshold - escaped
+    }
+    // BFC child avoids overlapping floats when floats exist in this BFC.
+    let mut bfc_slot_x : Double? = None
+    let mut bfc_slot_w = content_w
+    if child_establishes_bfc && bands.has_floats() {
+      let need_w = if width_from_style { placed_w } else { placed_w }
+      let (sx, sw, sy) = bands.find_bfc_slot(
+        child_y0, need_w, ml_for_stretch, mr_for_stretch,
+      )
+      if sy > child_y0 {
+        child_y0 = sy
+        has_clearance = true
+      }
+      if sx > cbi_l + ml_for_stretch ||
+        sw < content_w - ml_for_stretch - mr_for_stretch {
+        bfc_slot_x = Some(sx)
+        bfc_slot_w = sw
+      }
+    }
+    let (ml, mr) = if width_from_style {
+      resolve_horizontal_auto_margins(
+        content_w,
+        placed_w,
+        margin.left,
+        margin.right,
+        ma.left,
+        ma.right,
+      )
+    } else {
+      (ml_for_stretch, mr_for_stretch)
+    }
+    let child_x0 = match bfc_slot_x {
+      Some(sx) => {
+        ignore(bfc_slot_w)
+        sx
+      }
+      None => inline_start_x(content_w, cbi_l, placed_w, ml, mr, is_rtl)
+    }
+    let (rdx, rdy) = if child_style.position.is_relative() {
+      oof_relative_offset(child_style.inset, Some(content_w), content_h_basis)
+    } else {
+      (0.0, 0.0)
+    }
+    let child_x = child_x0 + rdx
+    let child_y = child_y0 + rdy
+    if first_baseline is None {
+      match child_out.first_baseline {
+        Some(b) => first_baseline = Some(child_y + b)
+        None => ()
+      }
+    }
+    if inputs.run_mode == PerformLayout {
+      let iclip : ClipRect? = if layout_style_clips(child_style) {
+        Some({ x: 0.0, y: 0.0, w: placed_w, h: placed_h, })
+      } else {
+        None
+      }
+      tree.set_unrounded_layout(child, {
+        order: 0U,
+        z_index: child_style.z_index,
+        x: child_x,
+        y: child_y,
+        width: placed_w,
+        height: placed_h,
+        content_width: if child_out.content_width > 0.0 {
+          child_out.content_width
+        } else {
+          placed_w
+        },
+        content_height: if child_out.content_height > 0.0 {
+          child_out.content_height
+        } else {
+          placed_h
+        },
+        clip: iclip,
+      })
+      let contrib = compute_scrollable_overflow_contribution(
+        child_x - pb_inset_l,
+        child_y - pb_inset_t,
+        placed_w,
+        placed_h,
+        {
+          left: child_out.overflow_left,
+          top: child_out.overflow_top,
+          right: child_out.overflow_right,
+          bottom: child_out.overflow_bottom,
+        },
+        child_style.border,
+        child_style.overflow_x,
+        child_style.overflow_y,
+        ov_c,
+        { top: mt_non_auto, right: mr, bottom: mb_non_auto, left: ml, },
+      )
+      ov_acc = ov_acc.union(contrib)
+    }
+    for c in child_out.oof_candidates {
+      if c.position is Absolute {
+        oof_acc.push(oof_candidate_translate(c, child_x0, child_y0))
+      } else {
+        oof_acc.push(c)
+      }
+    }
+    let child_collapses_through = (
+        placed_h == 0.0 &&
+        child_style.padding.vertical() == 0.0 &&
+        child_style.border.vertical() == 0.0 &&
+        !child_establishes_bfc &&
+        (tree.child_count(child) == 0 || child_out.margins_can_collapse_through)
+      ) &&
+      !has_clearance
+    if child_collapses_through {
+      active = combined_top.collapse_with_set(child_bottom_set)
+      if has_clearance {
+        active_has_clearance = true
       }
     } else {
-      let (ml, mr) = if width_from_style {
-        resolve_horizontal_auto_margins(
-          content_w,
-          placed_w,
-          margin.left,
-          margin.right,
-          ma.left,
-          ma.right,
-        )
-      } else {
-        // width auto → auto margins already 0
-        (ml_for_stretch, mr_for_stretch)
-      }
-      let child_x0 = inline_start_x(
-        content_w,
-        pad.left,
-        placed_w,
-        ml,
-        mr,
-        style.writing_direction.is_rtl(),
-      )
-      let child_y0 = min_y
-      // Relative inset offset (CSS position:relative); Sticky uses sticky path.
-      let (rdx, rdy) = if child_style.position.is_relative() {
-        let cb_h = match known_h {
-          Some(h) => {
-            let inner = h - pad.top - pad.bottom
-            Some(if inner > 0.0 { inner } else { 0.0 })
-          }
-          None => None
-        }
-        oof_relative_offset(child_style.inset, Some(content_w), cb_h)
-      } else {
-        (0.0, 0.0)
-      }
-      let child_x = child_x0 + rdx
-      let child_y = child_y0 + rdy
-      if inputs.run_mode == PerformLayout {
-        let iclip : ClipRect? = if layout_style_clips(child_style) {
-          Some({ x: 0.0, y: 0.0, w: placed_w, h: placed_h, })
-        } else {
-          None
-        }
-        tree.set_unrounded_layout(child, {
-          order: 0U,
-          z_index: child_style.z_index,
-          x: child_x,
-          y: child_y,
-          width: placed_w,
-          height: placed_h,
-          clip: iclip,
-        })
-      }
-      // Bubble unclaimed Fixed/Absolute from nested CBs toward root.
-      // Absolute static + float-avoid edges are child-local — shift by place.
-      for c in child_out.oof_candidates {
-        if c.position is Absolute {
-          let al = match c.avoid_left {
-            Some(e) => Some(child_x0 + e)
-            None => None
-          }
-          let ar = match c.avoid_right {
-            Some(e) => Some(child_x0 + e)
-            None => None
-          }
-          oof_acc.push({
-            ..c,
-            static_x: child_x0 + c.static_x,
-            static_y: child_y0 + c.static_y,
-            avoid_left: al,
-            avoid_right: ar,
-          })
-        } else {
-          oof_acc.push(c)
-        }
-      }
-      // Flow cursor uses static position; relative inset does not affect siblings.
-      if placed_h == 0.0 {
-        active = after_top.collapse_with_margin(margin.bottom)
-      } else {
-        y = child_y0 + placed_h
-        active = CollapsibleMarginSet::from_margin(margin.bottom)
+      if collapsing_with_first {
+        first_top_margin = combined_top
         collapsing_with_first = false
       }
+      has_inflow_non_collapsing = true
+      active_has_clearance = false
+      y = child_y0 + placed_h
+      active = child_bottom_set
     }
     i = i + 1
   }
-  let trailing = if collapse_end { 0.0 } else { active.resolve() }
-  let inflow_h = y + trailing + pad.bottom
-  let with_floats = if float_extent_bottom + pad.bottom > inflow_h {
-    float_extent_bottom + pad.bottom
+  let can_collapse_through = !establishes_new_bfc &&
+    style.padding.vertical() == 0.0 &&
+    style.border.vertical() == 0.0 &&
+    !has_inflow_non_collapsing &&
+    !bands.has_floats() &&
+    known_h is None &&
+    style.height == Auto
+  let (out_top_m, out_bot_m, trailing) = if can_collapse_through {
+    (active, CollapsibleMarginSet::zero(), 0.0)
+  } else {
+    let top_out = if collapse_start {
+      if collapsing_with_first {
+        active
+      } else {
+        first_top_margin
+      }
+    } else {
+      CollapsibleMarginSet::zero()
+    }
+    let bot_out = if collapse_end && !active_has_clearance {
+      active
+    } else {
+      CollapsibleMarginSet::zero()
+    }
+    let tr = if collapse_end && !active_has_clearance {
+      0.0
+    } else {
+      active.resolve()
+    }
+    (top_out, bot_out, tr)
+  }
+  let inflow_h = y + trailing + cbi_b
+  let float_bottom = if establishes_new_bfc && bands.has_floats() {
+    bands.max_bottom() + cbi_b
+  } else {
+    0.0
+  }
+  let intrinsic_h = if float_bottom > inflow_h {
+    float_bottom
   } else {
     inflow_h
   }
-  let intrinsic_h = with_floats
-  let parent_h = flex_available_definite(inputs.available.height)
-  let outer_h = match known_h {
+  let parent_h = match inputs.parent_height {
+    Some(_) => inputs.parent_height
+    None => flex_available_definite(inputs.available.height)
+  }
+  let outer_h0 = match known_h {
     Some(v) => v
     None =>
       match flex_resolve_dimension(style.height, parent_h) {
-        Some(v) => v
+        Some(v) => v + adj_h
         None => if intrinsic_h > pb_h { intrinsic_h } else { pb_h }
       }
   }
-  ignore(establishes_new_bfc)
-  let out = LayoutOutput::new(width=outer_w, height=outer_h).with_oof(oof_acc)
+  let outer_h = match
+    flex_clamp_size(
+      Some(outer_h0),
+      match flex_resolve_dimension(style.min_height, parent_h) {
+        Some(v) => Some(if v + adj_h > pb_h { v + adj_h } else { pb_h })
+        None => Some(pb_h)
+      },
+      match flex_resolve_dimension(style.max_height, parent_h) {
+        Some(v) => Some(v + adj_h)
+        None => None
+      },
+    ) {
+    Some(v) => v
+    None => outer_h0
+  }
+  let client_h = if outer_h - style.border.vertical() - gy > 0.0 {
+    outer_h - style.border.vertical() - gy
+  } else {
+    0.0
+  }
+  let (fov, scw, sch) = finalize_scrollable_overflow(
+    ov_acc, client_w, client_h, is_rtl, false, is_sc,
+  )
+  let out = {
+    ..LayoutOutput::new(width=outer_w, height=outer_h)
+    .with_first_baseline(first_baseline)
+    .with_overflow_rect(fov.left, fov.top, fov.right, fov.bottom, scw, sch)
+    .with_oof(oof_acc),
+    top_margin_pos: out_top_m.positive,
+    top_margin_neg: out_top_m.negative,
+    bottom_margin_pos: out_bot_m.positive,
+    bottom_margin_neg: out_bot_m.negative,
+    margins_can_collapse_through: can_collapse_through,
+  }
   if inputs.run_mode == PerformLayout {
     let node_clip : ClipRect? = if layout_style_clips(style) {
       Some({ x: 0.0, y: 0.0, w: outer_w, h: outer_h, })
@@ -609,9 +595,10 @@ fn block_compute_inner(
       y: 0.0,
       width: outer_w,
       height: outer_h,
+      content_width: scw,
+      content_height: sch,
       clip: node_clip,
     })
-    // Sticky scroller-walk: refresh ranges vs nearest marked scrollport.
     let mut j : Int32 = 0
     let n2 = tree.child_count(node)
     while j < n2 {
@@ -619,14 +606,13 @@ fn block_compute_inner(
       tree.refresh_sticky_range(child)
       j = j + 1
     }
-    // Stacking-context paint order for block + OOF siblings.
     tree.refresh_paint_order(node)
   }
   out
 }
 
 ///|
-/// taffy `compute_block_layout` entry.
+/// Taffy `compute_block_layout` entry.
 pub fn compute_block_layout(
   tree : LayoutTree,
   node : NodeId,
@@ -643,11 +629,42 @@ pub fn compute_block_layout(
   }
   let child_count = tree.child_count(node)
   if child_count == 0 {
-    let parent_w = flex_available_definite(inputs.available.width)
-    let parent_h = flex_available_definite(inputs.available.height)
+    let parent_w = match inputs.parent_width {
+      Some(_) => inputs.parent_width
+      None => flex_available_definite(inputs.available.width)
+    }
+    let parent_h = match inputs.parent_height {
+      Some(_) => inputs.parent_height
+      None => flex_available_definite(inputs.available.height)
+    }
     let width = block_axis_or_parent(known_w, parent_w, pb_w)
     let height = block_axis_or_parent(known_h, parent_h, pb_h)
-    let out = LayoutOutput::new(width~, height~)
+    let (gx, gy) = style_scrollbar_gutter(style)
+    let cw = if width - style.border.horizontal() - gx > 0.0 {
+      width - style.border.horizontal() - gx
+    } else {
+      0.0
+    }
+    let ch = if height - style.border.vertical() - gy > 0.0 {
+      height - style.border.vertical() - gy
+    } else {
+      0.0
+    }
+    let is_root = match tree.parent(node) {
+      None => true
+      Some(_) => false
+    }
+    let can_collapse = !is_root &&
+      !block_establishes_new_bfc(style) &&
+      height == 0.0 &&
+      style.padding.vertical() == 0.0 &&
+      style.border.vertical() == 0.0
+    let out = {
+      ..LayoutOutput::new(width~, height~).with_overflow_rect(
+        0.0, 0.0, 0.0, 0.0, cw, ch,
+      ),
+      margins_can_collapse_through: can_collapse,
+    }
     if inputs.run_mode == PerformLayout {
       let leaf_clip : ClipRect? = if layout_style_clips(style) {
         Some({ x: 0.0, y: 0.0, w: width, h: height, })
@@ -661,6 +678,8 @@ pub fn compute_block_layout(
         y: 0.0,
         width,
         height,
+        content_width: cw,
+        content_height: ch,
         clip: leaf_clip,
       })
     }

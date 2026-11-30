@@ -10,14 +10,25 @@
 pub(all) enum FlexDirection {
   Row
   Column
+  RowReverse
+  ColumnReverse
 }
 
 ///|
 /// `FlexDirection::is_row` layout helper.
 pub fn FlexDirection::is_row(self : FlexDirection) -> Bool {
   match self {
-    Row => true
-    Column => false
+    Row | RowReverse => true
+    Column | ColumnReverse => false
+  }
+}
+
+///|
+/// Return whether the main axis runs in reverse order (`row-reverse` or `column-reverse`).
+pub fn FlexDirection::is_reverse(self : FlexDirection) -> Bool {
+  match self {
+    RowReverse | ColumnReverse => true
+    Row | Column => false
   }
 }
 

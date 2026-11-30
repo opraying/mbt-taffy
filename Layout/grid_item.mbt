@@ -1,0 +1,501 @@
+/// - **Overlay**: c-procedural — CSS Grid item state (`GridItemState`), track-index resolution, and intrinsic size contribution measurement.
+
+///|
+/// Per-item state for one CSS Grid layout pass (mirroring Taffy 0.16.0 `GridItem`).
+priv struct GridItemState {
+  node : NodeId
+  source_order : UInt32
+  mut col_start : Int32
+  mut col_end : Int32
+  mut row_start : Int32
+  mut row_end : Int32
+  mut col_idx_start : Int32
+  mut col_idx_end : Int32
+  mut row_idx_start : Int32
+  mut row_idx_end : Int32
+  mut crosses_flex_col : Bool
+  mut crosses_intrinsic_col : Bool
+  mut crosses_flex_row : Bool
+  mut crosses_intrinsic_row : Bool
+  align_self : AlignItems
+  justify_self : AlignItems
+  mut baseline : Double?
+  mut baseline_shim : Double
+  mut min_content_w : Double?
+  mut min_content_h : Double?
+  mut max_content_w : Double?
+  mut max_content_h : Double?
+  mut minimum_w : Double?
+  mut minimum_h : Double?
+  mut y_position : Double
+  mut oof_candidates : Array[OofCandidate]
+}
+
+///|
+fn GridItemState::span(self : GridItemState, is_inline : Bool) -> Int32 {
+  if is_inline {
+    self.col_end - self.col_start
+  } else {
+    self.row_end - self.row_start
+  }
+}
+
+///|
+fn GridItemState::idx_range(
+  self : GridItemState,
+  is_inline : Bool,
+) -> (Int32, Int32) {
+  if is_inline {
+    (self.col_idx_start + 1, self.col_idx_end)
+  } else {
+    (self.row_idx_start + 1, self.row_idx_end)
+  }
+}
+
+///|
+fn GridItemState::crosses_flex(self : GridItemState, is_inline : Bool) -> Bool {
+  if is_inline {
+    self.crosses_flex_col
+  } else {
+    self.crosses_flex_row
+  }
+}
+
+///|
+fn GridItemState::crosses_intrinsic(
+  self : GridItemState,
+  is_inline : Bool,
+) -> Bool {
+  if is_inline {
+    self.crosses_intrinsic_col
+  } else {
+    self.crosses_intrinsic_row
+  }
+}
+
+///|
+fn GridItemState::participates_in_baseline(
+  self : GridItemState,
+  style : LayoutStyle,
+) -> Bool {
+  let has_auto_block_margin = style.margin_auto.top || style.margin_auto.bottom
+  let cyclic_block = grid_dim_uses_percentage(style.height) &&
+    (self.crosses_intrinsic_row || self.crosses_flex_row)
+  self.align_self == Baseline && !has_auto_block_margin && !cyclic_block
+}
+
+///|
+fn grid_resolve_item_indexes(
+  items : Array[GridItemState],
+  col_counts : GridTrackCounts,
+  row_counts : GridTrackCounts,
+  columns : Array[GridTrack],
+  rows : Array[GridTrack],
+) -> Unit {
+  for item in items {
+    item.col_idx_start = col_counts.oz_line_to_vec_index(item.col_start)
+    item.col_idx_end = col_counts.oz_line_to_vec_index(item.col_end)
+    item.row_idx_start = row_counts.oz_line_to_vec_index(item.row_start)
+    item.row_idx_end = row_counts.oz_line_to_vec_index(item.row_end)
+    let mut fc = false
+    let mut ic = false
+    let mut i = item.col_idx_start + 1
+    while i < item.col_idx_end && i < columns.length() {
+      if columns[i].is_flexible() {
+        fc = true
+      }
+      if columns[i].has_intrinsic_sizing() {
+        ic = true
+      }
+      i = i + 1
+    }
+    item.crosses_flex_col = fc
+    item.crosses_intrinsic_col = ic
+    let mut fr = false
+    let mut ir = false
+    let mut j = item.row_idx_start + 1
+    while j < item.row_idx_end && j < rows.length() {
+      if rows[j].is_flexible() {
+        fr = true
+      }
+      if rows[j].has_intrinsic_sizing() {
+        ir = true
+      }
+      j = j + 1
+    }
+    item.crosses_flex_row = fr
+    item.crosses_intrinsic_row = ir
+  }
+}
+
+///|
+/// Estimate an item's grid area size `(width?, height?)` from the other axis's tracks.
+fn grid_item_area_estimate(
+  item : GridItemState,
+  is_inline : Bool,
+  other_tracks : Array[GridTrack],
+  inner_w : Double?,
+  inner_h : Double?,
+  use_base_size : Bool,
+) -> (Double?, Double?) {
+  let other_parent = if is_inline { inner_h } else { inner_w }
+  let (os, oe) = item.idx_range(!is_inline)
+  let mut sum = 0.0
+  let mut all_known = true
+  let mut i = os
+  while i < oe && i < other_tracks.length() {
+    let trk = other_tracks[i]
+    let est = if use_base_size {
+      Some(trk.base_size)
+    } else {
+      grid_dim_definite(trk.max_fn, other_parent)
+    }
+    match est {
+      Some(v) => sum = sum + v + trk.content_alignment_adjustment
+      None => {
+        all_known = false
+        break
+      }
+    }
+    i = i + 1
+  }
+  let other_size : Double? = if all_known { Some(sum) } else { None }
+  if is_inline {
+    (None, other_size)
+  } else {
+    (other_size, None)
+  }
+}
+
+///|
+fn grid_item_margins_sum(
+  style : LayoutStyle,
+  baseline_shim : Double,
+  is_inline : Bool,
+) -> Double {
+  if is_inline {
+    let ml = if style.margin_auto.left { 0.0 } else { style.margin.left }
+    let mr = if style.margin_auto.right { 0.0 } else { style.margin.right }
+    ml + mr
+  } else {
+    let mt = if style.margin_auto.top { 0.0 } else { style.margin.top }
+    let mb = if style.margin_auto.bottom { 0.0 } else { style.margin.bottom }
+    mt + mb + baseline_shim
+  }
+}
+
+///|
+/// Measure an item's intrinsic contribution along `is_inline` under `avail_axis`
+/// (`MinContent` or `MaxContent`), returning border-box + margins.
+fn grid_item_measure_contribution(
+  tree : LayoutTree,
+  item : GridItemState,
+  is_inline : Bool,
+  avail_axis : AvailableSpace,
+  other_tracks : Array[GridTrack],
+  inner_w : Double?,
+  inner_h : Double?,
+  use_base_size : Bool,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> Double {
+  let style = tree.require(item.node).style
+  let (area_w, area_h) = grid_item_area_estimate(
+    item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
+  )
+  let (pb_w, pb_h) = style_padding_border_axes(style)
+  let (adj_w, adj_h) = style_box_sizing_adjustment(style)
+  fn add_opt(v : Double?, d : Double) -> Double? {
+    match v {
+      Some(x) => Some(x + d)
+      None => None
+    }
+  }
+  let sw0 = flex_resolve_dimension(style.width, area_w)
+  let sh0 = flex_resolve_dimension(style.height, area_h)
+  let (sw1, sh1) = size_apply_aspect_ratio(
+    match sw0 {
+      Some(v) => Some(v)
+      None => style.intrinsic_width
+    },
+    match sh0 {
+      Some(v) => Some(v)
+      None => style.intrinsic_height
+    },
+    style.aspect_ratio,
+  )
+  let sw = if sw0 is Some(_) ||
+    (style.intrinsic_width is None && sw1 is Some(_)) {
+    add_opt(sw1, adj_w)
+  } else {
+    sw1
+  }
+  let sh = if sh0 is Some(_) ||
+    (style.intrinsic_height is None && sh1 is Some(_)) {
+    add_opt(sh1, adj_h)
+  } else {
+    sh1
+  }
+  let min_w = add_opt(flex_resolve_dimension(style.min_width, area_w), adj_w)
+  let min_h = add_opt(flex_resolve_dimension(style.min_height, area_h), adj_h)
+  let max_w = add_opt(flex_resolve_dimension(style.max_width, area_w), adj_w)
+  let max_h = add_opt(flex_resolve_dimension(style.max_height, area_h), adj_h)
+  let known_w = flex_clamp_size(sw, min_w, max_w)
+  let known_h = flex_clamp_size(sh, min_h, max_h)
+  let other_margin_sum = grid_item_margins_sum(
+    style,
+    item.baseline_shim,
+    !is_inline,
+  )
+  let avail_other : AvailableSpace = match
+    (if is_inline { area_h } else { area_w }) {
+    Some(v) => {
+      let rem = v - other_margin_sum
+      Definite(if rem > 0.0 { rem } else { 0.0 })
+    }
+    None => MaxContent
+  }
+  // Check sizing keyword on the queried axis (min-content / max-content / fit-content).
+  let queried_dim = if is_inline { style.width } else { style.height }
+  let eff_avail_axis = match queried_dim {
+    MinContent => AvailableSpace::MinContent
+    MaxContent => AvailableSpace::MaxContent
+    FitContent(px) => Definite(px)
+    FitContentPercent(p) =>
+      match (if is_inline { inner_w } else { inner_h }) {
+        Some(b) => Definite(b * p)
+        None => avail_axis
+      }
+    _ => avail_axis
+  }
+  let known_axis = if is_inline { known_w } else { known_h }
+  let pb_axis = if is_inline { pb_w } else { pb_h }
+  let min_axis = if is_inline { min_w } else { min_h }
+  let max_axis = if is_inline { max_w } else { max_h }
+  let border_box = match known_axis {
+    Some(v) => if v < pb_axis { pb_axis } else { v }
+    None => {
+      let space : SizeSpace = if is_inline {
+        { width: eff_avail_axis, height: avail_other, }
+      } else {
+        { width: avail_other, height: eff_avail_axis, }
+      }
+      let req_axis : RequestedAxis = if is_inline {
+        Horizontal
+      } else {
+        Vertical
+      }
+      let out = tree.compute_child_layout(
+        item.node,
+        LayoutInput::compute_size_axis(
+          space,
+          req_axis,
+          known_width=known_w,
+          known_height=known_h,
+          parent_width=area_w,
+          parent_height=area_h,
+          sizing_mode=InherentSize,
+        ),
+        measure,
+      )
+      let raw = if is_inline { out.width } else { out.height }
+      let clamped = flex_clamp_size(Some(raw), min_axis, max_axis).unwrap()
+      if clamped < pb_axis {
+        pb_axis
+      } else {
+        clamped
+      }
+    }
+  }
+  border_box + grid_item_margins_sum(style, item.baseline_shim, is_inline)
+}
+
+///|
+fn grid_item_min_content_contrib(
+  tree : LayoutTree,
+  item : GridItemState,
+  is_inline : Bool,
+  other_tracks : Array[GridTrack],
+  inner_w : Double?,
+  inner_h : Double?,
+  use_base_size : Bool,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> Double {
+  let cached = if is_inline { item.min_content_w } else { item.min_content_h }
+  match cached {
+    Some(v) => v
+    None => {
+      let v = grid_item_measure_contribution(
+        tree,
+        item,
+        is_inline,
+        MinContent,
+        other_tracks,
+        inner_w,
+        inner_h,
+        use_base_size,
+        measure,
+      )
+      if is_inline {
+        item.min_content_w = Some(v)
+      } else {
+        item.min_content_h = Some(v)
+      }
+      v
+    }
+  }
+}
+
+///|
+fn grid_item_max_content_contrib(
+  tree : LayoutTree,
+  item : GridItemState,
+  is_inline : Bool,
+  other_tracks : Array[GridTrack],
+  inner_w : Double?,
+  inner_h : Double?,
+  use_base_size : Bool,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> Double {
+  let cached = if is_inline { item.max_content_w } else { item.max_content_h }
+  match cached {
+    Some(v) => v
+    None => {
+      let v = grid_item_measure_contribution(
+        tree,
+        item,
+        is_inline,
+        MaxContent,
+        other_tracks,
+        inner_w,
+        inner_h,
+        use_base_size,
+        measure,
+      )
+      if is_inline {
+        item.max_content_w = Some(v)
+      } else {
+        item.max_content_h = Some(v)
+      }
+      v
+    }
+  }
+}
+
+///|
+/// CSS Grid §6.6 Automatic Minimum Size & minimum contribution of a grid item.
+fn grid_item_minimum_contrib(
+  tree : LayoutTree,
+  item : GridItemState,
+  is_inline : Bool,
+  axis_tracks : Array[GridTrack],
+  other_tracks : Array[GridTrack],
+  inner_w : Double?,
+  inner_h : Double?,
+  use_base_size : Bool,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> Double {
+  let cached = if is_inline { item.minimum_w } else { item.minimum_h }
+  match cached {
+    Some(v) => return v
+    None => ()
+  }
+  let style = tree.require(item.node).style
+  let (area_w, area_h) = grid_item_area_estimate(
+    item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
+  )
+  let (pb_w, pb_h) = style_padding_border_axes(style)
+  let (adj_w, adj_h) = style_box_sizing_adjustment(style)
+  let pb_axis = if is_inline { pb_w } else { pb_h }
+  let adj_axis = if is_inline { adj_w } else { adj_h }
+  let area_axis = if is_inline { area_w } else { area_h }
+  let min_dim = if is_inline { style.min_width } else { style.min_height }
+  let size_dim = if is_inline { style.width } else { style.height }
+  let max_dim = if is_inline { style.max_width } else { style.max_height }
+  let ov_axis = if is_inline { style.overflow_x } else { style.overflow_y }
+  let margin_sum = grid_item_margins_sum(style, item.baseline_shim, is_inline)
+  // Explicit definite min-size wins directly (plus box-sizing adjustment, floored by pb).
+  let resolved_min = match flex_resolve_dimension(min_dim, area_axis) {
+    Some(v) => Some(v + adj_axis)
+    None => None
+  }
+  let resolved_size = match flex_resolve_dimension(size_dim, area_axis) {
+    Some(v) => Some(v + adj_axis)
+    None => None
+  }
+  let resolved_max = match flex_resolve_dimension(max_dim, area_axis) {
+    Some(v) => Some(v + adj_axis)
+    None => None
+  }
+  let size_is_definite = match size_dim {
+    Length(_) => true
+    Percent(_) => area_axis is Some(_)
+    _ => false
+  }
+  let contrib = if size_is_definite {
+    let base = match resolved_size {
+      Some(v) => v
+      None => 0.0
+    }
+    let clamped = flex_clamp_size(Some(base), resolved_min, resolved_max).unwrap()
+    (if clamped < pb_axis { pb_axis } else { clamped }) + margin_sum
+  } else {
+    match resolved_min {
+      Some(mn) => (if mn < pb_axis { pb_axis } else { mn }) + margin_sum
+      None =>
+        // Auto minimum size: scroll containers have automatic minimum size 0 (floored by pb).
+        if ov_axis.is_scroll_container() {
+          pb_axis + margin_sum
+        } else {
+          // Non-scroll container: min-content contribution clamped by spanned fixed max & item max-size.
+          let mc = grid_item_min_content_contrib(
+            tree, item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
+            measure,
+          )
+          let mut out = mc
+          match resolved_max {
+            Some(hi) => {
+              let hi_m = hi + margin_sum
+              if out > hi_m {
+                out = hi_m
+              }
+            }
+            None => ()
+          }
+          // Floor by padding + border + margins.
+          let floor_v = pb_axis + margin_sum
+          if out < floor_v {
+            out = floor_v
+          }
+          ignore(axis_tracks)
+          out
+        }
+    }
+  }
+  if is_inline {
+    item.minimum_w = Some(contrib)
+  } else {
+    item.minimum_h = Some(contrib)
+  }
+  contrib
+}
+
+///|
+/// Sum of fixed max track sizing functions across an item's spanned range (if ALL spanned tracks have one).
+fn grid_spanned_track_limit(
+  item : GridItemState,
+  is_inline : Bool,
+  axis_tracks : Array[GridTrack],
+  axis_inner : Double?,
+) -> Double? {
+  let (s, e) = item.idx_range(is_inline)
+  let mut sum = 0.0
+  let mut i = s
+  while i < e && i < axis_tracks.length() {
+    match grid_dim_definite_limit(axis_tracks[i].max_fn, axis_inner) {
+      Some(lim) => sum = sum + lim
+      None => return None
+    }
+    i = i + 1
+  }
+  Some(sum)
+}

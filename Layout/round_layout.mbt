@@ -86,6 +86,8 @@ pub fn round_layout_box_to_device(
     y: round_points_to_device(box_.y, scale_factor),
     width: round_points_to_device(box_.width, scale_factor),
     height: round_points_to_device(box_.height, scale_factor),
+    content_width: round_points_to_device(box_.content_width, scale_factor),
+    content_height: round_points_to_device(box_.content_height, scale_factor),
     clip: box_.clip,
   }
 }
@@ -111,6 +113,8 @@ pub fn round_box_cumulative(
     y: span(parent_y, y, ratio),
     width: span(x, x + box_.width, ratio),
     height: span(y, y + box_.height, ratio),
+    content_width: span(x, x + box_.content_width, ratio),
+    content_height: span(y, y + box_.content_height, ratio),
     clip: box_.clip,
   }
 }

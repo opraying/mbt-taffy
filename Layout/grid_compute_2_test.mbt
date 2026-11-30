@@ -188,7 +188,7 @@ test "grid_align_tracks Center FlexEnd SpaceBetween Stretch" {
 }
 
 ///|
-/// align-content Center on both axes (justify-content lite reuses align_content).
+/// align-content and justify-content Center distribute free space on both axes.
 test "compute_grid align_content Center places tracks in free space" {
   let tree = @Layout.LayoutTree::new()
   let a = tree.new_leaf(
@@ -198,16 +198,19 @@ test "compute_grid align_content Center places tracks in free space" {
     @Layout.LayoutStyle::default().with_size(width=20.0, height=10.0),
   )
   let root = tree.new_with_children(
-    @Layout.LayoutStyle::default()
-    .with_display(@Layout.Grid)
-    .with_align_content(@Layout.AlignContent::Center)
-    .with_align_items(@Layout.FlexStart)
-    .with_size(width=100.0, height=80.0)
-    .with_grid_template_columns([
-      @Layout.Dimension::length(20.0),
-      @Layout.Dimension::length(20.0),
-    ])
-    .with_grid_template_rows([@Layout.Dimension::length(10.0)]),
+    {
+      ..@Layout.LayoutStyle::default()
+      .with_display(@Layout.Grid)
+      .with_align_content(@Layout.AlignContent::Center)
+      .with_align_items(@Layout.FlexStart)
+      .with_size(width=100.0, height=80.0)
+      .with_grid_template_columns([
+        @Layout.Dimension::length(20.0),
+        @Layout.Dimension::length(20.0),
+      ])
+      .with_grid_template_rows([@Layout.Dimension::length(10.0)]),
+      justify_content: @Layout.AlignContent::Center,
+    },
     [a, b],
   )
   ignore(
@@ -229,7 +232,7 @@ test "compute_grid align_content Center places tracks in free space" {
 }
 
 ///|
-test "compute_grid align_content SpaceBetween spreads columns" {
+test "compute_grid justify_content SpaceBetween spreads columns" {
   let tree = @Layout.LayoutTree::new()
   let a = tree.new_leaf(
     @Layout.LayoutStyle::default().with_size(width=20.0, height=20.0),
@@ -238,16 +241,19 @@ test "compute_grid align_content SpaceBetween spreads columns" {
     @Layout.LayoutStyle::default().with_size(width=20.0, height=20.0),
   )
   let root = tree.new_with_children(
-    @Layout.LayoutStyle::default()
-    .with_display(@Layout.Grid)
-    .with_align_content(@Layout.AlignContent::SpaceBetween)
-    .with_align_items(@Layout.FlexStart)
-    .with_size(width=100.0, height=20.0)
-    .with_grid_template_columns([
-      @Layout.Dimension::length(20.0),
-      @Layout.Dimension::length(20.0),
-    ])
-    .with_grid_template_rows([@Layout.Dimension::length(20.0)]),
+    {
+      ..@Layout.LayoutStyle::default()
+      .with_display(@Layout.Grid)
+      .with_align_content(@Layout.AlignContent::SpaceBetween)
+      .with_align_items(@Layout.FlexStart)
+      .with_size(width=100.0, height=20.0)
+      .with_grid_template_columns([
+        @Layout.Dimension::length(20.0),
+        @Layout.Dimension::length(20.0),
+      ])
+      .with_grid_template_rows([@Layout.Dimension::length(20.0)]),
+      justify_content: @Layout.AlignContent::SpaceBetween,
+    },
     [a, b],
   )
   ignore(
@@ -268,20 +274,23 @@ test "compute_grid align_content SpaceBetween spreads columns" {
 }
 
 ///|
-test "compute_grid align_content Stretch grows Length tracks" {
+test "compute_grid align_content Stretch grows Auto tracks only (CSS Grid §11.8)" {
   let tree = @Layout.LayoutTree::new()
   let a = tree.new_leaf(@Layout.LayoutStyle::default())
   let b = tree.new_leaf(@Layout.LayoutStyle::default())
   let root = tree.new_with_children(
-    @Layout.LayoutStyle::default()
-    .with_display(@Layout.Grid)
-    .with_align_content(@Layout.AlignContent::Stretch)
-    .with_size(width=100.0, height=40.0)
-    .with_grid_template_columns([
-      @Layout.Dimension::length(20.0),
-      @Layout.Dimension::length(20.0),
-    ])
-    .with_grid_template_rows([@Layout.Dimension::length(20.0)]),
+    {
+      ..@Layout.LayoutStyle::default()
+      .with_display(@Layout.Grid)
+      .with_align_content(@Layout.AlignContent::Stretch)
+      .with_size(width=100.0, height=40.0)
+      .with_grid_template_columns([
+        @Layout.Dimension::auto(),
+        @Layout.Dimension::auto(),
+      ])
+      .with_grid_template_rows([@Layout.Dimension::auto()]),
+      justify_content: @Layout.AlignContent::Stretch,
+    },
     [a, b],
   )
   ignore(
@@ -295,7 +304,7 @@ test "compute_grid align_content Stretch grows Length tracks" {
   )
   let la = tree.unrounded_layout(a)
   let lb = tree.unrounded_layout(b)
-  // free cols 60 → +30 each → 50; free rows 20 → row becomes 40
+  // Two auto cols share 100px → 50px each; one auto row stretches to 40px
   assert_eq(la.x, 0.0)
   assert_eq(la.width, 50.0)
   assert_eq(la.height, 40.0)
@@ -305,7 +314,7 @@ test "compute_grid align_content Stretch grows Length tracks" {
 }
 
 ///|
-test "compute_grid align_content SpaceEvenly with gap" {
+test "compute_grid justify_content SpaceEvenly with gap" {
   let tree = @Layout.LayoutTree::new()
   let a = tree.new_leaf(
     @Layout.LayoutStyle::default().with_size(width=10.0, height=10.0),
@@ -325,6 +334,7 @@ test "compute_grid align_content SpaceEvenly with gap" {
         @Layout.Dimension::length(10.0),
       ])
       .with_grid_template_rows([@Layout.Dimension::length(10.0)]),
+      justify_content: @Layout.AlignContent::SpaceEvenly,
       gap: 10.0,
     },
     [a, b],
@@ -348,7 +358,7 @@ test "compute_grid align_content SpaceEvenly with gap" {
 }
 
 ///|
-test "grid_minmax Length+Length floor uses min as base" {
+test "grid_minmax Length+Length maximizes to growth limit before fr (§11.6)" {
   let tree = @Layout.LayoutTree::new()
   let a = tree.new_leaf(@Layout.LayoutStyle::default())
   let b = tree.new_leaf(@Layout.LayoutStyle::default())
@@ -377,11 +387,11 @@ test "grid_minmax Length+Length floor uses min as base" {
   )
   let la = tree.unrounded_layout(a)
   let lb = tree.unrounded_layout(b)
-  // minmax base = 80; remaining 120 → 1fr
+  // CSS Grid §11.6 maximizes minmax(80,150) to 150px; §11.7 gives remaining 50px to 1fr
   assert_eq(la.x, 0.0)
-  assert_eq(la.width, 80.0)
-  assert_eq(lb.x, 80.0)
-  assert_eq(lb.width, 120.0)
+  assert_eq(la.width, 150.0)
+  assert_eq(lb.x, 150.0)
+  assert_eq(lb.width, 50.0)
 }
 
 ///|

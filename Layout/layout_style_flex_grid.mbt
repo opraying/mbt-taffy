@@ -514,12 +514,20 @@ pub fn size_apply_aspect_ratio(
 }
 
 ///|
-/// Prefer style size; if Auto, use replaced intrinsic; then aspect-ratio; then clamp.
+/// Prefer style size; if Auto, use replaced intrinsic; apply aspect-ratio +
+/// `box-sizing: content-box` adjustment; then clamp by min/max.
 pub fn style_sized_axes(
   style : LayoutStyle,
   parent_w : Double?,
   parent_h : Double?,
 ) -> (Double?, Double?) {
+  let (adj_w, adj_h) = style_box_sizing_adjustment(style)
+  fn add_opt(v : Double?, delta : Double) -> Double? {
+    match v {
+      Some(x) => Some(x + delta)
+      None => None
+    }
+  }
   let w0 = flex_resolve_dimension(style.width, parent_w)
   let h0 = flex_resolve_dimension(style.height, parent_h)
   let w = match w0 {
@@ -531,16 +539,32 @@ pub fn style_sized_axes(
     None => style.intrinsic_height
   }
   let (w2, h2) = size_apply_aspect_ratio(w, h, style.aspect_ratio)
-  let w3 = flex_clamp_size(
-    w2,
+  let w2b = if w0 is Some(_) || (w is None && w2 is Some(_)) {
+    add_opt(w2, adj_w)
+  } else {
+    w2
+  }
+  let h2b = if h0 is Some(_) || (h is None && h2 is Some(_)) {
+    add_opt(h2, adj_h)
+  } else {
+    h2
+  }
+  let (min_w_ar, min_h_ar) = size_apply_aspect_ratio(
     flex_resolve_dimension(style.min_width, parent_w),
-    flex_resolve_dimension(style.max_width, parent_w),
-  )
-  let h3 = flex_clamp_size(
-    h2,
     flex_resolve_dimension(style.min_height, parent_h),
-    flex_resolve_dimension(style.max_height, parent_h),
+    style.aspect_ratio,
   )
+  let (max_w_ar, max_h_ar) = size_apply_aspect_ratio(
+    flex_resolve_dimension(style.max_width, parent_w),
+    flex_resolve_dimension(style.max_height, parent_h),
+    style.aspect_ratio,
+  )
+  let min_w = add_opt(min_w_ar, adj_w)
+  let min_h = add_opt(min_h_ar, adj_h)
+  let max_w = add_opt(max_w_ar, adj_w)
+  let max_h = add_opt(max_h_ar, adj_h)
+  let w3 = flex_clamp_size(w2b, min_w, max_w)
+  let h3 = flex_clamp_size(h2b, min_h, max_h)
   (w3, h3)
 }
 
@@ -559,7 +583,13 @@ pub fn style_content_size_stub(
   ) -> Double? {
     match dim {
       Length(_) | Percent(_) | Fr(_) => None
-      Auto =>
+      Auto
+      | MinContent
+      | MaxContent
+      | FitContent(_)
+      | FitContentPercent(_)
+      | FitContentKeyword
+      | Stretch =>
         match space {
           MinContent | MaxContent => intrinsic
           Definite(_) => None

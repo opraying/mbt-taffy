@@ -16,9 +16,9 @@ pub(all) enum TableColHintKind {
 ///|
 fn table_dim_hint_kind(dim : Dimension) -> TableColHintKind {
   match dim {
-    Auto | Fr(_) => ColAuto
     Length(_) => ColLength
     Percent(_) => ColPercent
+    _ => ColAuto
   }
 }
 
@@ -33,15 +33,14 @@ fn table_fixed_col_dim(
   if ci < col_nodes.length() {
     let d = tree.require(col_nodes[ci]).style.width
     match d {
-      Auto | Fr(_) => ()
       Length(_) | Percent(_) => return d
+      _ => ()
     }
   }
   for p in places {
     if p.row_i == 0 && p.col_i <= ci && ci < p.col_i + p.colspan {
       let d = tree.require(p.cell).style.width
       match d {
-        Auto | Fr(_) => ()
         Length(v) =>
           if p.colspan == 1 {
             return Length(v)
@@ -54,6 +53,7 @@ fn table_fixed_col_dim(
           } else {
             return Percent(pct / p.colspan.to_double())
           }
+        _ => ()
       }
     }
   }
@@ -93,7 +93,7 @@ fn table_fixed_assign_columns(
             hints[i] = if v < 0.0 { 0.0 } else { v }
           }
         }
-      Auto | Fr(_) => hints[i] = 0.0
+      _ => hints[i] = 0.0
     }
     if hints[i] < col_widths[i] && kinds[i] == ColLength {
       hints[i] = col_widths[i]

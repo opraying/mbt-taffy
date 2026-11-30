@@ -43,14 +43,12 @@ test "oof_scaffold_place_pins_length_insets" {
     offset_x: 0.0,
     offset_y: 0.0,
   }
-  let cand : @Layout.OofCandidate = {
-    node: @Layout.NodeId::from_index(0),
-    position: @Layout.Absolute,
-    static_x: 3.0,
-    static_y: 4.0,
-    avoid_left: None,
-    avoid_right: None,
-  }
+  let cand = @Layout.OofCandidate::new(
+    @Layout.NodeId::from_index(0),
+    @Layout.Absolute,
+    static_x=3.0,
+    static_y=4.0,
+  )
   let inset : @Layout.InsetEdges = {
     top: @Layout.Length(10.0),
     right: @Layout.Length(5.0),
@@ -79,14 +77,10 @@ test "oof_scaffold_place_resolves_percent_insets" {
     offset_x: 0.0,
     offset_y: 0.0,
   }
-  let cand : @Layout.OofCandidate = {
-    node: @Layout.NodeId::from_index(0),
-    position: @Layout.Absolute,
-    static_x: 0.0,
-    static_y: 0.0,
-    avoid_left: None,
-    avoid_right: None,
-  }
+  let cand = @Layout.OofCandidate::new(
+    @Layout.NodeId::from_index(0),
+    @Layout.Absolute,
+  )
   // left 10%, right 15%, top 20%, bottom 10% → x=20, y=20, w=150, h=70
   let inset : @Layout.InsetEdges = {
     top: @Layout.Percent(0.2),

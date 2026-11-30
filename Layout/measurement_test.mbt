@@ -35,22 +35,18 @@ test "measurement page sums parent-relative origins" {
     [child],
   )
   tree.set_unrounded_layout(root, {
-    order: 0U,
-    z_index: 0,
+    ..@Layout.LayoutBox::new(),
     x: 5.0,
     y: 7.0,
     width: 100.0,
     height: 80.0,
-    clip: None,
   })
   tree.set_unrounded_layout(child, {
-    order: 0U,
-    z_index: 0,
+    ..@Layout.LayoutBox::new(),
     x: 3.0,
     y: 4.0,
     width: 20.0,
     height: 10.0,
-    clip: None,
   })
   match tree.measure(child, root~) {
     None => abort("expected Measurement")
@@ -85,22 +81,16 @@ test "update_overflow when child sticks out" {
     [parent],
   )
   tree.set_unrounded_layout(parent, {
-    order: 0U,
-    z_index: 0,
-    x: 0.0,
-    y: 0.0,
+    ..@Layout.LayoutBox::new(),
     width: 100.0,
     height: 100.0,
-    clip: None,
   })
   tree.set_unrounded_layout(child, {
-    order: 0U,
-    z_index: 0,
+    ..@Layout.LayoutBox::new(),
     x: -10.0,
     y: -10.0,
     width: 50.0,
     height: 50.0,
-    clip: None,
   })
   let changed = tree.update_overflow(parent, root~, clips=false)
   assert_eq(changed, true)

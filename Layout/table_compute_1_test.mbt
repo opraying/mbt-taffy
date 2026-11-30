@@ -28,12 +28,9 @@ test "table_ComputeSize_short_circuit" {
   let out = @Layout.compute_table_layout(
     tree,
     root,
-    {
-      run_mode: @Layout.ComputeSize,
-      available: @Layout.SizeSpace::definite(width=100.0, height=100.0),
-      known_width: None,
-      known_height: None,
-    },
+    @Layout.LayoutInput::compute_size(
+      @Layout.SizeSpace::definite(width=100.0, height=100.0),
+    ),
     @Layout.default_leaf_measure,
   )
   assert_eq(out, @Layout.LayoutOutput::new(width=50.0, height=25.0))

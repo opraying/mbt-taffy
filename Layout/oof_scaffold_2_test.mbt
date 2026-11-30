@@ -171,14 +171,10 @@ test "oof_auto_inset_stretch_one_side" {
     offset_x: 0.0,
     offset_y: 0.0,
   }
-  let cand : @Layout.OofCandidate = {
-    node: @Layout.NodeId::from_index(0),
-    position: @Layout.Absolute,
-    static_x: 0.0,
-    static_y: 0.0,
-    avoid_left: None,
-    avoid_right: None,
-  }
+  let cand = @Layout.OofCandidate::new(
+    @Layout.NodeId::from_index(0),
+    @Layout.Absolute,
+  )
   // left only + auto size → stretch to right edge
   let inset_l : @Layout.InsetEdges = {
     top: @Layout.Auto,

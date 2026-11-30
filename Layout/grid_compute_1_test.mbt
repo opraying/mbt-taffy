@@ -42,7 +42,10 @@ test "compute_grid empty with definite style" {
       @Layout.SizeSpace::definite(width=800.0, height=600.0),
     ),
   )
-  assert_eq(out, @Layout.LayoutOutput::new(width=120.0, height=40.0))
+  assert_eq(out.width, 120.0)
+  assert_eq(out.height, 40.0)
+  assert_eq(out.content_width, 120.0)
+  assert_eq(out.content_height, 40.0)
 }
 
 ///|
@@ -52,12 +55,13 @@ test "compute_grid ComputeSize short-circuit" {
     .with_display(@Layout.Grid)
     .with_size(width=50.0, height=25.0)
   let root = tree.new_leaf(style)
-  let out = @Layout.compute_grid_layout(tree, root, {
-    run_mode: @Layout.ComputeSize,
-    available: @Layout.SizeSpace::definite(width=100.0, height=100.0),
-    known_width: None,
-    known_height: None,
-  })
+  let out = @Layout.compute_grid_layout(
+    tree,
+    root,
+    @Layout.LayoutInput::compute_size(
+      @Layout.SizeSpace::definite(width=100.0, height=100.0),
+    ),
+  )
   assert_eq(out, @Layout.LayoutOutput::new(width=50.0, height=25.0))
 }
 
@@ -164,12 +168,13 @@ test "compute_grid Length tracks ComputeSize short-circuit still wins" {
     ])
     .with_grid_template_rows([@Layout.Dimension::length(80.0)])
   let root = tree.new_leaf(style)
-  let out = @Layout.compute_grid_layout(tree, root, {
-    run_mode: @Layout.ComputeSize,
-    available: @Layout.SizeSpace::definite(width=100.0, height=100.0),
-    known_width: None,
-    known_height: None,
-  })
+  let out = @Layout.compute_grid_layout(
+    tree,
+    root,
+    @Layout.LayoutInput::compute_size(
+      @Layout.SizeSpace::definite(width=100.0, height=100.0),
+    ),
+  )
   // Style size is definite on both axes → short-circuit ignores track sums.
   assert_eq(out, @Layout.LayoutOutput::new(width=50.0, height=25.0))
 }
@@ -562,7 +567,7 @@ test "compute_grid Stretch default fills Auto child into cell" {
 }
 
 ///|
-test "compute_grid align_items Center places definite child in cell" {
+test "compute_grid align_items and justify_items Center places definite child in cell" {
   let tree = @Layout.LayoutTree::new()
   let a = tree.new_leaf(
     @Layout.LayoutStyle::default().with_size(width=20.0, height=10.0),
@@ -571,6 +576,7 @@ test "compute_grid align_items Center places definite child in cell" {
     @Layout.LayoutStyle::default()
     .with_display(@Layout.Grid)
     .with_align_items(@Layout.Center)
+    .with_justify_items(@Layout.Center)
     .with_size(width=100.0, height=80.0)
     .with_grid_template_columns([@Layout.Dimension::length(100.0)])
     .with_grid_template_rows([@Layout.Dimension::length(80.0)]),
@@ -586,7 +592,6 @@ test "compute_grid align_items Center places definite child in cell" {
     ),
   )
   let la = tree.unrounded_layout(a)
-  // justify-items lite reuses align_items → center both axes
   assert_eq(la.width, 20.0)
   assert_eq(la.height, 10.0)
   assert_eq(la.x, 40.0)
@@ -594,12 +599,13 @@ test "compute_grid align_items Center places definite child in cell" {
 }
 
 ///|
-test "compute_grid align_self FlexEnd overrides container Stretch" {
+test "compute_grid align_self and justify_self FlexEnd overrides container Stretch" {
   let tree = @Layout.LayoutTree::new()
   let a = tree.new_leaf(
     @Layout.LayoutStyle::default()
     .with_size(width=30.0, height=20.0)
-    .with_align_self(Some(@Layout.FlexEnd)),
+    .with_align_self(Some(@Layout.FlexEnd))
+    .with_justify_self(Some(@Layout.FlexEnd)),
   )
   let root = tree.new_with_children(
     @Layout.LayoutStyle::default()

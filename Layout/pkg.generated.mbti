@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub const CACHE_MEASURE_SLOTS : Int32 = 8
+
 pub const DEFAULT_BORDER_COLOR : UInt32 = 0x000000FF
 
 pub const MEASURED : Int32 = 8
@@ -14,11 +16,21 @@ pub const OVERFLOW_EPSILON : Double = 0.5
 
 pub fn block_establishes_new_bfc(LayoutStyle) -> Bool
 
+pub fn cache_key_bits(LayoutInput) -> (UInt64, UInt64)
+
+pub fn cache_mode_bits(LayoutInput) -> UInt32
+
 pub fn compute_block_layout(LayoutTree, NodeId, LayoutInput, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
 
 pub fn compute_flexbox_layout(LayoutTree, NodeId, LayoutInput, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
 
 pub fn compute_grid_layout(LayoutTree, NodeId, LayoutInput) -> LayoutOutput
+
+pub fn compute_grid_layout_with_measure(LayoutTree, NodeId, LayoutInput, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
+
+pub fn compute_oof_layout_full(LayoutTree, NodeId, LayoutOutput, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
+
+pub fn compute_scrollable_overflow_contribution(Double, Double, Double, Double, OverflowRect, Edges, LayoutOverflow, LayoutOverflow, ScrollableOverflowContainer, Edges) -> OverflowRect
 
 pub fn compute_table_layout(LayoutTree, NodeId, LayoutInput, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
 
@@ -32,6 +44,8 @@ pub fn establishes_fixed_containing_block(LayoutStyle) -> Bool
 
 pub fn establishes_stacking_context(LayoutStyle) -> Bool
 
+pub fn finalize_scrollable_overflow(OverflowRect, Double, Double, Bool, Bool, Bool) -> (OverflowRect, Double, Double)
+
 pub fn flex_algo_constants(LayoutStyle, Double?, Double?) -> FlexAlgoConstants
 
 pub fn flex_align_flex_lines(ArrayView[FlexLine], FlexAlgoConstants) -> Unit
@@ -41,6 +55,8 @@ pub fn flex_align_items_cross(ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgo
 pub fn flex_apply_base_sizes(LayoutTree, ArrayView[FlexItem], FlexAlgoConstants, SizeSpace, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> Unit
 
 pub fn flex_available_definite(AvailableSpace) -> Double?
+
+pub fn flex_balanced_line_item_counts(ArrayView[Double], Double, Double, Int32) -> Array[Int32]
 
 pub fn flex_calculate_children_base_lines(LayoutTree, ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> Unit
 
@@ -144,6 +160,8 @@ pub fn measurement_answer(Measurement?) -> MeasurementReport?
 
 pub fn measurement_valid(Rect) -> Bool
 
+pub fn oof_candidate_translate(OofCandidate, Double, Double) -> OofCandidate
+
 pub fn oof_float_avoid_x(Double, Double, Double?, Double?) -> Double
 
 pub fn oof_relative_offset(InsetEdges, Double?, Double?) -> (Double, Double)
@@ -161,6 +179,8 @@ pub fn parse_named_grid_tracks(StringView) -> (Array[GridTrackSize], Array[Array
 pub fn points_to_device_pixels(Double, Double) -> Int32
 
 pub fn resolve_horizontal_auto_margins(Double, Double, Double, Double, Bool, Bool) -> (Double, Double)
+
+pub fn resolve_sizing_keyword(Dimension, Double?, Double?) -> SizingKeywordResolution?
 
 pub fn round_box_cumulative(LayoutBox, Double, Double, Double) -> LayoutBox
 
@@ -194,7 +214,15 @@ pub fn sticky_offset_in(ArrayView[Double]) -> Double?
 
 pub fn sticky_resolve_inset(StickyEdge, StickyEdge, Double, Bool) -> Double?
 
+pub fn style_box_sizing_adjustment(LayoutStyle) -> (Double, Double)
+
+pub fn style_content_box_inset(LayoutStyle) -> (Double, Double, Double, Double)
+
 pub fn style_content_size_stub(LayoutStyle, AvailableSpace, AvailableSpace) -> (Double?, Double?)
+
+pub fn style_padding_border_axes(LayoutStyle) -> (Double, Double)
+
+pub fn style_scrollbar_gutter(LayoutStyle) -> (Double, Double)
 
 pub fn style_sized_axes(LayoutStyle, Double?, Double?) -> (Double?, Double?)
 
@@ -248,6 +276,25 @@ pub(all) enum AvailableSpace {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum AxisStaticEdge {
+  Start
+  End
+  Center
+}
+pub impl Show for AxisStaticEdge
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AxisStaticPosition {
+  area_start : Double
+  area_end : Double
+  edge : AxisStaticEdge
+  safe : Bool
+}
+pub fn AxisStaticPosition::new(area_start~ : Double, area_end~ : Double, edge? : AxisStaticEdge, safe? : Bool) -> Self
+pub fn AxisStaticPosition::point(Double) -> Self
+pub impl Show for AxisStaticPosition
+
+#derive(Eq, @debug.Debug)
 pub(all) enum BorderCollapse {
   Separate
   Collapse
@@ -266,6 +313,13 @@ pub(all) enum BorderStyle {
   Inset
   Outset
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BoxSizing {
+  BorderBox
+  ContentBox
+}
+pub impl Show for BoxSizing
 
 #derive(Eq, @debug.Debug)
 pub(all) enum CaptionSide {
@@ -330,12 +384,25 @@ pub(all) enum Dimension {
   Length(Double)
   Percent(Double)
   Fr(Double)
+  MinContent
+  MaxContent
+  FitContent(Double)
+  FitContentPercent(Double)
+  FitContentKeyword
+  Stretch
 }
 pub fn Dimension::auto() -> Self
+pub fn Dimension::fit_content(Double) -> Self
+pub fn Dimension::fit_content_keyword() -> Self
+pub fn Dimension::fit_content_percent(Double) -> Self
 pub fn Dimension::fr(Double) -> Self
 pub fn Dimension::is_fixed_length(Self) -> Bool
+pub fn Dimension::is_sizing_keyword(Self) -> Bool
 pub fn Dimension::length(Double) -> Self
+pub fn Dimension::max_content() -> Self
+pub fn Dimension::min_content() -> Self
 pub fn Dimension::percent(Double) -> Self
+pub fn Dimension::stretch() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Edges {
@@ -395,7 +462,10 @@ pub(all) enum FlexAlign {
 pub(all) enum FlexDirection {
   Row
   Column
+  RowReverse
+  ColumnReverse
 }
+pub fn FlexDirection::is_reverse(Self) -> Bool
 pub fn FlexDirection::is_row(Self) -> Bool
 
 #derive(@debug.Debug)
@@ -504,7 +574,9 @@ pub(all) enum FlexWrap {
   NoWrap
   Wrap
   WrapReverse
+  Balanced
 }
+pub fn FlexWrap::is_balanced(Self) -> Bool
 pub fn FlexWrap::is_wrap(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
@@ -532,6 +604,14 @@ pub fn GridLine::parse(StringView) -> Self
 pub fn GridLine::span(Int32) -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) enum GridRepeatCount {
+  Count(Int32)
+  AutoFill
+  AutoFit
+}
+pub impl Show for GridRepeatCount
+
+#derive(Eq, @debug.Debug)
 pub(all) struct GridTemplateArea {
   name : String
   row_start : Int32
@@ -545,13 +625,21 @@ pub fn GridTemplateArea::new(name~ : String, row_start~ : Int32, row_end~ : Int3
 pub(all) enum GridTrackSize {
   Simple(Dimension)
   MinMax(Dimension, Dimension)
+  Repeat(GridRepeatCount, Array[GridTrackSize])
 }
 pub fn GridTrackSize::auto() -> Self
+pub fn GridTrackSize::fit_content(Double) -> Self
+pub fn GridTrackSize::fit_content_percent(Double) -> Self
 pub fn GridTrackSize::fr(Double) -> Self
 pub fn GridTrackSize::from_dimension(Dimension) -> Self
 pub fn GridTrackSize::length(Double) -> Self
+pub fn GridTrackSize::max_content() -> Self
+pub fn GridTrackSize::min_content() -> Self
 pub fn GridTrackSize::minmax(Dimension, Dimension) -> Self
 pub fn GridTrackSize::percent(Double) -> Self
+pub fn GridTrackSize::repeat_auto_fill(ArrayView[Self]) -> Self
+pub fn GridTrackSize::repeat_auto_fit(ArrayView[Self]) -> Self
+pub fn GridTrackSize::repeat_count(Int32, ArrayView[Self]) -> Self
 pub fn GridTrackSize::simple(Dimension) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -571,15 +659,35 @@ pub(all) struct LayoutBox {
   y : Double
   width : Double
   height : Double
+  content_width : Double
+  content_height : Double
   clip : ClipRect?
 }
 pub fn LayoutBox::new() -> Self
 pub fn LayoutBox::round_to_device_pixels(Self, Double) -> Self
+pub fn LayoutBox::with_content_size(Self, content_width~ : Double, content_height~ : Double) -> Self
 pub fn LayoutBox::with_order(UInt32) -> Self
 pub impl Show for LayoutBox
 
 pub(all) struct LayoutCache {
-  mut entries : Array[(LayoutInput, LayoutOutput)]
+  mut is_empty_flag : Bool
+  mut has_final : Bool
+  mut final_mode : UInt32
+  mut final_kd_key : UInt64
+  mut final_parent_key : UInt64
+  mut final_output : LayoutOutput?
+  mut measure_valid_mask : UInt32
+  mut recently_used : UInt32
+  mut next_measure_entry : Int32
+  mut measure_has_baseline : UInt32
+  mut measure_modes : UInt32
+  mut m0_kd_key : UInt64
+  mut m0_parent_key : UInt64
+  mut m0_w : Double
+  mut m0_h : Double
+  mut m0_baseline : Double
+  mut overflow_keys : FixedArray[UInt64]
+  mut overflow_vals : FixedArray[Double]
 }
 pub fn LayoutCache::clear(Self) -> Unit
 pub fn LayoutCache::get(Self, LayoutInput) -> LayoutOutput?
@@ -608,14 +716,25 @@ pub(all) enum LayoutDisplay {
 #derive(Eq, @debug.Debug)
 pub(all) struct LayoutInput {
   run_mode : RunMode
+  sizing_mode : SizingMode
+  axis : RequestedAxis
   available : SizeSpace
   known_width : Double?
   known_height : Double?
+  parent_width : Double?
+  parent_height : Double?
+  collapsible_top : Bool
+  collapsible_bottom : Bool
 }
 pub fn LayoutInput::compute_size(SizeSpace) -> Self
+pub fn LayoutInput::compute_size_axis(SizeSpace, RequestedAxis, known_width? : Double?, known_height? : Double?, parent_width? : Double?, parent_height? : Double?, sizing_mode? : SizingMode) -> Self
 pub fn LayoutInput::hidden() -> Self
 pub fn LayoutInput::perform_layout(SizeSpace) -> Self
 pub fn LayoutInput::perform_layout_known(SizeSpace, Double?, Double?) -> Self
+pub fn LayoutInput::with_axis(Self, RequestedAxis) -> Self
+pub fn LayoutInput::with_collapsible_margins(Self, Bool, Bool) -> Self
+pub fn LayoutInput::with_parent_size(Self, Double?, Double?) -> Self
+pub fn LayoutInput::with_sizing_mode(Self, SizingMode) -> Self
 
 pub(all) struct LayoutNode {
   mut style : LayoutStyle
@@ -644,14 +763,28 @@ pub(all) struct LayoutNode {
 pub(all) struct LayoutOutput {
   width : Double
   height : Double
+  content_width : Double
+  content_height : Double
+  overflow_left : Double
+  overflow_top : Double
+  overflow_right : Double
+  overflow_bottom : Double
   first_baseline : Double?
+  top_margin_pos : Double
+  top_margin_neg : Double
+  bottom_margin_pos : Double
+  bottom_margin_neg : Double
+  margins_can_collapse_through : Bool
   oof_candidates : Array[OofCandidate]
 }
 pub fn LayoutOutput::hidden() -> Self
 pub fn LayoutOutput::new(width~ : Double, height~ : Double) -> Self
 pub fn LayoutOutput::with_baseline(width~ : Double, height~ : Double, Double?) -> Self
+pub fn LayoutOutput::with_collapsible_margins(Self, Double, Double, Double, Double, Bool) -> Self
+pub fn LayoutOutput::with_content_size(Self, content_width~ : Double, content_height~ : Double) -> Self
 pub fn LayoutOutput::with_first_baseline(Self, Double?) -> Self
 pub fn LayoutOutput::with_oof(Self, ArrayView[OofCandidate]) -> Self
+pub fn LayoutOutput::with_overflow_rect(Self, Double, Double, Double, Double, Double, Double) -> Self
 pub fn LayoutOutput::zero() -> Self
 pub impl Show for LayoutOutput
 
@@ -662,6 +795,7 @@ pub(all) enum LayoutOverflow {
   Clip
   Scroll
 }
+pub fn LayoutOverflow::is_scroll_container(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) struct LayoutScope {
@@ -703,13 +837,20 @@ pub(all) struct LayoutStyle {
   row_gap : Double
   column_gap : Double
   justify_content : AlignContent
+  justify_items : AlignItems
+  justify_self : AlignItems?
   align_items : AlignItems
   align_content : AlignContent
   align_self : AlignItems?
+  box_sizing : BoxSizing
+  scrollbar_width : Double
+  flex_line_count : Int32?
   css_float : CssFloat
   clear : Clear
   grid_template_columns : Array[GridTrackSize]
   grid_template_rows : Array[GridTrackSize]
+  grid_auto_columns : Array[GridTrackSize]
+  grid_auto_rows : Array[GridTrackSize]
   grid_template_areas : Array[GridTemplateArea]
   grid_template_column_names : Array[Array[String]]
   grid_template_row_names : Array[Array[String]]
@@ -759,6 +900,7 @@ pub fn LayoutStyle::with_border(Self, Edges) -> Self
 pub fn LayoutStyle::with_border_collapse(Self, BorderCollapse) -> Self
 pub fn LayoutStyle::with_border_color(Self, UInt32) -> Self
 pub fn LayoutStyle::with_border_style(Self, BorderStyle) -> Self
+pub fn LayoutStyle::with_box_sizing(Self, BoxSizing) -> Self
 pub fn LayoutStyle::with_caption_side(Self, CaptionSide) -> Self
 pub fn LayoutStyle::with_clear(Self, Clear) -> Self
 pub fn LayoutStyle::with_colspan(Self, Int32) -> Self
@@ -766,10 +908,13 @@ pub fn LayoutStyle::with_column_gap(Self, Double) -> Self
 pub fn LayoutStyle::with_display(Self, LayoutDisplay) -> Self
 pub fn LayoutStyle::with_empty_cells(Self, EmptyCells) -> Self
 pub fn LayoutStyle::with_flex_direction(Self, FlexDirection) -> Self
+pub fn LayoutStyle::with_flex_line_count(Self, Int32?) -> Self
 pub fn LayoutStyle::with_float(Self, CssFloat) -> Self
 pub fn LayoutStyle::with_gap(Self, Double) -> Self
 pub fn LayoutStyle::with_grid_area(Self, String?) -> Self
+pub fn LayoutStyle::with_grid_auto_columns(Self, ArrayView[GridTrackSize]) -> Self
 pub fn LayoutStyle::with_grid_auto_flow(Self, GridAutoFlow) -> Self
+pub fn LayoutStyle::with_grid_auto_rows(Self, ArrayView[GridTrackSize]) -> Self
 pub fn LayoutStyle::with_grid_column_line(Self, GridLine, GridLine) -> Self
 pub fn LayoutStyle::with_grid_row_line(Self, GridLine, GridLine) -> Self
 pub fn LayoutStyle::with_grid_template_areas(Self, ArrayView[GridTemplateArea]) -> Self
@@ -786,6 +931,8 @@ pub fn LayoutStyle::with_has_transform(Self, Bool) -> Self
 pub fn LayoutStyle::with_inset(Self, InsetEdges) -> Self
 pub fn LayoutStyle::with_intrinsic_size(Self, width~ : Double?, height~ : Double?) -> Self
 pub fn LayoutStyle::with_justify_content(Self, AlignContent) -> Self
+pub fn LayoutStyle::with_justify_items(Self, AlignItems) -> Self
+pub fn LayoutStyle::with_justify_self(Self, AlignItems?) -> Self
 pub fn LayoutStyle::with_margin(Self, Edges) -> Self
 pub fn LayoutStyle::with_margin_auto(Self, MarginAutos) -> Self
 pub fn LayoutStyle::with_min_height(Self, Dimension) -> Self
@@ -800,6 +947,7 @@ pub fn LayoutStyle::with_row_gap(Self, Double) -> Self
 pub fn LayoutStyle::with_rowspan(Self, Int32) -> Self
 pub fn LayoutStyle::with_scroll_margin(Self, Edges) -> Self
 pub fn LayoutStyle::with_scroll_padding(Self, Edges) -> Self
+pub fn LayoutStyle::with_scrollbar_width(Self, Double) -> Self
 pub fn LayoutStyle::with_shrink(Self, Double) -> Self
 pub fn LayoutStyle::with_size(Self, width~ : Double, height~ : Double) -> Self
 pub fn LayoutStyle::with_table_layout(Self, TableLayout) -> Self
@@ -952,9 +1100,12 @@ pub(all) struct OofCandidate {
   position : Position
   static_x : Double
   static_y : Double
+  static_x_pos : AxisStaticPosition
+  static_y_pos : AxisStaticPosition
   avoid_left : Double?
   avoid_right : Double?
 }
+pub fn OofCandidate::new(NodeId, Position, static_x? : Double, static_y? : Double, avoid_left? : Double?, avoid_right? : Double?) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct OofPositioningArea {
@@ -963,6 +1114,16 @@ pub(all) struct OofPositioningArea {
   offset_x : Double
   offset_y : Double
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OverflowRect {
+  left : Double
+  top : Double
+  right : Double
+  bottom : Double
+}
+pub fn OverflowRect::union(Self, Self) -> Self
+pub fn OverflowRect::zero() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Point {
@@ -1020,6 +1181,14 @@ pub fn Rect::zero() -> Self
 pub impl Show for Rect
 
 #derive(Eq, @debug.Debug)
+pub(all) enum RequestedAxis {
+  Horizontal
+  Vertical
+  Both
+}
+pub impl Show for RequestedAxis
+
+#derive(Eq, @debug.Debug)
 pub(all) enum RunMode {
   PerformLayout
   ComputeSize
@@ -1044,6 +1213,16 @@ pub(all) struct ScrollPortInfo {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct ScrollableOverflowContainer {
+  parent_is_scroll_container : Bool
+  parent_width : Double
+  parent_height : Double
+  reversed_x : Bool
+  reversed_y : Bool
+  padding : Edges
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Size {
   width : Double
   height : Double
@@ -1059,6 +1238,20 @@ pub(all) struct SizeSpace {
   height : AvailableSpace
 }
 pub fn SizeSpace::definite(width~ : Double, height~ : Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SizingKeywordResolution {
+  Measure(AvailableSpace)
+  Exact(Double)
+}
+pub impl Show for SizingKeywordResolution
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SizingMode {
+  ContentSize
+  InherentSize
+}
+pub impl Show for SizingMode
 
 pub(all) struct StickyBook {
   mut nodes : Array[Int32]
