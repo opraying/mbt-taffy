@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify repository tree invariants for pure-MoonBit mbt-layout:
+# Verify repository tree invariants for pure-MoonBit mbt-taffy:
 #   (a) Every @Pkg. reference in non-test *.mbt has a matching moon.pkg import.
 #   (b) Zero raw `extern` declarations in zero-FFI native+js packages.
 #   (c) Zero stray .ts/.js/.mts/.cjs sources tracked/unignored in the repo.
@@ -58,7 +58,7 @@ for pkg_file in pkg_files:
         mbt_count += 1
         src = open(mbt, encoding="utf-8").read()
         if re.search(r"\b(holt|frame-host)\b", src, re.I):
-            errors.append(f"{mbt}: consumer-specific internal name forbidden in opraying/layout")
+            errors.append(f"{mbt}: consumer-specific internal name forbidden in opraying/taffy")
         for raw_line in src.splitlines():
             line = raw_line.split("//", 1)[0]
             if is_pure_dual and re.search(r'\bextern\s+"', line):

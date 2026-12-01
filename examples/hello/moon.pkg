@@ -1,6 +1,6 @@
 import {
-  "opraying/layout/Layout",
-  "opraying/layout/LayoutVirtual",
+  "opraying/taffy/Taffy",
+  "opraying/taffy/TaffyVirtual",
 }
 
 pkgtype(kind: "executable")

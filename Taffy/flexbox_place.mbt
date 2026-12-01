@@ -1,0 +1,576 @@
+/// - **Overlay**: c-procedural — Flexbox item collection, intrinsic measurement sums, and final coordinate placement (`flex_place_items`).
+
+///|
+/// Available main/cross space for items (`determine_available_space`).
+pub fn flex_determine_available_space(
+  known_w : Double?,
+  known_h : Double?,
+  outer : SizeSpace,
+  inset_w : Double,
+  inset_h : Double,
+) -> SizeSpace {
+  let width = match known_w {
+    Some(node_w) => {
+      let inner = node_w - inset_w
+      Definite(if inner < 0.0 { 0.0 } else { inner })
+    }
+    None =>
+      match outer.width {
+        Definite(v) => {
+          let inner = v - inset_w
+          Definite(if inner < 0.0 { 0.0 } else { inner })
+        }
+        other => other
+      }
+  }
+  let height = match known_h {
+    Some(node_h) => {
+      let inner = node_h - inset_h
+      Definite(if inner < 0.0 { 0.0 } else { inner })
+    }
+    None =>
+      match outer.height {
+        Definite(v) => {
+          let inner = v - inset_h
+          Definite(if inner < 0.0 { 0.0 } else { inner })
+        }
+        other => other
+      }
+  }
+  { width, height, }
+}
+
+///|
+/// Generate in-flow flex items (`generate_anonymous_flex_items`).
+pub fn flex_generate_anonymous_items(
+  tree : LayoutTree,
+  node : NodeId,
+  constants : FlexAlgoConstants,
+) -> Array[FlexItem] {
+  let children = tree.children(node)
+  let items : Array[FlexItem] = []
+  let mut order : UInt32 = 0U
+  let percent_main = if constants.known_main_size_is_definite {
+    Some(constants.inner_main)
+  } else {
+    None
+  }
+  let percent_cross = if constants.has_definite_cross {
+    Some(constants.inner_cross)
+  } else {
+    None
+  }
+  let (percent_w, percent_h) = if constants.is_row {
+    (percent_main, percent_cross)
+  } else {
+    (percent_cross, percent_main)
+  }
+  for child in children {
+    let style = tree.require(child).style
+    if style.display == DisplayNone || style.position.is_out_of_flow() {
+      // Out of flow: placed by the containing block (`oof` candidates).
+      continue
+    }
+    let align = match style.align_self {
+      Some(a) => flex_resolve_normal_alignment(a)
+      None => constants.align_items
+    }
+    let item = FlexItem::new(child, order~)
+    item.flex_grow = style.flex_grow
+    item.flex_shrink = style.flex_shrink
+    item.align_self = align
+    item.overflow_main = if constants.is_row {
+      style.overflow_x
+    } else {
+      style.overflow_y
+    }
+    let cm = resolve_style_margin(style, percent_w, tree.calc_resolver)
+    item.margin_main_start = if constants.is_row { cm.left } else { cm.top }
+    item.margin_main_end = if constants.is_row { cm.right } else { cm.bottom }
+    item.margin_cross_start = if constants.is_row { cm.top } else { cm.left }
+    item.margin_cross_end = if constants.is_row { cm.bottom } else { cm.right }
+    item.margin_main_start_auto = if constants.is_row {
+      style.margin_auto.left
+    } else {
+      style.margin_auto.top
+    }
+    item.margin_main_end_auto = if constants.is_row {
+      style.margin_auto.right
+    } else {
+      style.margin_auto.bottom
+    }
+    item.margin_cross_start_auto = if constants.is_row {
+      style.margin_auto.top
+    } else {
+      style.margin_auto.left
+    }
+    item.margin_cross_end_auto = if constants.is_row {
+      style.margin_auto.bottom
+    } else {
+      style.margin_auto.right
+    }
+    // Auto margins contribute 0 until free-space distribute.
+    if item.margin_main_start_auto {
+      item.margin_main_start = 0.0
+    }
+    if item.margin_main_end_auto {
+      item.margin_main_end = 0.0
+    }
+    if item.margin_cross_start_auto {
+      item.margin_cross_start = 0.0
+    }
+    if item.margin_cross_end_auto {
+      item.margin_cross_end = 0.0
+    }
+    ignore(flex_styled_known_size(style, percent_w, percent_h))
+    items.push(item)
+    order = order + 1U
+  }
+  items
+}
+
+///|
+/// Sum of items' outer target main + gaps.
+pub fn flex_sum_outer_main(items : ArrayView[FlexItem], gap : Double) -> Double {
+  let n = items.length()
+  if n == 0 {
+    return 0.0
+  }
+  let mut sum = 0.0
+  for item in items {
+    sum = sum + item.target_main + item.margin_main_sum()
+  }
+  sum + flex_sum_axis_gaps(gap, n)
+}
+
+///|
+/// Sum of items' intrinsic main contributions + gaps, clamping Scroll items to
+/// `item.flex_basis + margin_main` so overflowing scrollports never expand parents.
+pub fn flex_sum_outer_main_intrinsic(
+  items : ArrayView[FlexItem],
+  gap : Double,
+) -> Double {
+  let n = items.length()
+  if n == 0 {
+    return 0.0
+  }
+  let mut sum = 0.0
+  for item in items {
+    let main_contrib = if item.overflow_main == LayoutOverflow::Scroll {
+      item.flex_basis
+    } else {
+      item.target_main
+    }
+    sum = sum + main_contrib + item.margin_main_sum()
+  }
+  sum + flex_sum_axis_gaps(gap, n)
+}
+
+///|
+/// Max outer cross among items.
+pub fn flex_max_outer_cross(items : ArrayView[FlexItem]) -> Double {
+  let mut max = 0.0
+  for item in items {
+    let outer = item.target_cross +
+      item.margin_cross_start +
+      item.margin_cross_end
+    if outer > max {
+      max = outer
+    }
+  }
+  max
+}
+
+///|
+/// Place all flex items in `lines` with full support for `row-reverse`/`column-reverse`,
+/// `wrap-reverse`, RTL, `border`/`scrollbar_gutter` content-box insets, `position: relative`
+/// offsets, OOF bubbling, and W3C `ScrollableOverflow` accumulation.
+fn flex_place_items_full(
+  tree : LayoutTree,
+  items : ArrayView[FlexItem],
+  lines : ArrayView[FlexLine],
+  constants : FlexAlgoConstants,
+  cbi_left : Double,
+  cbi_top : Double,
+  pb_inset_left : Double,
+  pb_inset_top : Double,
+  overflow_container : ScrollableOverflowContainer,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> (OverflowRect, Array[OofCandidate]) {
+  let pad_main_start = if constants.is_row { cbi_left } else { cbi_top }
+  let pad_cross_start = if constants.is_row { cbi_top } else { cbi_left }
+  let is_main_rev = constants.dir.is_reverse()
+  let mut cross_cursor = pad_cross_start
+  let n_lines = lines.length()
+  let ov_acc = OverflowAcc::zero()
+  let mut bubbled_oof : Array[OofCandidate] = empty_oof_candidates
+  for k = 0; k < n_lines; k = k + 1 {
+    let li = if constants.is_wrap_reverse { n_lines - 1 - k } else { k }
+    let line = lines[li]
+    cross_cursor = cross_cursor + line.offset_cross
+    let end = line.start + line.count
+    let mut used_no_gap = 0.0
+    let mut any_auto_margin = false
+    for i = line.start; i < end; i = i + 1 {
+      used_no_gap = used_no_gap + items[i].outer_target_main
+      if items[i].margin_main_start_auto || items[i].margin_main_end_auto {
+        any_auto_margin = true
+      }
+    }
+    let gap_sum = flex_sum_axis_gaps(constants.gap_main, line.count)
+    let free_raw = constants.inner_main - used_no_gap - gap_sum
+    // Auto margins only absorb positive free space; negative free space stays for justify-content.
+    let free_main = if any_auto_margin && free_raw > 0.0 {
+      0.0
+    } else {
+      free_raw
+    }
+    let mut main_cursor = pad_main_start
+    for step = 0; step < line.count; step = step + 1 {
+      let i = if is_main_rev { end - 1 - step } else { line.start + step }
+      let item = items[i]
+      let is_first = step == 0
+      let main_off = flex_compute_alignment_offset(
+        free_main,
+        line.count,
+        if is_first {
+          0.0
+        } else {
+          constants.gap_main
+        },
+        constants.justify_content,
+        is_main_rev,
+        is_first,
+      )
+      main_cursor = main_cursor + main_off
+      let main_pos = main_cursor + item.margin_main_start
+      let cross_pos = cross_cursor + item.offset_cross
+      let (x0, y0, w, h) = if constants.is_row {
+        (main_pos, cross_pos, item.target_main, item.target_cross)
+      } else {
+        (cross_pos, main_pos, item.target_cross, item.target_main)
+      }
+      let (x_flow, y_flow) = if constants.is_rtl {
+        if constants.is_row {
+          (constants.container_main - x0 - w, y0)
+        } else {
+          (constants.container_cross - x0 - w, y0)
+        }
+      } else {
+        (x0, y0)
+      }
+      let item_style = tree.require(item.node).style
+      let cb_w = if constants.is_row {
+        Some(constants.inner_main)
+      } else {
+        Some(constants.inner_cross)
+      }
+      let cb_h = if constants.is_row {
+        Some(constants.inner_cross)
+      } else {
+        Some(constants.inner_main)
+      }
+      let (rdx, rdy) = if item_style.position.is_relative() {
+        oof_relative_offset(item_style.inset, cb_w, cb_h)
+      } else {
+        (0.0, 0.0)
+      }
+      let x = x_flow + rdx
+      let y = y_flow + rdy
+      let avail = SizeSpace::definite(width=w, height=h)
+      let child_in = LayoutInput::perform_layout_known(avail, Some(w), Some(h))
+      let child_out = tree.compute_child_layout(item.node, child_in, measure)
+      if child_out.oof_candidates.length() > 0 {
+        if bubbled_oof.is_empty() {
+          bubbled_oof = []
+        }
+        for c in child_out.oof_candidates {
+          if c.position is Absolute {
+            bubbled_oof.push(oof_candidate_translate(c, x, y))
+          } else {
+            bubbled_oof.push(c)
+          }
+        }
+      }
+      let iclip : ClipRect? = if layout_style_clips(item_style) {
+        Some({ x: 0.0, y: 0.0, w, h, })
+      } else {
+        None
+      }
+      let child_cw = if child_out.content_width > 0.0 {
+        child_out.content_width
+      } else {
+        let cw0 = w - item_style.border.horizontal()
+        if cw0 > 0.0 {
+          cw0
+        } else {
+          0.0
+        }
+      }
+      let child_ch = if child_out.content_height > 0.0 {
+        child_out.content_height
+      } else {
+        let ch0 = h - item_style.border.vertical()
+        if ch0 > 0.0 {
+          ch0
+        } else {
+          0.0
+        }
+      }
+      tree.set_unrounded_layout(item.node, {
+        order: item.order,
+        z_index: item_style.z_index,
+        x,
+        y,
+        width: w,
+        height: h,
+        content_width: child_cw,
+        content_height: child_ch,
+        clip: iclip,
+      })
+      let (ml, mt, mr, mb) = if constants.is_row {
+        (
+          item.margin_main_start,
+          item.margin_cross_start,
+          item.margin_main_end,
+          item.margin_cross_end,
+        )
+      } else {
+        (
+          item.margin_cross_start,
+          item.margin_main_start,
+          item.margin_cross_end,
+          item.margin_main_end,
+        )
+      }
+      ov_acc.accumulate_child(
+        x - pb_inset_left,
+        y - pb_inset_top,
+        w,
+        h,
+        child_out.overflow_left,
+        child_out.overflow_top,
+        child_out.overflow_right,
+        child_out.overflow_bottom,
+        item_style.border,
+        item_style.overflow_x,
+        item_style.overflow_y,
+        overflow_container,
+        ml,
+        mt,
+        mr,
+        mb,
+      )
+      main_cursor = main_cursor + item.target_main + item.margin_main_sum()
+    }
+    cross_cursor = cross_cursor + line.cross_size
+  }
+  (ov_acc.to_rect(), bubbled_oof)
+}
+
+///|
+/// `flex_place_items` layout helper.
+pub fn flex_place_items(
+  tree : LayoutTree,
+  items : ArrayView[FlexItem],
+  lines : ArrayView[FlexLine],
+  constants : FlexAlgoConstants,
+  padding : Edges,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> Unit {
+  let ov_c : ScrollableOverflowContainer = {
+    parent_is_scroll_container: false,
+    parent_width: if constants.is_row {
+      constants.container_main
+    } else {
+      constants.container_cross
+    },
+    parent_height: if constants.is_row {
+      constants.container_cross
+    } else {
+      constants.container_main
+    },
+    reversed_x: constants.is_rtl,
+    reversed_y: false,
+    padding,
+  }
+  ignore(
+    flex_place_items_full(
+      tree,
+      items,
+      lines,
+      constants,
+      padding.left,
+      padding.top,
+      0.0,
+      0.0,
+      ov_c,
+      measure,
+    ),
+  )
+}
+
+///|
+/// Collect direct OOF children with Flexbox static-position alignment plus bubbled OOF candidates.
+fn flex_collect_oof_candidates(
+  tree : LayoutTree,
+  node : NodeId,
+  constants : FlexAlgoConstants,
+  cbi_l : Double,
+  cbi_r : Double,
+  cbi_t : Double,
+  cbi_b : Double,
+  width : Double,
+  height : Double,
+  bubbled_oof : ArrayView[OofCandidate],
+) -> Array[OofCandidate] {
+  let mut has_direct_oof = false
+  for child in tree.children(node) {
+    let cs = tree.require(child).style
+    if cs.display != DisplayNone && cs.position.is_out_of_flow() {
+      has_direct_oof = true
+      break
+    }
+  }
+  if !has_direct_oof && bubbled_oof.is_empty() {
+    return empty_oof_candidates
+  }
+  let oof : Array[OofCandidate] = []
+  let main_rev_eff = (
+      constants.dir.is_reverse() && !(constants.is_row && constants.is_rtl)
+    ) ||
+    (!constants.dir.is_reverse() && constants.is_row && constants.is_rtl)
+  let cross_rev_eff = (
+      constants.is_wrap_reverse && !(!constants.is_row && constants.is_rtl)
+    ) ||
+    (!constants.is_wrap_reverse && !constants.is_row && constants.is_rtl)
+  let main_area_s = if constants.is_row { cbi_l } else { cbi_t }
+  let main_area_e = if constants.is_row {
+    width - cbi_r
+  } else {
+    height - cbi_b
+  }
+  let cross_area_s = if constants.is_row { cbi_t } else { cbi_l }
+  let cross_area_e = if constants.is_row {
+    height - cbi_b
+  } else {
+    width - cbi_r
+  }
+  let main_edge : AxisStaticEdge = match constants.justify_content.keyword() {
+    Start => if constants.is_row && constants.is_rtl { End } else { Start }
+    End => if constants.is_row && constants.is_rtl { Start } else { End }
+    FlexStart | Stretch | SpaceBetween | Normal =>
+      if main_rev_eff {
+        End
+      } else {
+        Start
+      }
+    FlexEnd => if main_rev_eff { Start } else { End }
+    Center | SpaceAround | SpaceEvenly => Center
+    _ => if main_rev_eff { End } else { Start }
+  }
+  for c in bubbled_oof {
+    oof.push(c)
+  }
+  for child in tree.children(node) {
+    let cs = tree.require(child).style
+    if cs.display != DisplayNone && cs.position.is_out_of_flow() {
+      let a_self = flex_resolve_normal_alignment(
+        match cs.align_self {
+          Some(a) => a
+          None => constants.align_items
+        },
+      )
+      let cross_edge : AxisStaticEdge = match a_self.keyword() {
+        Center => Center
+        Start | SelfStart =>
+          if !constants.is_row && constants.is_rtl {
+            End
+          } else {
+            Start
+          }
+        End | SelfEnd =>
+          if !constants.is_row && constants.is_rtl {
+            Start
+          } else {
+            End
+          }
+        FlexEnd => if cross_rev_eff { Start } else { End }
+        Baseline =>
+          if !constants.is_row && constants.is_rtl {
+            End
+          } else {
+            Start
+          }
+        FlexStart | Stretch | Normal => if cross_rev_eff { End } else { Start }
+        _ => if cross_rev_eff { End } else { Start }
+      }
+      let main_sp = AxisStaticPosition::new(
+        area_start=main_area_s,
+        area_end=main_area_e,
+        edge=main_edge,
+      )
+      let cross_sp = AxisStaticPosition::new(
+        area_start=cross_area_s,
+        area_end=cross_area_e,
+        edge=cross_edge,
+      )
+      let (sp_x, sp_y) = if constants.is_row {
+        (main_sp, cross_sp)
+      } else {
+        (cross_sp, main_sp)
+      }
+      oof.push({
+        node: child,
+        position: cs.position,
+        static_x: cbi_l + cs.margin.left,
+        static_y: cbi_t + cs.margin.top,
+        static_x_pos: sp_x,
+        static_y_pos: sp_y,
+        avoid_left: None,
+        avoid_right: None,
+      })
+    }
+  }
+  oof
+}
+
+///|
+/// Compute the Flexbox container's first baseline from its first line / item.
+fn flex_compute_container_baseline(
+  items : ArrayView[FlexItem],
+  lines : ArrayView[FlexLine],
+  constants : FlexAlgoConstants,
+  cbi_t : Double,
+) -> Double? {
+  if items.length() == 0 {
+    return None
+  }
+  if constants.is_row {
+    let line0 = lines[0]
+    let mut found : Double? = None
+    let end0 = line0.start + line0.count
+    for i = line0.start; i < end0; i = i + 1 {
+      let it = items[i]
+      if flex_participates_in_baseline_alignment(it, true) {
+        let inner_b = it.baseline - it.margin_cross_start
+        found = Some(cbi_t + line0.offset_cross + it.offset_cross + inner_b)
+        break
+      }
+    }
+    if found is None {
+      let it = items[0]
+      match it.first_baseline {
+        Some(b) =>
+          found = Some(cbi_t + line0.offset_cross + it.offset_cross + b)
+        None => ()
+      }
+    }
+    found
+  } else {
+    match items[0].first_baseline {
+      Some(b) => Some(cbi_t + items[0].margin_main_start + b)
+      None => None
+    }
+  }
+}

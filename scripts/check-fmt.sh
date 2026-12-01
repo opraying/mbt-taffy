@@ -32,7 +32,7 @@ case "${MODE}" in
       fi
     done
     if [[ "${bad}" -ne 0 ]]; then
-      echo "fmt: run ./scripts/layout-build.sh fmt" >&2
+      echo "fmt: run ./scripts/taffy-build.sh fmt" >&2
       exit 1
     fi
     echo "fmt: ok (${#FILES[@]} files)"

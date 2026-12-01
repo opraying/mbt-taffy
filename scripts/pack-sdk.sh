@@ -58,7 +58,7 @@ done
 
 VERSION="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' moon.mod | head -1)"
 VERSION="${VERSION:-0.1.0}"
-NAME="layout-${VERSION}"
+NAME="taffy-${VERSION}"
 OUT_ROOT="_release"
 TARBALL="${OUT_ROOT}/${NAME}.tar.gz"
 mkdir -p "${OUT_ROOT}"
@@ -67,7 +67,7 @@ STAGE="${TMP}/${NAME}"
 trap 'rm -rf "${TMP}"' EXIT
 
 if [[ "${DO_GENERATE}" -eq 1 ]]; then
-  ./scripts/layout-build.sh generate
+  ./scripts/taffy-build.sh generate
 fi
 
 mkdir -p "${STAGE}"

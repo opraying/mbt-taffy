@@ -32,7 +32,7 @@ const ALL_REPOS = [
   "mbt-reactive",
   "mbt-concurrent",
   "mbt-playwright",
-  "mbt-layout",
+  "mbt-taffy",
   "mbt-tailwind",
 ]
 
@@ -96,7 +96,7 @@ const RAW_HANDLE_RE = {
   "mbt-reactive": /@ffi\.Js\b/,
   "mbt-concurrent": /@(?:JsRuntime\.)?Any\b|@ffi\.Js\b/,
   "mbt-playwright": /@ffi\.Js\b/,
-  "mbt-layout": /@ffi\.Js\b/,
+  "mbt-taffy": /@ffi\.Js\b/,
   "mbt-tailwind": /@ffi\.Js\b/,
 }
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 (2026-12-01)
+
+- **Module Rename to `opraying/taffy` (`mbt-taffy`)**: Renamed module from `opraying/layout` to `opraying/taffy` with packages `Taffy` and `TaffyVirtual` and unified CLI `./scripts/taffy-build.sh`.
+- **`Position::Static` & `LayoutStyle::css_default()`**: Added `Position::Static` (does not trap `position: absolute` descendants unless root, `transform`/`filter`, or `contain: layout | paint`) while preserving backwards-compatible `LayoutStyle::default()`, plus `LayoutStyle::css_default()` matching upstream `taffy-0.16.0` `Style::DEFAULT`.
+- **Percentage & `calc()` Edges/Gaps + `Dimension::Calc(Int)`**: Added `Dimension::Calc(Int)` + `LayoutTree::set_calc_resolver`, and dimension-typed `padding_dim` / `margin_dim` / `border_dim` / `row_gap_dim` / `column_gap_dim` with ergonomic `%` & `Dimension` builders and a zero-overhead pixel-only fast path across Flexbox, Grid, Block, and Out-of-Flow.
+- **Alignment, `BalanceReverse`, `TextAlign`, `Contain`, and Item Flags**:
+  - `AlignItems`: added `Start`, `End`, `SelfStart`, `SelfEnd`, and `Safe*` overflow-protection variants (`SafeStart`, `SafeEnd`, `SafeFlexStart`, `SafeFlexEnd`, `SafeCenter`, `SafeSelfStart`, `SafeSelfEnd`) respected in Flexbox (with single-line definite cross-size fix), Grid, and OOF.
+  - `AlignContent`: added `Normal` and `Safe*` overflow-protection variants.
+  - `FlexWrap::BalanceReverse`: balanced line breaking with reversed cross-axis stacking.
+  - `TextAlign` (`Auto | LegacyLeft | LegacyRight | LegacyCenter`) applied in Block layout.
+  - `Contain` bitflags (`size`, `inline_size`, `layout`, `style`, `paint`) + `item_is_table` / `item_is_replaced` flags.
+- **Grid OOF Grid-Area Containing Block (`DetailedGridInfo`), Hoisted OOF Rounding & `print_tree`**:
+  - Stored computed track positions (`DetailedLayoutInfo::DetailedGrid(DetailedGridInfo)`) on Grid containers and resolved `position: absolute` children's `grid-column` / `grid-row` / `grid-area` containing blocks per W3C CSS Grid §9.1.
+  - Updated `LayoutTree::round_tree_cumulative` to visit hoisted OOF boxes via their containing block's `hoisted` list so rounding is relative to the actual containing block.
+  - Added `LayoutTree::print_tree(self, root)` debug tree formatter.
+- **Expanded Live Dual Differential Parity Oracle**: Stage 1 Rust `taffy-0.16.0` (`153/153` trees, `1154` node checks across `native + js`, `0.0000px` max unrounded diff, `0.0px` rounded diff) and Stage 2 Headless Chromium W3C (`72/72` scenes, `566` node checks across `native + js`, `0.005px` max diff).
+
 ## 0.2.0 (2026-12-01)
 
 - **Full CSS Grid Engine (`taffy-0.16.0` port)**: Upgraded from the `0.1.0` 1x1 lite subset to the complete OriginZero `CellOccupancyMatrix` (`Row`, `Column`, `RowDense`, `ColumnDense` auto-placement, negative grid lines `-1`/`-2`, negative & positive implicit track expansion, `grid-auto-rows`/`grid-auto-columns` cycling, multi-track `span N`, named lines & areas), full §11.4–11.8 Track Sizing Algorithm (intrinsic sizing across both `span = 1` and `span > 1` items via water-filling extra-space distribution, `minmax`, `fit-content`, iterative `fr` solver, `repeat(auto-fill)` & `repeat(auto-fit)` empty-track collapse, §11.8 `auto`-only stretch, `%` track indefinite re-run), grid item baseline shimming, container `BoxSizing::ContentBox`, `aspect_ratio`, and RTL track/item alignment.

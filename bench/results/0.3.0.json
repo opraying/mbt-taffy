@@ -1,0 +1,40 @@
+{
+  "tag": "0.3.0",
+  "version": "0.3.0",
+  "timestamp": "2026-12-01T03:02:00Z",
+  "native_js_exact_match": true,
+  "layout": {
+    "flex_grid_1k_full": {
+      "checksum": 64258000,
+      "nodes": 1021,
+      "iterations": 10
+    },
+    "flex_1k_incremental_dirty": {
+      "checksum": 31649,
+      "cache_hits": 51,
+      "full_computes": 1021,
+      "incremental_computes": 98,
+      "iterations": 100
+    },
+    "virtual_fenwick_10k_scroll": {
+      "checksum": 1488104,
+      "items": 10000,
+      "scroll_steps": 200
+    },
+    "grid_multispan_dense_autofit": {
+      "checksum": 12319870,
+      "items": 120,
+      "iterations": 10
+    },
+    "flex_in_grid_deep": {
+      "checksum": 2110120,
+      "computes": 642,
+      "iterations": 12
+    }
+  },
+  "suite_5_bench_native_release_median_ms": 20.703,
+  "suite_5_bench_native_release_min_ms": 19.988,
+  "suite_5_bench_js_release_median_ms": 197.766,
+  "suite_5_bench_js_release_min_ms": 195.591,
+  "vs_0_2_0_native_release_median_ms": 19.1
+}

@@ -17,17 +17,17 @@ if [[ -z "${VERSION}" ]]; then
   exit 1
 fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/mbt-layout-sdk-consumer.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/mbt-taffy-sdk-consumer.XXXXXX")"
 trap 'rm -rf "${WORK}"' EXIT
 
 mkdir -p _release
-TARBALL="${ROOT}/_release/layout-${VERSION}.tar.gz"
-if [[ "${LAYOUT_SDK_REUSE:-0}" != 1 || ! -f "${TARBALL}" ]]; then
+TARBALL="${ROOT}/_release/taffy-${VERSION}.tar.gz"
+if [[ "${TAFFY_SDK_REUSE:-0}" != 1 || ! -f "${TARBALL}" ]]; then
   echo "==> packing SDK (${VERSION})"
   ./scripts/pack-sdk.sh
 fi
 
-SDK="layout-${VERSION}"
+SDK="taffy-${VERSION}"
 tar -xzf "${TARBALL}" -C "${WORK}"
 
 for excluded in examples bench tests scripts node_modules flake.nix flake.lock .zed .envrc .mooncakes; do
@@ -51,7 +51,7 @@ cat > "${DEMO}/moon.mod" <<EOF
 name = "demo/hello_consumer"
 version = "0.1.0"
 import {
-  "opraying/layout@${VERSION}",
+  "opraying/taffy@${VERSION}",
 }
 preferred_target = "native"
 supported_targets = "native+js"
@@ -59,8 +59,8 @@ EOF
 
 cat > "${DEMO}/moon.pkg" <<'EOF'
 import {
-  "opraying/layout/Layout",
-  "opraying/layout/LayoutVirtual",
+  "opraying/taffy/Taffy",
+  "opraying/taffy/TaffyVirtual",
 }
 
 pkgtype(kind: "executable")
@@ -71,28 +71,28 @@ EOF
 cat > "${DEMO}/main.mbt" <<'EOF'
 ///|
 fn main {
-  let tree = @Layout.LayoutTree::new()
-  let a = tree.new_leaf(@Layout.LayoutStyle::fixed(100.0, 40.0))
+  let tree = @Taffy.LayoutTree::new()
+  let a = tree.new_leaf(@Taffy.LayoutStyle::fixed(100.0, 40.0))
   let b = tree.new_leaf(
-    { ..@Layout.LayoutStyle::default(), flex_grow: 1.0, height: @Layout.Length(40.0) },
+    { ..@Taffy.LayoutStyle::default(), flex_grow: 1.0, height: @Taffy.Length(40.0) },
   )
   let root = tree.new_with_children(
     {
-      ..@Layout.LayoutStyle::flex_row(),
-      width: @Layout.Length(300.0),
-      height: @Layout.Length(40.0),
+      ..@Taffy.LayoutStyle::flex_row(),
+      width: @Taffy.Length(300.0),
+      height: @Taffy.Length(40.0),
     },
     [a, b],
   )
   let _ = tree.compute_layout_with_measure(
     root,
-    @Layout.SizeSpace::definite(width=300.0, height=40.0),
-    @Layout.default_leaf_measure,
+    @Taffy.SizeSpace::definite(width=300.0, height=40.0),
+    @Taffy.default_leaf_measure,
   )
-  let fw = @LayoutVirtual.Fenwick::from_sizes([10.0, 20.0, 30.0])
+  let fw = @TaffyVirtual.Fenwick::from_sizes([10.0, 20.0, 30.0])
   println(
-    "mbt-layout sdk consumer: ok (" +
-    @Layout.version() +
+    "mbt-taffy sdk consumer: ok (" +
+    @Taffy.version() +
     ", " +
     tree.unrounded_layout(b).width.to_int().to_string() +
     ", " +
@@ -102,7 +102,7 @@ fn main {
 }
 EOF
 
-EXPECTED="mbt-layout sdk consumer: ok (${VERSION}, 200, 60)"
+EXPECTED="mbt-taffy sdk consumer: ok (${VERSION}, 200, 60)"
 
 echo "==> native consumer check + run"
 NATIVE_OUT="$(cd "${DEMO}" && moon check . --target native --deny-warn >/dev/null && moon run . --target native)"
@@ -118,4 +118,4 @@ if [[ "${JS_OUT}" != "${EXPECTED}" ]]; then
   exit 1
 fi
 
-echo "mbt-layout sdk consumer: ok (native + js)"
+echo "mbt-taffy sdk consumer: ok (native + js)"

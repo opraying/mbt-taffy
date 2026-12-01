@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Live dual differential parity oracle for opraying/layout (0.2.0):
-#   Stage 1: Rust taffy-0.16.0 (--offline) vs opraying/layout (native + js)
+# Live dual differential parity oracle for opraying/taffy (0.3.0):
+#   Stage 1: Rust taffy-0.16.0 (--offline) vs opraying/taffy (native + js)
 #            >= 120 layout trees; asserts <= 0.05px unrounded & 0px rounded parity.
-#   Stage 2: Headless Chromium W3C CSS Layout Reftest (playwright-core) vs opraying/layout
+#   Stage 2: Headless Chromium W3C CSS Layout Reftest (playwright-core) vs opraying/taffy
 #            >= 60 HTML/CSS scenes; asserts <= 0.5px getBoundingClientRect() & scrollWidth/scrollHeight parity.
 set -euo pipefail
 
@@ -11,9 +11,9 @@ usage() {
 Usage: ./scripts/verify-parity.sh [OPTIONS]
 
 Run live dual differential layout parity verification:
-  Stage 1: Upstream Rust taffy-0.16.0 oracle (>= 120 trees) vs opraying/layout (native + js)
+  Stage 1: Upstream Rust taffy-0.16.0 oracle (>= 120 trees) vs opraying/taffy (native + js)
            Asserts <= 0.05px unrounded and 0px rounded parity on every node.
-  Stage 2: Headless Chromium W3C CSS reftest (>= 60 scenes) vs opraying/layout (native + js)
+  Stage 2: Headless Chromium W3C CSS reftest (>= 60 scenes) vs opraying/taffy (native + js)
            Asserts <= 0.5px getBoundingClientRect() and scrollWidth/scrollHeight parity.
 
 Options:
@@ -96,7 +96,7 @@ if [[ "${RUN_STAGE2}" == "1" ]]; then
   elif [[ -d "${ROOT}/../mbt-effect-ui/node_modules/playwright-core" ]]; then
     PW_CORE_DIR="$(cd "${ROOT}/../mbt-effect-ui/node_modules/playwright-core" && pwd)"
   else
-    echo "error: playwright-core not found next to mbt-layout" >&2
+    echo "error: playwright-core not found next to mbt-taffy" >&2
     exit 1
   fi
   CHROME_BIN="$(find_chromium || true)"
@@ -106,7 +106,7 @@ if [[ "${RUN_STAGE2}" == "1" ]]; then
   fi
 fi
 
-WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/mbt-layout-parity.XXXXXX")"
+WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/mbt-taffy-parity.XXXXXX")"
 trap 'rm -rf "${WORKDIR}"' EXIT
 
 # Generate canonical Stage 1 (>=120 Taffy trees) & Stage 2 (>=60 Chromium W3C scenes)
@@ -175,6 +175,7 @@ def node(
     table_layout="auto",
     colspan=1,
     sticky_scroll_y=None,
+    text_align="auto",
     children=None,
 ):
     return {
@@ -194,8 +195,8 @@ def node(
         "padding": padding,
         "margin": margin,
         "border": border,
-        "col_gap": float(col_gap),
-        "row_gap": float(row_gap),
+        "col_gap": col_gap,
+        "row_gap": row_gap,
         "justify_content": justify_content,
         "align_items": align_items,
         "align_content": align_content,
@@ -227,6 +228,7 @@ def node(
         "table_layout": table_layout,
         "colspan": colspan,
         "sticky_scroll_y": sticky_scroll_y,
+        "text_align": text_align,
         "children": children or [],
     }
 
@@ -1029,6 +1031,105 @@ def build_stage1_cases():
         ],
     ))
 
+    # --- 0.3.0 Parity Cases: Position::Static CB, % padding/margin/gap, Safe alignment, BalanceReverse, TextAlign, Grid OOF CB, Hoisted OOF rounding ---
+    add("v3_static_cb_passthrough", node(
+        w=400, h=300, position="relative",
+        children=[
+            node(
+                w=200, h=150, position="static", margin=(25, 25, 25, 25),
+                children=[
+                    leaf(50, 40, position="absolute", inset=(10, 20, "auto", "auto")),
+                ],
+            ),
+        ],
+    ))
+    add("v3_static_vs_relative_cb", node(
+        w=400, h=300, position="relative",
+        children=[
+            node(
+                w=160, h=120, position="static",
+                children=[leaf(40, 30, position="absolute", inset=("auto", 10, 15, "auto"))],
+            ),
+            node(
+                w=160, h=120, position="relative",
+                children=[leaf(40, 30, position="absolute", inset=("auto", 10, 15, "auto"))],
+            ),
+        ],
+    ))
+    add("v3_pct_padding_margin_flex", node(
+        w=400, h=200, padding=("10%", "10%", "10%", "10%"), col_gap="5%",
+        children=[
+            leaf(60, 40, margin=(0, 0, 0, "10%")),
+            leaf(60, 40, margin=("5%", 0, 0, 0)),
+        ],
+    ))
+    add("v3_pct_gap_grid", node(
+        display="grid", w=200, h=100,
+        grid_cols=["1fr", "1fr"], grid_rows=["1fr", "1fr"],
+        col_gap="10%", row_gap="20%",
+        children=[leaf(), leaf(), leaf(), leaf()],
+    ))
+    add("v3_pct_padding_margin_block", node(
+        display="block", w=300, h=200, padding=("5%", "10%", "5%", "10%"),
+        children=[
+            leaf(100, 40, display="block", margin=("10%", 0, 0, "10%")),
+        ],
+    ))
+    add("v3_safe_align_flex_overflow", node(
+        w=200, h=80,
+        children=[
+            leaf(40, 120, align_self="center"),
+            leaf(40, 120, align_self="safe-center"),
+            leaf(40, 120, align_self="safe-end"),
+        ],
+    ))
+    add("v3_safe_align_grid_overflow", node(
+        display="grid", w=120, h=80,
+        grid_cols=[50, 50], grid_rows=[60],
+        children=[
+            leaf(80, 20, justify_self="end"),
+            leaf(80, 20, justify_self="safe-end"),
+        ],
+    ))
+    add("v3_balance_reverse_flex", node(
+        w=180, h=100, flex_wrap="balance-reverse", align_content="flex-start",
+        children=[leaf(60, 30), leaf(60, 30), leaf(60, 30), leaf(60, 30)],
+    ))
+    add("v3_text_align_legacy_center", node(
+        display="block", w=300, h=120, text_align="legacy-center",
+        children=[
+            leaf(100, 20, display="block"),
+            leaf(140, 25, display="block"),
+        ],
+    ))
+    add("v3_text_align_legacy_right", node(
+        display="block", w=300, h=120, text_align="legacy-right",
+        children=[
+            leaf(100, 20, display="block"),
+            leaf(60, 20, display="block", margin=(0, 20, 0, 0)),
+        ],
+    ))
+    add("v3_grid_oof_grid_area_cb", node(
+        display="grid", position="relative", w=320, h=110,
+        grid_cols=[100, 100, 100], grid_rows=[50, 50],
+        col_gap=10, row_gap=10,
+        children=[
+            leaf(None, None, position="absolute", grid_col=(2, 4), grid_row=(1, 3), inset=(5, 5, 5, 5)),
+            leaf(40, 20, position="absolute", grid_col=(1, 2), grid_row=(2, 3), inset=(4, "auto", "auto", 6)),
+        ],
+    ))
+    add("v3_hoisted_oof_rounding", node(
+        w=200, h=100, position="relative",
+        children=[
+            node(
+                w=100, h=50, position="static", margin=(0, 0, 0, 0.4),
+                children=[
+                    leaf(40.4, 20.3, position="absolute", inset=(0.3, "auto", "auto", 10.3)),
+                ],
+            ),
+        ],
+    ))
+
     return cases
 
 # ---------------------------------------------------------------------------
@@ -1425,6 +1526,71 @@ def build_stage2_cases():
         ],
     ))
 
+    # --- 0.3.0 W3C Chromium Reftest Scenes ---
+    add("w3c_v3_pct_padding_margin_gap", node(
+        w=400, h=200, padding=("10%", "10%", "10%", "10%"), col_gap="5%",
+        children=[
+            leaf(60, 40, margin=(0, 0, 0, "10%")),
+            leaf(60, 40),
+        ],
+    ))
+    add("w3c_v3_pct_gap_grid", node(
+        display="grid", w=200, h=100,
+        grid_cols=["1fr", "1fr"], grid_rows=["1fr", "1fr"],
+        col_gap="10%", row_gap="20%",
+        children=[leaf(), leaf(), leaf(), leaf()],
+    ))
+    add("w3c_v3_calc_flex_and_oof", node(
+        w=400, h=200, position="relative",
+        children=[
+            leaf(("calc", 1), 30),
+            leaf(("calc", 2), 20, position="absolute", inset=(10, "auto", "auto", ("calc", 3))),
+        ],
+    ))
+    add("w3c_v3_static_vs_relative_cb", node(
+        w=400, h=240, position="relative",
+        children=[
+            node(
+                w=160, h=120, position="static",
+                children=[leaf(40, 30, position="absolute", inset=(10, 20, "auto", "auto"))],
+            ),
+            node(
+                w=160, h=120, position="relative",
+                children=[leaf(40, 30, position="absolute", inset=(10, 20, "auto", "auto"))],
+            ),
+        ],
+    ))
+    add("w3c_v3_grid_oof_grid_area", node(
+        display="grid", position="relative", w=320, h=110,
+        grid_cols=[100, 100, 100], grid_rows=[50, 50],
+        col_gap=10, row_gap=10,
+        children=[
+            leaf(None, None, position="absolute", grid_col=(2, 4), grid_row=(1, 3), inset=(5, 5, 5, 5)),
+        ],
+    ))
+    add("w3c_v3_safe_center_overflow", node(
+        w=200, h=80,
+        children=[
+            leaf(40, 120, align_self="center"),
+            leaf(40, 120, align_self="safe-center"),
+        ],
+    ))
+    add("w3c_v3_safe_end_grid_overflow", node(
+        display="grid", w=120, h=80,
+        grid_cols=[50, 50], grid_rows=[60],
+        children=[
+            leaf(80, 20, justify_self="end"),
+            leaf(80, 20, justify_self="safe-end"),
+        ],
+    ))
+    add("w3c_v3_text_align_webkit_center", node(
+        display="block", w=300, h=120, text_align="legacy-center",
+        children=[
+            leaf(100, 20, display="block"),
+            leaf(140, 25, display="block"),
+        ],
+    ))
+
     return cases
 
 # ---------------------------------------------------------------------------
@@ -1462,7 +1628,11 @@ def rs_lpa(v):
     raise ValueError(f"bad rs_lpa: {v}")
 
 def rs_lp(v):
-    return f"LengthPercentage::length({float(v):.4f})"
+    if isinstance(v, (int, float)):
+        return f"LengthPercentage::length({float(v):.4f})"
+    if isinstance(v, str) and v.endswith("%"):
+        return f"LengthPercentage::percent({float(v[:-1])/100.0:.6f})"
+    raise ValueError(f"bad rs_lp: {v}")
 
 def rs_rect_lp(t4):
     t, r, b, l = t4
@@ -1543,9 +1713,16 @@ def rs_align_items(v):
         "flex-end": "AlignItems::FLEX_END",
         "start": "AlignItems::START",
         "end": "AlignItems::END",
+        "self-start": "AlignItems::SELF_START",
+        "self-end": "AlignItems::SELF_END",
         "center": "AlignItems::CENTER",
         "stretch": "AlignItems::STRETCH",
         "baseline": "AlignItems::BASELINE",
+        "safe-start": "AlignItems::SAFE_START",
+        "safe-end": "AlignItems::SAFE_END",
+        "safe-flex-start": "AlignItems::SAFE_FLEX_START",
+        "safe-flex-end": "AlignItems::SAFE_FLEX_END",
+        "safe-center": "AlignItems::SAFE_CENTER",
     }
     return m[v]
 
@@ -1561,6 +1738,11 @@ def rs_align_content(v):
         "space-between": "AlignContent::SPACE_BETWEEN",
         "space-around": "AlignContent::SPACE_AROUND",
         "space-evenly": "AlignContent::SPACE_EVENLY",
+        "safe-start": "AlignContent::SAFE_START",
+        "safe-end": "AlignContent::SAFE_END",
+        "safe-flex-start": "AlignContent::SAFE_FLEX_START",
+        "safe-flex-end": "AlignContent::SAFE_FLEX_END",
+        "safe-center": "AlignContent::SAFE_CENTER",
     }
     return m[v]
 
@@ -1592,6 +1774,7 @@ def emit_rs_tree(nd, lines, counter):
         "wrap": "FlexWrap::Wrap",
         "wrap-reverse": "FlexWrap::WrapReverse",
         "balance": "FlexWrap::Balance",
+        "balance-reverse": "FlexWrap::BalanceReverse",
     }[nd["flex_wrap"]]
     pos = {
         "relative": "Position::Relative",
@@ -1633,6 +1816,13 @@ def emit_rs_tree(nd, lines, counter):
         f"gap: Size {{ width: {rs_lp(nd['col_gap'])}, height: {rs_lp(nd['row_gap'])} }}",
         f"grid_auto_flow: {gflow}",
     ]
+    if nd["text_align"] != "auto":
+        ta_m = {
+            "legacy-left": "TextAlign::LegacyLeft",
+            "legacy-right": "TextAlign::LegacyRight",
+            "legacy-center": "TextAlign::LegacyCenter",
+        }
+        fields.append(f"text_align: {ta_m[nd['text_align']]}")
     if nd["flex_line_count"] is not None:
         fields.append(f"flex_line_count: {int(nd['flex_line_count'])}u16")
     if nd["aspect_ratio"] is not None:
@@ -1694,123 +1884,145 @@ def emit_rs_tree(nd, lines, counter):
     return var
 
 # ---------------------------------------------------------------------------
-# Codegen helpers: MoonBit opraying/layout
+# Codegen helpers: MoonBit opraying/taffy
 # ---------------------------------------------------------------------------
 def mbt_dim(v):
     if v is None or v == "auto":
-        return "@Layout.Auto"
+        return "@Taffy.Auto"
     if isinstance(v, (int, float)):
-        return f"@Layout.Length({float(v):.4f})"
+        return f"@Taffy.Length({float(v):.4f})"
     if isinstance(v, str):
         if v.endswith("%"):
-            return f"@Layout.Percent({float(v[:-1])/100.0:.6f})"
-        if v == "min-content": return "@Layout.MinContent"
-        if v == "max-content": return "@Layout.MaxContent"
-        if v == "fit-content": return "@Layout.FitContentKeyword"
-        if v == "stretch": return "@Layout.Stretch"
+            return f"@Taffy.Percent({float(v[:-1])/100.0:.6f})"
+        if v == "min-content": return "@Taffy.MinContent"
+        if v == "max-content": return "@Taffy.MaxContent"
+        if v == "fit-content": return "@Taffy.FitContentKeyword"
+        if v == "stretch": return "@Taffy.Stretch"
     if isinstance(v, tuple) and v[0] == "fit-content":
-        return f"@Layout.FitContent({float(v[1]):.4f})"
+        return f"@Taffy.FitContent({float(v[1]):.4f})"
     if isinstance(v, tuple) and v[0] == "fit-content%":
-        return f"@Layout.FitContentPercent({float(v[1]):.6f})"
+        return f"@Taffy.FitContentPercent({float(v[1]):.6f})"
+    if isinstance(v, tuple) and v[0] == "calc":
+        return f"@Taffy.Dimension::calc({int(v[1])})"
     raise ValueError(f"bad mbt_dim: {v}")
+
+def _has_non_px(t4):
+    return any((isinstance(x, str) and x != "auto") or isinstance(x, tuple) for x in t4)
 
 def mbt_edges(t4):
     t, r, b, l = t4
-    def f(x): return 0.0 if x == "auto" else float(x)
-    return f"@Layout.Edges::{{ top: {f(t):.4f}, right: {f(r):.4f}, bottom: {f(b):.4f}, left: {f(l):.4f} }}"
+    def f(x): return 0.0 if (x == "auto" or isinstance(x, (str, tuple))) else float(x)
+    return f"@Taffy.Edges::{{ top: {f(t):.4f}, right: {f(r):.4f}, bottom: {f(b):.4f}, left: {f(l):.4f} }}"
+
+def mbt_edges_dim(t4):
+    t, r, b, l = t4
+    def d(x): return "@Taffy.Auto" if x == "auto" else mbt_dim(x)
+    return f"Some(@Taffy.InsetEdges::{{ top: {d(t)}, right: {d(r)}, bottom: {d(b)}, left: {d(l)} }})"
 
 def mbt_margin_autos(t4):
     t, r, b, l = t4
     def bstr(x): return "true" if x == "auto" else "false"
-    return f"@Layout.MarginAutos::{{ top: {bstr(t)}, right: {bstr(r)}, bottom: {bstr(b)}, left: {bstr(l)} }}"
+    return f"@Taffy.MarginAutos::{{ top: {bstr(t)}, right: {bstr(r)}, bottom: {bstr(b)}, left: {bstr(l)} }}"
 
 def mbt_inset(t4):
     t, r, b, l = t4
-    return f"@Layout.InsetEdges::{{ top: {mbt_dim(t)}, right: {mbt_dim(r)}, bottom: {mbt_dim(b)}, left: {mbt_dim(l)} }}"
+    return f"@Taffy.InsetEdges::{{ top: {mbt_dim(t)}, right: {mbt_dim(r)}, bottom: {mbt_dim(b)}, left: {mbt_dim(l)} }}"
 
 def mbt_track_dim(v):
-    if v == "auto": return "@Layout.Auto"
-    if v == "min-content": return "@Layout.MinContent"
-    if v == "max-content": return "@Layout.MaxContent"
-    if isinstance(v, (int, float)): return f"@Layout.Length({float(v):.4f})"
+    if v == "auto": return "@Taffy.Auto"
+    if v == "min-content": return "@Taffy.MinContent"
+    if v == "max-content": return "@Taffy.MaxContent"
+    if isinstance(v, (int, float)): return f"@Taffy.Length({float(v):.4f})"
     if isinstance(v, str):
-        if v.endswith("fr"): return f"@Layout.Fr({float(v[:-2]):.4f})"
-        if v.endswith("%"): return f"@Layout.Percent({float(v[:-1])/100.0:.6f})"
+        if v.endswith("fr"): return f"@Taffy.Fr({float(v[:-2]):.4f})"
+        if v.endswith("%"): return f"@Taffy.Percent({float(v[:-1])/100.0:.6f})"
     if isinstance(v, tuple) and v[0] == "fit-content":
-        return f"@Layout.FitContent({float(v[1]):.4f})"
+        return f"@Taffy.FitContent({float(v[1]):.4f})"
     if isinstance(v, tuple) and v[0] == "fit-content%":
-        return f"@Layout.FitContentPercent({float(v[1]):.6f})"
+        return f"@Taffy.FitContentPercent({float(v[1]):.6f})"
     raise ValueError(f"bad mbt_track_dim: {v}")
 
 def mbt_track(t):
     if isinstance(t, (int, float)):
-        return f"@Layout.GridTrackSize::length({float(t):.4f})"
+        return f"@Taffy.GridTrackSize::length({float(t):.4f})"
     if isinstance(t, str):
-        if t == "auto": return "@Layout.GridTrackSize::auto()"
-        if t == "min-content": return "@Layout.GridTrackSize::min_content()"
-        if t == "max-content": return "@Layout.GridTrackSize::max_content()"
-        if t.endswith("fr"): return f"@Layout.GridTrackSize::fr({float(t[:-2]):.4f})"
-        if t.endswith("%"): return f"@Layout.GridTrackSize::percent({float(t[:-1])/100.0:.6f})"
+        if t == "auto": return "@Taffy.GridTrackSize::auto()"
+        if t == "min-content": return "@Taffy.GridTrackSize::min_content()"
+        if t == "max-content": return "@Taffy.GridTrackSize::max_content()"
+        if t.endswith("fr"): return f"@Taffy.GridTrackSize::fr({float(t[:-2]):.4f})"
+        if t.endswith("%"): return f"@Taffy.GridTrackSize::percent({float(t[:-1])/100.0:.6f})"
     if isinstance(t, tuple):
         if t[0] == "minmax":
-            return f"@Layout.GridTrackSize::minmax({mbt_track_dim(t[1])}, {mbt_track_dim(t[2])})"
+            return f"@Taffy.GridTrackSize::minmax({mbt_track_dim(t[1])}, {mbt_track_dim(t[2])})"
         if t[0] == "fit-content":
-            return f"@Layout.GridTrackSize::fit_content({float(t[1]):.4f})"
+            return f"@Taffy.GridTrackSize::fit_content({float(t[1]):.4f})"
         if t[0] == "fit-content%":
-            return f"@Layout.GridTrackSize::fit_content_percent({float(t[1]):.6f})"
+            return f"@Taffy.GridTrackSize::fit_content_percent({float(t[1]):.6f})"
         if t[0] == "repeat":
             cnt = t[1]
             inner = ", ".join(mbt_track(x) for x in t[2])
             if cnt == "auto-fill":
-                return f"@Layout.GridTrackSize::repeat_auto_fill([{inner}])"
+                return f"@Taffy.GridTrackSize::repeat_auto_fill([{inner}])"
             if cnt == "auto-fit":
-                return f"@Layout.GridTrackSize::repeat_auto_fit([{inner}])"
-            return f"@Layout.GridTrackSize::repeat_count({int(cnt)}, [{inner}])"
+                return f"@Taffy.GridTrackSize::repeat_auto_fit([{inner}])"
+            return f"@Taffy.GridTrackSize::repeat_count({int(cnt)}, [{inner}])"
     raise ValueError(f"bad mbt_track: {t}")
 
 def mbt_grid_line(p):
-    if p == "auto": return "@Layout.GridLine::auto()"
-    if isinstance(p, int): return f"@Layout.GridLine::line({p})"
+    if p == "auto": return "@Taffy.GridLine::auto()"
+    if isinstance(p, int): return f"@Taffy.GridLine::line({p})"
     if isinstance(p, str):
-        if p.startswith("span "): return f"@Layout.GridLine::span({int(p.split()[1])})"
+        if p.startswith("span "): return f"@Taffy.GridLine::span({int(p.split()[1])})"
         if p.startswith("named:"):
             _, name, occ = p.split(":")
-            return f"@Layout.GridLine::named({json.dumps(name)}, occurrence={int(occ)})"
+            return f"@Taffy.GridLine::named({json.dumps(name)}, occurrence={int(occ)})"
     raise ValueError(f"bad mbt_grid_line: {p}")
 
 def mbt_align_items(v):
     return {
-        "normal": "@Layout.AlignItems::Normal",
-        "flex-start": "@Layout.AlignItems::FlexStart",
-        "flex-end": "@Layout.AlignItems::FlexEnd",
-        "start": "@Layout.AlignItems::FlexStart",
-        "end": "@Layout.AlignItems::FlexEnd",
-        "center": "@Layout.AlignItems::Center",
-        "stretch": "@Layout.AlignItems::Stretch",
-        "baseline": "@Layout.AlignItems::Baseline",
+        "normal": "@Taffy.AlignItems::Normal",
+        "flex-start": "@Taffy.AlignItems::FlexStart",
+        "flex-end": "@Taffy.AlignItems::FlexEnd",
+        "start": "@Taffy.AlignItems::Start",
+        "end": "@Taffy.AlignItems::End",
+        "self-start": "@Taffy.AlignItems::SelfStart",
+        "self-end": "@Taffy.AlignItems::SelfEnd",
+        "center": "@Taffy.AlignItems::Center",
+        "stretch": "@Taffy.AlignItems::Stretch",
+        "baseline": "@Taffy.AlignItems::Baseline",
+        "safe-start": "@Taffy.AlignItems::SafeStart",
+        "safe-end": "@Taffy.AlignItems::SafeEnd",
+        "safe-flex-start": "@Taffy.AlignItems::SafeFlexStart",
+        "safe-flex-end": "@Taffy.AlignItems::SafeFlexEnd",
+        "safe-center": "@Taffy.AlignItems::SafeCenter",
     }[v]
 
 def mbt_align_content(v):
     return {
-        "normal": "@Layout.AlignContent::Stretch",
-        "flex-start": "@Layout.AlignContent::FlexStart",
-        "flex-end": "@Layout.AlignContent::FlexEnd",
-        "start": "@Layout.AlignContent::Start",
-        "end": "@Layout.AlignContent::End",
-        "center": "@Layout.AlignContent::Center",
-        "stretch": "@Layout.AlignContent::Stretch",
-        "space-between": "@Layout.AlignContent::SpaceBetween",
-        "space-around": "@Layout.AlignContent::SpaceAround",
-        "space-evenly": "@Layout.AlignContent::SpaceEvenly",
+        "normal": "@Taffy.AlignContent::Normal",
+        "flex-start": "@Taffy.AlignContent::FlexStart",
+        "flex-end": "@Taffy.AlignContent::FlexEnd",
+        "start": "@Taffy.AlignContent::Start",
+        "end": "@Taffy.AlignContent::End",
+        "center": "@Taffy.AlignContent::Center",
+        "stretch": "@Taffy.AlignContent::Stretch",
+        "space-between": "@Taffy.AlignContent::SpaceBetween",
+        "space-around": "@Taffy.AlignContent::SpaceAround",
+        "space-evenly": "@Taffy.AlignContent::SpaceEvenly",
+        "safe-start": "@Taffy.AlignContent::SafeStart",
+        "safe-end": "@Taffy.AlignContent::SafeEnd",
+        "safe-flex-start": "@Taffy.AlignContent::SafeFlexStart",
+        "safe-flex-end": "@Taffy.AlignContent::SafeFlexEnd",
+        "safe-center": "@Taffy.AlignContent::SafeCenter",
     }[v]
 
 def mbt_overflow(v):
     return {
-        "visible": "@Layout.LayoutOverflow::Visible",
-        "hidden": "@Layout.LayoutOverflow::Hidden",
-        "clip": "@Layout.LayoutOverflow::Clip",
-        "scroll": "@Layout.LayoutOverflow::Scroll",
-        "auto": "@Layout.LayoutOverflow::Scroll",
+        "visible": "@Taffy.LayoutOverflow::Visible",
+        "hidden": "@Taffy.LayoutOverflow::Hidden",
+        "clip": "@Taffy.LayoutOverflow::Clip",
+        "scroll": "@Taffy.LayoutOverflow::Scroll",
+        "auto": "@Taffy.LayoutOverflow::Scroll",
     }[v]
 
 def emit_mbt_tree(nd, lines, counter, node_list):
@@ -1821,43 +2033,44 @@ def emit_mbt_tree(nd, lines, counter, node_list):
         cv = emit_mbt_tree(ch, lines, counter, node_list)
         child_vars.append(cv)
     disp = {
-        "flex": "@Layout.Flex",
-        "grid": "@Layout.Grid",
-        "block": "@Layout.Block",
-        "flow-root": "@Layout.FlowRoot",
-        "none": "@Layout.DisplayNone",
-        "table": "@Layout.Table",
-        "table-row": "@Layout.TableRow",
-        "table-cell": "@Layout.TableCell",
+        "flex": "@Taffy.Flex",
+        "grid": "@Taffy.Grid",
+        "block": "@Taffy.Block",
+        "flow-root": "@Taffy.FlowRoot",
+        "none": "@Taffy.DisplayNone",
+        "table": "@Taffy.Table",
+        "table-row": "@Taffy.TableRow",
+        "table-cell": "@Taffy.TableCell",
     }[nd["display"]]
     fdir = {
-        "row": "@Layout.FlexDirection::Row",
-        "row-reverse": "@Layout.FlexDirection::RowReverse",
-        "column": "@Layout.FlexDirection::Column",
-        "column-reverse": "@Layout.FlexDirection::ColumnReverse",
+        "row": "@Taffy.FlexDirection::Row",
+        "row-reverse": "@Taffy.FlexDirection::RowReverse",
+        "column": "@Taffy.FlexDirection::Column",
+        "column-reverse": "@Taffy.FlexDirection::ColumnReverse",
     }[nd["flex_dir"]]
     fwrap = {
-        "nowrap": "@Layout.FlexWrap::NoWrap",
-        "wrap": "@Layout.FlexWrap::Wrap",
-        "wrap-reverse": "@Layout.FlexWrap::WrapReverse",
-        "balance": "@Layout.FlexWrap::Balanced",
+        "nowrap": "@Taffy.FlexWrap::NoWrap",
+        "wrap": "@Taffy.FlexWrap::Wrap",
+        "wrap-reverse": "@Taffy.FlexWrap::WrapReverse",
+        "balance": "@Taffy.FlexWrap::Balanced",
+        "balance-reverse": "@Taffy.FlexWrap::BalanceReverse",
     }[nd["flex_wrap"]]
     pos = {
-        "relative": "@Layout.Position::Relative",
-        "absolute": "@Layout.Position::Absolute",
-        "fixed": "@Layout.Position::Fixed",
-        "static": "@Layout.Position::Relative",
-        "sticky": "@Layout.Position::Sticky",
+        "relative": "@Taffy.Position::Relative",
+        "absolute": "@Taffy.Position::Absolute",
+        "fixed": "@Taffy.Position::Fixed",
+        "static": "@Taffy.Position::Static",
+        "sticky": "@Taffy.Position::Sticky",
     }[nd["position"]]
-    bs = "@Layout.BoxSizing::ContentBox" if nd["box_sizing"] == "content-box" else "@Layout.BoxSizing::BorderBox"
-    dirc = "@Layout.WritingDirection::Rtl" if nd["direction"] == "rtl" else "@Layout.WritingDirection::Ltr"
-    fl = {"none": "@Layout.FloatNone", "left": "@Layout.FloatLeft", "right": "@Layout.FloatRight"}[nd["css_float"]]
-    cl = {"none": "@Layout.ClearNone", "left": "@Layout.ClearLeft", "right": "@Layout.ClearRight", "both": "@Layout.ClearBoth"}[nd["clear"]]
+    bs = "@Taffy.BoxSizing::ContentBox" if nd["box_sizing"] == "content-box" else "@Taffy.BoxSizing::BorderBox"
+    dirc = "@Taffy.WritingDirection::Rtl" if nd["direction"] == "rtl" else "@Taffy.WritingDirection::Ltr"
+    fl = {"none": "@Taffy.FloatNone", "left": "@Taffy.FloatLeft", "right": "@Taffy.FloatRight"}[nd["css_float"]]
+    cl = {"none": "@Taffy.ClearNone", "left": "@Taffy.ClearLeft", "right": "@Taffy.ClearRight", "both": "@Taffy.ClearBoth"}[nd["clear"]]
     gflow = {
-        "row": "@Layout.GridAutoFlow::Row",
-        "column": "@Layout.GridAutoFlow::Column",
-        "row-dense": "@Layout.GridAutoFlow::RowDense",
-        "column-dense": "@Layout.GridAutoFlow::ColumnDense",
+        "row": "@Taffy.GridAutoFlow::Row",
+        "column": "@Taffy.GridAutoFlow::Column",
+        "row-dense": "@Taffy.GridAutoFlow::RowDense",
+        "column-dense": "@Taffy.GridAutoFlow::ColumnDense",
     }[nd["grid_auto_flow"]]
     # CSS defaults: flex_shrink = 1.0, min_width = Auto, min_height = Auto, flex_direction = Row
     fields = [
@@ -1886,10 +2099,27 @@ def emit_mbt_tree(nd, lines, counter, node_list):
         f"margin_auto: {mbt_margin_autos(nd['margin'])}",
         f"border: {mbt_edges(nd['border'])}",
         f"inset: {mbt_inset(nd['inset'])}",
-        f"column_gap: {nd['col_gap']:.4f}",
-        f"row_gap: {nd['row_gap']:.4f}",
+        f"column_gap: {0.0 if isinstance(nd['col_gap'], (str, tuple)) else float(nd['col_gap']):.4f}",
+        f"row_gap: {0.0 if isinstance(nd['row_gap'], (str, tuple)) else float(nd['row_gap']):.4f}",
         f"grid_auto_flow: {gflow}",
     ]
+    if _has_non_px(nd["padding"]):
+        fields.append(f"padding_dim: {mbt_edges_dim(nd['padding'])}")
+    if _has_non_px(nd["margin"]):
+        fields.append(f"margin_dim: {mbt_edges_dim(nd['margin'])}")
+    if _has_non_px(nd["border"]):
+        fields.append(f"border_dim: {mbt_edges_dim(nd['border'])}")
+    if isinstance(nd["col_gap"], (str, tuple)):
+        fields.append(f"column_gap_dim: Some({mbt_dim(nd['col_gap'])})")
+    if isinstance(nd["row_gap"], (str, tuple)):
+        fields.append(f"row_gap_dim: Some({mbt_dim(nd['row_gap'])})")
+    if nd["text_align"] != "auto":
+        ta_m = {
+            "legacy-left": "@Taffy.TextAlign::LegacyLeft",
+            "legacy-right": "@Taffy.TextAlign::LegacyRight",
+            "legacy-center": "@Taffy.TextAlign::LegacyCenter",
+        }
+        fields.append(f"text_align: {ta_m[nd['text_align']]}")
     if nd["display"] == "grid":
         # Match CSS Grid default align_items = Normal, justify_items = Normal, justify_content = Normal(Start/Stretch)
         jc = nd["justify_content"] if nd["justify_content"] is not None else "stretch"
@@ -1927,7 +2157,7 @@ def emit_mbt_tree(nd, lines, counter, node_list):
         fields.append("grid_auto_rows: [" + ", ".join(mbt_track(x) for x in nd["grid_auto_rows"]) + "]")
     if nd["grid_areas"]:
         ar_s = [
-            f"@Layout.GridTemplateArea::new(name={json.dumps(name)}, row_start={rs}, row_end={re}, column_start={cs}, column_end={ce})"
+            f"@Taffy.GridTemplateArea::new(name={json.dumps(name)}, row_start={rs}, row_end={re}, column_start={cs}, column_end={ce})"
             for (name, rs, re, cs, ce) in nd["grid_areas"]
         ]
         fields.append("grid_template_areas: [" + ", ".join(ar_s) + "]")
@@ -1947,14 +2177,14 @@ def emit_mbt_tree(nd, lines, counter, node_list):
         if gr_s != "auto": fields.append(f"grid_row_start: {mbt_grid_line(gr_s)}")
         if gr_e != "auto": fields.append(f"grid_row_end: {mbt_grid_line(gr_e)}")
     if nd["border_collapse"] == "collapse":
-        fields.append("border_collapse: @Layout.BorderCollapse::Collapse")
+        fields.append("border_collapse: @Taffy.BorderCollapse::Collapse")
     if nd["table_layout"] == "fixed":
-        fields.append("table_layout: @Layout.TableLayout::TableFixed")
+        fields.append("table_layout: @Taffy.TableLayout::TableFixed")
     if nd["colspan"] != 1:
         fields.append(f"colspan: {int(nd['colspan'])}")
 
     var = f"n_{cid}"
-    st = "{ ..@Layout.LayoutStyle::default(), " + ", ".join(fields) + ", }"
+    st = "{ ..@Taffy.LayoutStyle::default(), " + ", ".join(fields) + ", }"
     if child_vars:
         lines.append(f"  let {var} = tree.new_with_children({st}, [{', '.join(child_vars)}])")
     else:
@@ -1981,17 +2211,25 @@ def parse_kv_lines(stdout):
 def build_mbt_runner(proj_dir, cases, mode):
     os.makedirs(proj_dir, exist_ok=True)
     with open(os.path.join(proj_dir, "moon.mod"), "w") as f:
-        f.write(f'name = "tmp/parity_{mode}"\nversion = "0.1.0"\nimport {{\n  "opraying/layout@{version}",\n}}\npreferred_target = "native"\nsupported_targets = "native+js"\n')
+        f.write(f'name = "tmp/parity_{mode}"\nversion = "0.1.0"\nimport {{\n  "opraying/taffy@{version}",\n}}\npreferred_target = "native"\nsupported_targets = "native+js"\n')
     with open(os.path.join(proj_dir, "moon.pkg"), "w") as f:
-        f.write('import {\n  "opraying/layout/Layout",\n}\noptions(\n  "is-main": true,\n)\nsupported_targets = "native+js"\n')
+        f.write('import {\n  "opraying/taffy/Taffy",\n}\noptions(\n  "is-main": true,\n)\nsupported_targets = "native+js"\n')
     fns = ["""fn css_leaf_measure(
-  input : @Layout.LayoutInput,
-  _node : @Layout.NodeId,
-  _context : @Layout.LeafContext?,
-  style : @Layout.LayoutStyle,
-) -> @Layout.LayoutOutput {
-  let (pb_w, pb_h) = @Layout.style_padding_border_axes(style)
-  if input.sizing_mode == @Layout.ContentSize {
+  input : @Taffy.LayoutInput,
+  _node : @Taffy.NodeId,
+  _context : @Taffy.LeafContext?,
+  style : @Taffy.LayoutStyle,
+) -> @Taffy.LayoutOutput {
+  let parent_w = match input.parent_width {
+    Some(_) => input.parent_width
+    None =>
+      match input.available.width {
+        @Taffy.Definite(v) => Some(v)
+        _ => None
+      }
+  }
+  let (pb_w, pb_h) = @Taffy.resolve_padding_border_axes(style, parent_w, None)
+  if input.sizing_mode == @Taffy.ContentSize {
     let w = match input.known_width {
       Some(v) => if v < pb_w { pb_w } else { v }
       None => pb_w
@@ -2000,25 +2238,17 @@ def build_mbt_runner(proj_dir, cases, mode):
       Some(v) => if v < pb_h { pb_h } else { v }
       None => pb_h
     }
-    return @Layout.LayoutOutput::new(width=w, height=h)
-  }
-  let parent_w = match input.parent_width {
-    Some(_) => input.parent_width
-    None =>
-      match input.available.width {
-        @Layout.Definite(v) => Some(v)
-        _ => None
-      }
+    return @Taffy.LayoutOutput::new(width=w, height=h)
   }
   let parent_h = match input.parent_height {
     Some(_) => input.parent_height
     None =>
       match input.available.height {
-        @Layout.Definite(v) => Some(v)
+        @Taffy.Definite(v) => Some(v)
         _ => None
       }
   }
-  let (sw, sh) = @Layout.style_sized_axes(style, parent_w, parent_h)
+  let (sw, sh) = @Taffy.style_sized_axes(style, parent_w, parent_h)
   let w0 = match input.known_width {
     Some(v) => v
     None =>
@@ -2037,16 +2267,20 @@ def build_mbt_runner(proj_dir, cases, mode):
   }
   let w = if w0 < pb_w { pb_w } else { w0 }
   let h = if h0 < pb_h { pb_h } else { h0 }
-  @Layout.LayoutOutput::new(width=w, height=h)
+  @Taffy.LayoutOutput::new(width=w, height=h)
 }"""]
     calls = []
     for ci, c in enumerate(cases):
         fn_name = f"run_case_{ci}"
-        lines = [f"fn {fn_name}() -> Unit {{", "  let tree = @Layout.LayoutTree::new()"]
+        lines = [
+            f"fn {fn_name}() -> Unit {{",
+            "  let tree = @Taffy.LayoutTree::new()",
+            "  tree.set_calc_resolver(Some(fn(id, basis) { if id == 1 { basis * 0.5 + 20.0 } else if id == 2 { basis * 0.25 - 10.0 } else { basis * 0.1 + 5.0 } }))",
+        ]
         node_list = []
         root_var = emit_mbt_tree(c["root"], lines, [0], node_list)
         node_list.sort(key=lambda t: t[0])
-        lines.append(f"  let _ = tree.compute_layout_with_measure({root_var}, @Layout.SizeSpace::definite(width={c['vw']:.4f}, height={c['vh']:.4f}), css_leaf_measure)")
+        lines.append(f"  let _ = tree.compute_layout_with_measure({root_var}, @Taffy.SizeSpace::definite(width={c['vw']:.4f}, height={c['vh']:.4f}), css_leaf_measure)")
         lines.append(f"  let rounded = tree.round_tree_cumulative({root_var}, 1.0)")
         sticky_scroll = c["root"].get("sticky_scroll_y")
         for cid, var, nd in node_list:
@@ -2062,7 +2296,7 @@ def build_mbt_runner(proj_dir, cases, mode):
                 lines.append(f"  let ry_{cid} = r_{cid}.y")
             if mode == "stage1":
                 lines.append(f"  let st_{cid} = tree.style({var})")
-                lines.append(f"  let (gx_{cid}, gy_{cid}) = @Layout.style_scrollbar_gutter(st_{cid})")
+                lines.append(f"  let (gx_{cid}, gy_{cid}) = @Taffy.style_scrollbar_gutter(st_{cid})")
                 lines.append(f"  let clw_{cid} = if u_{cid}.width - st_{cid}.border.horizontal() - gx_{cid} > 0.0 {{ u_{cid}.width - st_{cid}.border.horizontal() - gx_{cid} }} else {{ 0.0 }}")
                 lines.append(f"  let clh_{cid} = if u_{cid}.height - st_{cid}.border.vertical() - gy_{cid} > 0.0 {{ u_{cid}.height - st_{cid}.border.vertical() - gy_{cid} }} else {{ 0.0 }}")
                 lines.append(f"  let sw_{cid} = if u_{cid}.content_width > clw_{cid} {{ u_{cid}.content_width - clw_{cid} }} else {{ 0.0 }}")
@@ -2080,7 +2314,7 @@ def build_mbt_runner(proj_dir, cases, mode):
         f.write("\n\n".join(fns) + "\n\nfn main {\n" + "\n".join(calls) + "\n}\n")
 
 # ---------------------------------------------------------------------------
-# Run Stage 1: Rust taffy-0.16.0 vs opraying/layout (native + js)
+# Run Stage 1: Rust taffy-0.16.0 vs opraying/taffy (native + js)
 # ---------------------------------------------------------------------------
 stage1_cases = build_stage1_cases()
 stage2_cases = build_stage2_cases()
@@ -2135,7 +2369,7 @@ taffy = {{ path = "{taffy_src}" }}
         rs_fns.append("\n".join(lines))
         rs_calls.append(f"    {fn_name}();")
     with open(os.path.join(rs_dir, "src", "main.rs"), "w") as f:
-        f.write("use taffy::prelude::*;\nuse taffy::{BoxSizing, Clear, Direction, Float, GridTemplateArea, GridTemplateAreas, GridTemplateRepetition, Overflow, Point, RepetitionCount};\n\n")
+        f.write("use taffy::prelude::*;\nuse taffy::{BoxSizing, Clear, Direction, Float, GridTemplateArea, GridTemplateAreas, GridTemplateRepetition, Overflow, Point, RepetitionCount, TextAlign};\n\n")
         f.write("\n\n".join(rs_fns))
         f.write("\n\nfn main() {\n" + "\n".join(rs_calls) + "\n}\n")
 
@@ -2149,7 +2383,7 @@ taffy = {{ path = "{taffy_src}" }}
         sys.exit(1)
     rs_data = parse_kv_lines(rs_res.stdout)
 
-    print("  running opraying/layout Stage 1 on native & js...")
+    print("  running opraying/taffy Stage 1 on native & js...")
     mbt_nat = subprocess.run(
         ["moon", "run", "mbt_s1", "--target", "native"],
         cwd=workdir, capture_output=True, text=True,
@@ -2209,7 +2443,7 @@ taffy = {{ path = "{taffy_src}" }}
     print(f"Stage 1 PASS: {len(stage1_cases)}/{len(stage1_cases)} trees ({total_nodes_checked} node checks across native+js), max_unrounded_diff={max_unrounded_diff:.4f}px (<=0.05px), max_rounded_diff={max_rounded_diff:.1f}px (==0px)")
 
 # ---------------------------------------------------------------------------
-# Run Stage 2: Headless Chromium W3C CSS Layout Reftest vs opraying/layout
+# Run Stage 2: Headless Chromium W3C CSS Layout Reftest vs opraying/taffy
 # ---------------------------------------------------------------------------
 def css_dim(v):
     if v is None or v == "auto": return "auto"
@@ -2217,7 +2451,15 @@ def css_dim(v):
     if isinstance(v, str): return v
     if isinstance(v, tuple) and v[0] == "fit-content": return f"fit-content({float(v[1]):g}px)"
     if isinstance(v, tuple) and v[0] == "fit-content%": return f"fit-content({float(v[1])*100.0:g}%)"
+    if isinstance(v, tuple) and v[0] == "calc":
+        cid = int(v[1])
+        if cid == 1: return "calc(50% + 20px)"
+        if cid == 2: return "calc(25% - 10px)"
+        return "calc(10% + 5px)"
     raise ValueError(f"bad css_dim: {v}")
+
+def css_align(v):
+    return v.replace("safe-", "safe ")
 
 def css_track(t):
     if isinstance(t, (int, float)): return f"{float(t):g}px"
@@ -2258,25 +2500,32 @@ def render_html_node(nd, counter):
         f"flex-grow:{nd['flex_grow']:g}",
         f"flex-shrink:{nd['flex_shrink']:g}",
         f"flex-basis:{css_dim(nd['flex_basis'])}",
-        f"padding:{nd['padding'][0]:g}px {nd['padding'][1]:g}px {nd['padding'][2]:g}px {nd['padding'][3]:g}px",
+        f"padding:{css_dim(nd['padding'][0])} {css_dim(nd['padding'][1])} {css_dim(nd['padding'][2])} {css_dim(nd['padding'][3])}",
         f"margin:{css_dim(nd['margin'][0])} {css_dim(nd['margin'][1])} {css_dim(nd['margin'][2])} {css_dim(nd['margin'][3])}",
         f"border-style:solid",
-        f"border-width:{nd['border'][0]:g}px {nd['border'][1]:g}px {nd['border'][2]:g}px {nd['border'][3]:g}px",
-        f"column-gap:{nd['col_gap']:g}px",
-        f"row-gap:{nd['row_gap']:g}px",
+        f"border-width:{css_dim(nd['border'][0])} {css_dim(nd['border'][1])} {css_dim(nd['border'][2])} {css_dim(nd['border'][3])}",
+        f"column-gap:{css_dim(nd['col_gap'])}",
+        f"row-gap:{css_dim(nd['row_gap'])}",
     ]
+    if nd["text_align"] != "auto":
+        ta_css = {
+            "legacy-left": "-webkit-left",
+            "legacy-right": "-webkit-right",
+            "legacy-center": "-webkit-center",
+        }
+        st.append(f"text-align:{ta_css[nd['text_align']]}")
     t, r, b, l = nd["inset"]
     if t != "auto": st.append(f"top:{css_dim(t)}")
     if r != "auto": st.append(f"right:{css_dim(r)}")
     if b != "auto": st.append(f"bottom:{css_dim(b)}")
     if l != "auto": st.append(f"left:{css_dim(l)}")
     if nd["aspect_ratio"] is not None: st.append(f"aspect-ratio:{nd['aspect_ratio']:g}")
-    if nd["justify_content"] is not None: st.append(f"justify-content:{nd['justify_content']}")
-    if nd["align_content"] is not None: st.append(f"align-content:{nd['align_content']}")
-    if nd["align_items"] is not None: st.append(f"align-items:{nd['align_items']}")
-    if nd["justify_items"] is not None: st.append(f"justify-items:{nd['justify_items']}")
-    if nd["align_self"] is not None: st.append(f"align-self:{nd['align_self']}")
-    if nd["justify_self"] is not None: st.append(f"justify-self:{nd['justify_self']}")
+    if nd["justify_content"] is not None: st.append(f"justify-content:{css_align(nd['justify_content'])}")
+    if nd["align_content"] is not None: st.append(f"align-content:{css_align(nd['align_content'])}")
+    if nd["align_items"] is not None: st.append(f"align-items:{css_align(nd['align_items'])}")
+    if nd["justify_items"] is not None: st.append(f"justify-items:{css_align(nd['justify_items'])}")
+    if nd["align_self"] is not None: st.append(f"align-self:{css_align(nd['align_self'])}")
+    if nd["justify_self"] is not None: st.append(f"justify-self:{css_align(nd['justify_self'])}")
     if nd["grid_cols"]: st.append("grid-template-columns:" + " ".join(css_track(x) for x in nd["grid_cols"]))
     if nd["grid_rows"]: st.append("grid-template-rows:" + " ".join(css_track(x) for x in nd["grid_rows"]))
     if nd["grid_auto_cols"]: st.append("grid-auto-columns:" + " ".join(css_track(x) for x in nd["grid_auto_cols"]))
@@ -2369,10 +2618,16 @@ for (const sc of scenes) {{
       const id = el.getAttribute('data-id');
       const r = el.getBoundingClientRect();
       const rawParent = el.parentElement ? el.parentElement.closest('[data-id]') : null;
-      // table_compute stores <td> coordinates relative to <table>, not <tr>.
-      const parent = (el.tagName === 'TD' && rawParent && rawParent.tagName === 'TR')
+      let parent = (el.tagName === 'TD' && rawParent && rawParent.tagName === 'TR')
         ? (rawParent.parentElement ? rawParent.parentElement.closest('[data-id]') : root)
         : rawParent;
+      if (parent && getComputedStyle(el).position === 'absolute') {{
+        let cb = parent;
+        while (cb && cb !== root && getComputedStyle(cb).position === 'static') {{
+          cb = cb.parentElement ? cb.parentElement.closest('[data-id]') : root;
+        }}
+        parent = cb || root;
+      }}
       const pr = parent ? parent.getBoundingClientRect() : rootRect;
       // For sticky inside scrolled root, getBoundingClientRect() already includes scrollTop offset;
       // add root.scrollTop back so coordinates match layout-local coordinates (y + sticky_offset)!
@@ -2396,7 +2651,7 @@ console.log(JSON.stringify(results));
         sys.exit(1)
     cr_data = json.loads(cr_res.stdout)
 
-    print("  running opraying/layout Stage 2 on native & js...")
+    print("  running opraying/taffy Stage 2 on native & js...")
     mbt_nat = subprocess.run(["moon", "run", "mbt_s2", "--target", "native"], cwd=workdir, capture_output=True, text=True)
     if mbt_nat.returncode != 0:
         sys.stderr.write(mbt_nat.stderr + mbt_nat.stdout)

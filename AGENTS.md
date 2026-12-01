@@ -1,16 +1,16 @@
-# layout (`mbt-layout`)
+# taffy (`mbt-taffy`)
 
-Pure-MoonBit CSS layout engine & headless virtual geometry library (`opraying/layout`, `0.1.0`): zero-FFI `native+js` packages (`Layout`, `LayoutVirtual`).
+Pure-MoonBit CSS layout engine & headless virtual geometry library (`opraying/taffy`, `0.3.0`): zero-FFI `native+js` packages (`Taffy`, `TaffyVirtual`).
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `Layout/` | Taffy-0.15-class CSS layout engine: slab `LayoutTree`, `LayoutStyle`, Flexbox, Grid, Block, Table, Out-of-Flow, Sticky, cumulative device-pixel rounding, measurement (`supported_targets = "native+js"`, zero FFI). |
-| `LayoutVirtual/` | Headless O(log N) Fenwick tree prefix sums, virtualized list windowing + overscan + anchor preservation (`ListState`), and viewport-clamped overlay placement (`overlay_place`, `OverlayBook`). |
+| `Taffy/` | Taffy-0.16-class CSS layout engine: slab `LayoutTree`, `LayoutStyle`, Flexbox, Grid, Block, Table, Out-of-Flow, Sticky, cumulative device-pixel rounding, measurement (`supported_targets = "native+js"`, zero FFI). |
+| `TaffyVirtual/` | Headless O(log N) Fenwick tree prefix sums, virtualized list windowing + overscan + anchor preservation (`ListState`), and viewport-clamped overlay placement (`overlay_place`, `OverlayBook`). |
 | `examples/` | Runnable sample applications (`examples/hello`). |
 | `bench/` | Deterministic release benchmarks (`1k` Flex/Grid layout, `1k` incremental dirty relayout, `10k` Fenwick virtual scroll windowing). |
-| `scripts/` | `layout-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh`, `check-mbt-idioms.mjs`. |
+| `scripts/` | `taffy-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh`, `check-mbt-idioms.mjs`. |
 
 ## Invariants
 
@@ -18,22 +18,22 @@ Pure-MoonBit CSS layout engine & headless virtual geometry library (`opraying/la
 - **Consumer neutrality**: Zero consumer-specific internal names or machine-local paths in source files or docs.
 - **No generated TypeScript or JavaScript in git**: `check-tree.sh` rejects any `.ts`/`.js`/`.mts`/`.cjs` files.
 - **Zero warning suppressions**: No `warnings = "-..."` overrides in any `moon.pkg`.
-- **Single-process checking**: `./scripts/layout-build.sh check` runs ONE `moon check --deny-warn` per target (`native`, `js`), never per-package loops.
+- **Single-process checking**: `./scripts/taffy-build.sh check` runs ONE `moon check --deny-warn` per target (`native`, `js`), never per-package loops.
 - **No machine-local paths**: Resolve tools via `PATH`, `MOON_HOME`, and `API_BASELINE_DIR`.
 
 ## Forced Recipes
 
 | # | Situation | Command (from repo root) | Forbidden substitutes |
 | --- | --- | --- | --- |
-| R1 | Regenerate / stamp one package | `./scripts/layout-build.sh generate <Pkg> --with-deps` then `check` | per-pkg loops; `ci.sh` |
-| R2 | Regenerate / stamp all packages | `./scripts/layout-build.sh generate` then `check` | manual `_build` deletes |
-| R3 | Whole-module 0-warning check (`native` + `js`) | `./scripts/layout-build.sh check` | `for p in ...; moon check` |
-| R4 | Package unit tests (debug and release) | `./scripts/layout-build.sh test` / `test --release` | skipping either target |
-| R5 | Tree, formatting, and packaging checks | `./scripts/check-tree.sh`, `./scripts/layout-build.sh fmt-check`, `./scripts/layout-build.sh publish-check` | skipping `--check` |
+| R1 | Regenerate / stamp one package | `./scripts/taffy-build.sh generate <Pkg> --with-deps` then `check` | per-pkg loops; `ci.sh` |
+| R2 | Regenerate / stamp all packages | `./scripts/taffy-build.sh generate` then `check` | manual `_build` deletes |
+| R3 | Whole-module 0-warning check (`native` + `js`) | `./scripts/taffy-build.sh check` | `for p in ...; moon check` |
+| R4 | Package unit tests (debug and release) | `./scripts/taffy-build.sh test` / `test --release` | skipping either target |
+| R5 | Tree, formatting, and packaging checks | `./scripts/check-tree.sh`, `./scripts/taffy-build.sh fmt-check`, `./scripts/taffy-build.sh publish-check` | skipping `--check` |
 | R6 | Full CI gate (**once** at end) | `./scripts/ci.sh` | running `ci.sh` per save |
-| R7 | Consumer SDK tarball & standalone smoke | `./scripts/layout-build.sh pack --check` and `./scripts/test-sdk-consumer.sh` | packing without `--check` |
-| R14 | Force generate hook | `./scripts/layout-build.sh generate --force` | `rm -rf _build` |
-| R15 | Targeted generate hook | `./scripts/layout-build.sh generate <Pkg>` | ad-hoc scripts |
+| R7 | Consumer SDK tarball & standalone smoke | `./scripts/taffy-build.sh pack --check` and `./scripts/test-sdk-consumer.sh` | packing without `--check` |
+| R14 | Force generate hook | `./scripts/taffy-build.sh generate --force` | `rm -rf _build` |
+| R15 | Targeted generate hook | `./scripts/taffy-build.sh generate <Pkg>` | ad-hoc scripts |
 
 ## Emitter and Performance Guardrails
 
