@@ -1,25 +1,24 @@
 # taffy (`mbt-taffy`)
 
-Pure-MoonBit CSS layout engine & headless virtual geometry library (`opraying/taffy`, `0.3.0`): zero-FFI `native+js` packages (`Taffy`, `TaffyVirtual`).
+Pure-MoonBit CSS layout engine & headless virtual geometry library (`opraying/taffy`, `native+js`, zero FFI).
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `Taffy/` | Taffy-0.16-class CSS layout engine: slab `LayoutTree`, `LayoutStyle`, Flexbox, Grid, Block, Table, Out-of-Flow, Sticky, cumulative device-pixel rounding, measurement (`supported_targets = "native+js"`, zero FFI). |
-| `TaffyVirtual/` | Headless O(log N) Fenwick tree prefix sums, virtualized list windowing + overscan + anchor preservation (`ListState`), and viewport-clamped overlay placement (`overlay_place`, `OverlayBook`). |
-| `examples/` | Runnable sample applications (`examples/hello`). |
-| `bench/` | Deterministic release benchmarks (`1k` Flex/Grid layout, `1k` incremental dirty relayout, `10k` Fenwick virtual scroll windowing). |
-| `scripts/` | `taffy-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh`, `check-mbt-idioms.mjs`. |
+| `Taffy/` | CSS layout engine: slab `LayoutTree`, `LayoutStyle`, Flexbox, Grid, Block, Table, Out-of-Flow, Sticky, device-pixel rounding (`native+js`, zero FFI) |
+| `TaffyVirtual/` | O(log N) Fenwick tree prefix sums, virtualized list windowing (`ListState`), and viewport-clamped overlay placement (`OverlayBook`) |
+| `examples/`, `bench/` | `examples/hello`; deterministic release layout/scroll benchmarks |
+| `scripts/` | `taffy-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `check-mbt-idioms.mjs`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh` |
+| `BUILD.md`, `README.md` | Build cookbook and human introduction |
 
 ## Invariants
 
-- **Strict target isolation**: Every package declares `supported_targets = "native+js"` with zero `extern` FFI declarations and zero external module dependencies, compiling and passing tests cleanly on both `--target native` and `--target js`.
-- **Consumer neutrality**: Zero consumer-specific internal names or machine-local paths in source files or docs.
-- **No generated TypeScript or JavaScript in git**: `check-tree.sh` rejects any `.ts`/`.js`/`.mts`/`.cjs` files.
+- **Strict target isolation**: Every package declares `supported_targets = "native+js"` with zero `extern` FFI declarations and zero external module dependencies, compiling and passing tests on both `--target native` and `--target js`.
 - **Zero warning suppressions**: No `warnings = "-..."` overrides in any `moon.pkg`.
-- **Single-process checking**: `./scripts/taffy-build.sh check` runs ONE `moon check --deny-warn` per target (`native`, `js`), never per-package loops.
-- **No machine-local paths**: Resolve tools via `PATH`, `MOON_HOME`, and `API_BASELINE_DIR`.
+- **Consumer neutrality & tree hygiene**: Zero consumer-specific names; zero tracked `.ts`/`.js`/`.mts`/`.cjs` (`check-tree.sh`).
+- **Single-process checking & loop bans**: `./scripts/taffy-build.sh check` runs ONE `moon check --deny-warn` per target (`native`, `js`). Never loop `for p in ...; moon check`, never `rm -rf _build` first, and never run `ci.sh` per save.
+- **No machine-local paths or credentials**: Resolve tools via `PATH`, `MOON_HOME`, and `API_BASELINE_DIR`.
 
 ## Forced Recipes
 
@@ -35,7 +34,7 @@ Pure-MoonBit CSS layout engine & headless virtual geometry library (`opraying/ta
 | R14 | Force generate hook | `./scripts/taffy-build.sh generate --force` | `rm -rf _build` |
 | R15 | Targeted generate hook | `./scripts/taffy-build.sh generate <Pkg>` | ad-hoc scripts |
 
-## Emitter and Performance Guardrails
+## Guardrails
 
 - **Write-if-changed**: Pure-MoonBit source tree (no codegen emitter); keep `moon info` and `moonfmt` idempotent so warm `moon check` stays incremental.
 - **Regression check**: After modifying build or packaging scripts, run `../../mbt-platforms/verify-script-ux.sh` and `../../mbt-platforms/bench-platforms.py --help`.
