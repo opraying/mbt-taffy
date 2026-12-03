@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.1 (2026-12-03)
+
+- **Virtualized List `ListState::set_count` Fix**: Unbind out-of-range active slots, clear stale `requested`/`rendered` state (for indices `>= count` and all slots when `count == 0`), and prune `kept`/`moved` entries when shrinking `count`, fixing bind suppression across `set_count(0) -> update_window() -> set_count(N)` cycles.
+- **Dangling / Aliased `NodeId` Safety in `hoisted` & `paint_order`**: Purge detached nodes (and detached subtrees) from `parent.paint_order` and ancestor `hoisted` lists on `remove`, `remove_child`, and `set_children`—walking across `is_boundary` relayout boundaries to dirty claiming ancestors; clear `hoisted`/`paint_order` in `compute_hidden_layout`; detach existing parent before reparenting in `insert_child_at_index`.
+- **`LayoutCache` & `record_measured` Edge-Case Fixes**: Clamp `+Infinity` / `> f32::MAX` keys to `f32::MAX` (`0x7F7FFFFFU`) and map `NaN` to `0U` in `f64_to_nonneg_f32_bits` so `Definite(+Infinity)` never collides with `MinContent` and `Some(+Infinity)` never collides with `None`/`MaxContent`; use `NaN`-safe `LayoutInput` equality in `record_measured` to avoid measure history thrashing.
+- **Hot-Path Layout & Virtualizer Optimizations**:
+  - Removed dead `flex_styled_known_size` call in `flexbox_place.mbt` and avoided empty `Array` allocations in `flexbox_compute.mbt` (`collapsed_items`, `bubbled_oof`) and `grid_compute.mbt` (`oof_list`).
+  - Guarded Pass 1 & Pass 2 of `compute_table_layout` so `1x1` cells do not recompute and discard `table_cell_preferred`.
+  - Replaced `O(N^2)` deduplication/insertion in `LayoutScopeBook` with `push` + `sort()`/`dedup()` in `take_scopes`.
+  - Upgraded `Fenwick::from_sizes` to `O(N)` linear construction and populated `ListState::rebuild_offsets` directly without allocating an intermediate `sizes` array.
+  - Honored `capacity` in `LayoutTree::with_capacity`.
+- **CI Script Hygiene**: Added `--git-common-dir` worktree fallback and prior-semver API diff fallback to `scripts/ci.sh`.
+
 ## 0.3.0 (2026-12-01)
 
 - **Module Rename to `opraying/taffy` (`mbt-taffy`)**: Renamed module from `opraying/layout` to `opraying/taffy` with packages `Taffy` and `TaffyVirtual` and unified CLI `./scripts/taffy-build.sh`.

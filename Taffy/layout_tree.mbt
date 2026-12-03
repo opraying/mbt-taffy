@@ -102,9 +102,11 @@ pub(all) struct LayoutTree {
 ///|
 /// `LayoutTree::with_capacity` layout helper.
 pub fn LayoutTree::with_capacity(capacity : Int32) -> LayoutTree {
-  let nodes : Array[LayoutNode?] = []
-  // Pre-size hint only; Array grows on insert. `capacity` reserved for API parity.
-  ignore(capacity)
+  let nodes : Array[LayoutNode?] = if capacity > 0 {
+    Array(capacity~)
+  } else {
+    []
+  }
   {
     nodes,
     free: [],
@@ -186,12 +188,100 @@ pub fn LayoutTree::set_tag(
 }
 
 ///|
+fn LayoutTree::collect_subtree_ids(
+  self : LayoutTree,
+  root : NodeId,
+  out : Map[NodeId, Bool],
+) -> Unit {
+  let stack : Array[NodeId] = [root]
+  while stack.pop() is Some(cur) {
+    out[cur] = true
+    for k in self.require(cur).children {
+      stack.push(k)
+    }
+  }
+}
+
+///|
+fn LayoutTree::purge_hoisted_in_ancestors(
+  self : LayoutTree,
+  start_ancestor : NodeId,
+  detached_roots : ArrayView[NodeId],
+) -> Unit {
+  if detached_roots.is_empty() {
+    return
+  }
+  let mut any_hoisted = false
+  let mut scan : NodeId? = Some(start_ancestor)
+  while scan is Some(cur) {
+    let anc = self.require(cur)
+    if !anc.hoisted.is_empty() {
+      any_hoisted = true
+      break
+    }
+    scan = anc.parent
+  }
+  if !any_hoisted {
+    return
+  }
+  if detached_roots.length() == 1 &&
+    self.require(detached_roots[0]).children.is_empty() {
+    let target = detached_roots[0]
+    let mut at : NodeId? = Some(start_ancestor)
+    while at is Some(cur) {
+      let anc = self.require(cur)
+      if !anc.hoisted.is_empty() {
+        let before = anc.hoisted.length()
+        anc.hoisted.retain(fn(h) { !(h == target) })
+        if anc.hoisted.length() != before {
+          if anc.hoisted.is_empty() {
+            anc.hoisted = empty_node_id_arr
+          }
+          self.mark_dirty(cur)
+        }
+      }
+      at = anc.parent
+    }
+    return
+  }
+  let detached : Map[NodeId, Bool] = Map([])
+  for r in detached_roots {
+    self.collect_subtree_ids(r, detached)
+  }
+  let mut at : NodeId? = Some(start_ancestor)
+  while at is Some(cur) {
+    let anc = self.require(cur)
+    if !anc.hoisted.is_empty() {
+      let before = anc.hoisted.length()
+      anc.hoisted.retain(fn(h) { !detached.contains(h) })
+      if anc.hoisted.length() != before {
+        if anc.hoisted.is_empty() {
+          anc.hoisted = empty_node_id_arr
+        }
+        self.mark_dirty(cur)
+      }
+    }
+    at = anc.parent
+  }
+}
+
+///|
 /// Frees `node`, detaching it from its parent; children are left parentless.
 pub fn LayoutTree::remove(self : LayoutTree, node : NodeId) -> Unit {
   let n = self.require(node)
   match n.parent {
     Some(parent) => {
-      self.require(parent).children.retain(fn(c) { !(c == node) })
+      let p = self.require(parent)
+      if !p.children.is_empty() {
+        p.children.retain(fn(c) { !(c == node) })
+      }
+      if !p.paint_order.is_empty() {
+        p.paint_order.retain(fn(c) { !(c == node) })
+        if p.paint_order.is_empty() {
+          p.paint_order = empty_node_id_arr
+        }
+      }
+      self.purge_hoisted_in_ancestors(parent, [node])
       self.mark_dirty(parent)
     }
     None => ()
@@ -378,12 +468,21 @@ pub fn LayoutTree::insert_child_at_index(
   index : Int32,
   child : NodeId,
 ) -> Unit {
+  match self.require(child).parent {
+    Some(old_parent) => self.remove_child(old_parent, child)
+    None => ()
+  }
   self.require(child).parent = Some(parent)
   let p = self.require(parent)
   if p.children.is_empty() {
     p.children = [child]
   } else {
-    p.children.insert(index, child)
+    let idx = if index > p.children.length() {
+      p.children.length()
+    } else {
+      index
+    }
+    p.children.insert(idx, child)
   }
   self.mark_dirty(parent)
   self.mark_stale(child)
@@ -396,7 +495,17 @@ pub fn LayoutTree::remove_child(
   parent : NodeId,
   child : NodeId,
 ) -> Unit {
-  self.require(parent).children.retain(fn(c) { !(c == child) })
+  let p = self.require(parent)
+  if !p.children.is_empty() {
+    p.children.retain(fn(c) { !(c == child) })
+  }
+  if !p.paint_order.is_empty() {
+    p.paint_order.retain(fn(c) { !(c == child) })
+    if p.paint_order.is_empty() {
+      p.paint_order = empty_node_id_arr
+    }
+  }
+  self.purge_hoisted_in_ancestors(parent, [child])
   self.require(child).parent = None
   self.mark_dirty(parent)
 }
@@ -408,17 +517,71 @@ pub fn LayoutTree::set_children(
   parent : NodeId,
   children : ArrayView[NodeId],
 ) -> Unit {
-  let old = self.require(parent).children
+  let p = self.require(parent)
+  let old = p.children
+  let arr = children.to_owned()
+  if !old.is_empty() {
+    if arr.is_empty() {
+      if !p.paint_order.is_empty() {
+        p.paint_order = empty_node_id_arr
+      }
+      self.purge_hoisted_in_ancestors(parent, old)
+    } else {
+      let removed : Array[NodeId] = []
+      if arr.length() <= 8 {
+        for c in old {
+          if !arr.contains(c) {
+            removed.push(c)
+          }
+        }
+      } else {
+        let keep : Map[NodeId, Bool] = Map([])
+        for c in arr {
+          keep[c] = true
+        }
+        for c in old {
+          if !keep.contains(c) {
+            removed.push(c)
+          }
+        }
+      }
+      if !removed.is_empty() {
+        if !p.paint_order.is_empty() {
+          if removed.length() <= 8 {
+            p.paint_order.retain(fn(id) { !removed.contains(id) })
+          } else {
+            let rem_map : Map[NodeId, Bool] = Map([])
+            for r in removed {
+              rem_map[r] = true
+            }
+            p.paint_order.retain(fn(id) { !rem_map.contains(id) })
+          }
+          if p.paint_order.is_empty() {
+            p.paint_order = empty_node_id_arr
+          }
+        }
+        self.purge_hoisted_in_ancestors(parent, removed)
+      }
+    }
+  }
   for c in old {
     self.require(c).parent = None
     self.mark_stale(c)
   }
-  let arr = children.to_owned()
   for c in arr {
+    match self.require(c).parent {
+      Some(old_parent) if old_parent != parent =>
+        self.remove_child(old_parent, c)
+      _ => ()
+    }
     self.require(c).parent = Some(parent)
     self.mark_stale(c)
   }
-  self.require(parent).children = arr
+  self.require(parent).children = if arr.is_empty() {
+    empty_node_id_arr
+  } else {
+    arr
+  }
   self.mark_dirty(parent)
 }
 

@@ -81,6 +81,12 @@ pub fn compute_table_layout(
   // Pass 1: non-spanning cells set track maxima.
   // Fixed: column widths from first row only; row heights still all rows (ghost).
   for p in places {
+    let use_col = !fixed || p.row_i == 0
+    let need_col = use_col && p.colspan == 1
+    let need_row = p.rowspan == 1
+    if !need_col && !need_row {
+      continue
+    }
     let (cw, ch) = table_cell_preferred(
       tree,
       p.cell,
@@ -88,16 +94,21 @@ pub fn compute_table_layout(
       content_basis_h,
       measure,
     )
-    let use_col = !fixed || p.row_i == 0
-    if use_col && p.colspan == 1 && cw > col_widths[p.col_i] {
+    if need_col && cw > col_widths[p.col_i] {
       col_widths[p.col_i] = cw
     }
-    if p.rowspan == 1 && ch > row_heights[p.row_i] {
+    if need_row && ch > row_heights[p.row_i] {
       row_heights[p.row_i] = ch
     }
   }
   // Pass 2: spanning cells distribute leftover preferred into covered tracks.
   for p in places {
+    let use_col = !fixed || p.row_i == 0
+    let need_col = use_col && p.colspan > 1
+    let need_row = p.rowspan > 1
+    if !need_col && !need_row {
+      continue
+    }
     let (cw, ch) = table_cell_preferred(
       tree,
       p.cell,
@@ -105,8 +116,7 @@ pub fn compute_table_layout(
       content_basis_h,
       measure,
     )
-    let use_col = !fixed || p.row_i == 0
-    if use_col && p.colspan > 1 {
+    if need_col {
       let cur = table_sum_tracks(col_widths, p.col_i, p.colspan, 0.0)
       if cw > cur {
         let extra = (cw - cur) / p.colspan.to_double()
@@ -115,7 +125,7 @@ pub fn compute_table_layout(
         }
       }
     }
-    if p.rowspan > 1 {
+    if need_row {
       let span_rows = if p.row_i + p.rowspan > rows.length() {
         rows.length() - p.row_i
       } else {

@@ -8,6 +8,45 @@
 /// expose host-layout `Measurement` (frame + page) from unrounded boxes.
 
 ///|
+fn f64_eq_nan_safe(a : Double, b : Double) -> Bool {
+  a == b || (a.is_nan() && b.is_nan())
+}
+
+///|
+fn opt_f64_eq_nan_safe(a : Double?, b : Double?) -> Bool {
+  match (a, b) {
+    (None, None) => true
+    (Some(x), Some(y)) => f64_eq_nan_safe(x, y)
+    _ => false
+  }
+}
+
+///|
+fn avail_eq_nan_safe(a : AvailableSpace, b : AvailableSpace) -> Bool {
+  match (a, b) {
+    (Definite(x), Definite(y)) => f64_eq_nan_safe(x, y)
+    (MinContent, MinContent) => true
+    (MaxContent, MaxContent) => true
+    _ => false
+  }
+}
+
+///|
+fn layout_input_eq_nan_safe(a : LayoutInput, b : LayoutInput) -> Bool {
+  a.run_mode == b.run_mode &&
+  a.sizing_mode == b.sizing_mode &&
+  a.axis == b.axis &&
+  a.collapsible_top == b.collapsible_top &&
+  a.collapsible_bottom == b.collapsible_bottom &&
+  avail_eq_nan_safe(a.available.width, b.available.width) &&
+  avail_eq_nan_safe(a.available.height, b.available.height) &&
+  opt_f64_eq_nan_safe(a.known_width, b.known_width) &&
+  opt_f64_eq_nan_safe(a.known_height, b.known_height) &&
+  opt_f64_eq_nan_safe(a.parent_width, b.parent_width) &&
+  opt_f64_eq_nan_safe(a.parent_height, b.parent_height)
+}
+
+///|
 /// Record a leaf measure answer into `measured` history (cap [`MEASURED`]).
 fn LayoutTree::record_measured(
   self : LayoutTree,
@@ -21,7 +60,7 @@ fn LayoutTree::record_measured(
     Some(measured) => {
       for pair in measured {
         let (asked, _) = pair
-        if asked == input {
+        if layout_input_eq_nan_safe(asked, input) {
           return
         }
       }
@@ -137,7 +176,14 @@ fn compute_hidden_layout(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
   tree.cache_clear(node)
-  tree.require(node).last = None
+  let entry = tree.require(node)
+  entry.last = None
+  if !entry.hoisted.is_empty() {
+    entry.hoisted = empty_node_id_arr
+  }
+  if !entry.paint_order.is_empty() {
+    entry.paint_order = empty_node_id_arr
+  }
   tree.set_unrounded_layout(node, LayoutBox::with_order(0U))
   let n = tree.child_count(node)
   let mut i = 0

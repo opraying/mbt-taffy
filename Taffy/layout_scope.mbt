@@ -150,7 +150,7 @@ pub fn LayoutScopeBook::note_resized(
   key : Int32,
   resized~ : Bool,
 ) -> Unit {
-  if resized && self.scoped.length() > 0 && !self.resized.contains(key) {
+  if resized && self.scoped.length() > 0 {
     self.resized.push(key)
   }
 }
@@ -167,35 +167,8 @@ pub fn LayoutScopeBook::take_scopes(
   self.scoped = []
   let resized = self.resized
   self.resized = []
-  // sort unique resized
-  let sorted : Array[Int32] = []
-  for k in resized {
-    let n = sorted.length()
-    fn find(i : Int32) -> Int32 {
-      if i >= n || sorted[i] >= k {
-        i
-      } else {
-        find(i + 1)
-      }
-    }
-    let i = find(0)
-    if !(i < n && sorted[i] == k) {
-      let rebuilt : Array[Int32] = []
-      for j = 0; j < i; j = j + 1 {
-        rebuilt.push(sorted[j])
-      }
-      rebuilt.push(k)
-      for j = i; j < n; j = j + 1 {
-        rebuilt.push(sorted[j])
-      }
-      while sorted.length() > 0 {
-        ignore(sorted.pop())
-      }
-      for v in rebuilt {
-        sorted.push(v)
-      }
-    }
-  }
+  resized.sort()
+  resized.dedup()
   let scopes : Array[LayoutScope] = []
   for item in req {
     let (id, transition, own) = item
@@ -207,7 +180,7 @@ pub fn LayoutScopeBook::take_scopes(
       }
     }
   }
-  (scopes, sorted)
+  (scopes, resized)
 }
 
 ///|

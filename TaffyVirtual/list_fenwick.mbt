@@ -24,16 +24,16 @@ pub fn Fenwick::empty() -> Fenwick {
 }
 
 ///|
-/// Build a Fenwick tree from initial row extents in O(N log N).
+/// Build a Fenwick tree from initial row extents in O(N).
 pub fn Fenwick::from_sizes(sizes : ArrayView[Double]) -> Fenwick {
   let n = sizes.length()
   let tree = Array::make(n + 1, 0.0)
   for i in 0..<n {
-    let mut j = i + 1
-    let v = sizes[i]
-    while j <= n {
-      tree[j] = tree[j] + v
-      j = j + (j & -j)
+    let j = i + 1
+    tree[j] = tree[j] + sizes[i]
+    let parent = j + (j & -j)
+    if parent <= n {
+      tree[parent] = tree[parent] + tree[j]
     }
   }
   { tree, len: n, }

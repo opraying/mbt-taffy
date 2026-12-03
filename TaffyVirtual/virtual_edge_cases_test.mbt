@@ -63,3 +63,61 @@ test "ListState windowing, overscan, anchor preservation, and overlay flip/shift
   // Placed above anchor: 260 - 8 - 60 = 192
   assert_eq(placed.origin_y, 192.0)
 }
+
+///|
+test "ListState::set_count(0) -> update_window -> set_count(N) re-binds without suppression" {
+  let st = @TaffyVirtual.ListState::new()
+  st.set_estimated(50.0)
+  st.viewport = 200.0
+  st.set_count(10U)
+  st.set_kept([0U, 8U])
+  let u1 = st.update_window()
+  assert_true(u1.binds.length() >= 4)
+  for b in u1.binds {
+    let (slot, idx) = b
+    st.add_slot_cell(@TaffyVirtual.ListCellSlotItem(slot), slot + 100U)
+    st.rendered(slot + 100U, idx)
+  }
+  // Shrink to 0: must unbind all slots, clear requested/rendered, and clear kept.
+  st.set_count(0U)
+  assert_eq(st.kept.length(), 0)
+  for s in st.slots {
+    assert_eq(s.index, None)
+    assert_eq(s.requested, None)
+    assert_eq(s.rendered, None)
+  }
+  let u_empty = st.update_window()
+  assert_eq(u_empty.binds.length(), 0)
+  // Repopulate to N: visible slots must re-emit binds instead of suppressing them.
+  st.set_count(10U)
+  let u2 = st.update_window()
+  assert_eq(u2.binds.length(), u1.binds.length())
+  assert_eq(u2.binds[0].1, 0U)
+  // Partial shrink unbinds out-of-range slots, prunes kept, and clears >= count requested/rendered.
+  st.set_kept([1U, 7U])
+  st.set_count(3U)
+  assert_eq(st.kept, [1U])
+  for s in st.slots {
+    match s.index {
+      Some(i) => assert_true(i < 3U)
+      None => ()
+    }
+    match s.requested {
+      Some(r) => assert_true(r < 3U)
+      None => ()
+    }
+    match s.rendered {
+      Some(r) => assert_true(r < 3U)
+      None => ()
+    }
+  }
+  st.set_count(6U)
+  let u3 = st.update_window()
+  let mut saw_3 = false
+  for b in u3.binds {
+    if b.1 == 3U {
+      saw_3 = true
+    }
+  }
+  assert_true(saw_3)
+}

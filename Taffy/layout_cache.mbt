@@ -5,6 +5,9 @@
 pub const CACHE_MEASURE_SLOTS : Int32 = 8
 
 ///|
+const CACHE_F32_MAX_BITS : UInt32 = 0x7F7FFFFFU
+
+///|
 const CACHE_F32_POS_INF : UInt32 = 0x7F800000U
 
 ///|
@@ -39,8 +42,16 @@ const CACHE_MODE_COLLAPSE_BOTTOM : UInt32 = 4U
 
 ///|
 fn f64_to_nonneg_f32_bits(v : Double) -> UInt32 {
+  if v.is_nan() {
+    return 0U
+  }
   let clamped = if v < 0.0 { 0.0 } else { v }
-  Float::from_double(clamped).reinterpret_as_uint() & 0x7FFFFFFFU
+  let bits = Float::from_double(clamped).reinterpret_as_uint() & 0x7FFFFFFFU
+  if bits >= CACHE_F32_POS_INF {
+    CACHE_F32_MAX_BITS
+  } else {
+    bits
+  }
 }
 
 ///|

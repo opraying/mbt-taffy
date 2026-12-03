@@ -6,6 +6,9 @@
 /// Full preliminary / line collect / flexible lengths still TODO.
 
 ///|
+let empty_collapsed_items : Array[(NodeId, UInt32, Double)] = []
+
+///|
 /// Intermediate flex item (subset of taffy `FlexItem`).
 #derive(Debug)
 pub(all) struct FlexItem {
@@ -549,9 +552,10 @@ pub fn compute_flexbox_layout(
       break
     }
   }
-  let collapsed_items : Array[(NodeId, UInt32, Double)] = []
+  let mut collapsed_items : Array[(NodeId, UInt32, Double)] = empty_collapsed_items
   if any_collapsed {
     let mut strut_cross = 0.0
+    let col : Array[(NodeId, UInt32, Double)] = []
     let visible_items : Array[FlexItem] = []
     for it in items {
       if tree.require(it.node).style.visibility == Collapse {
@@ -559,11 +563,12 @@ pub fn compute_flexbox_layout(
         if c > strut_cross {
           strut_cross = c
         }
-        collapsed_items.push((it.node, it.order, it.target_cross))
+        col.push((it.node, it.order, it.target_cross))
       } else {
         visible_items.push(it)
       }
     }
+    collapsed_items = col
     items = visible_items
     lines = if style.flex_wrap.is_balanced() {
       flex_collect_balanced_lines(
@@ -777,7 +782,7 @@ pub fn compute_flexbox_layout(
   let mut final_ov = OverflowRect::zero()
   let mut scroll_cw = client_w
   let mut scroll_ch = client_h
-  let mut bubbled_oof : Array[OofCandidate] = []
+  let mut bubbled_oof : Array[OofCandidate] = empty_oof_candidates
   if inputs.run_mode == PerformLayout {
     flex_distribute_main_auto_margins(items, lines, constants)
     let ov_c : ScrollableOverflowContainer = {

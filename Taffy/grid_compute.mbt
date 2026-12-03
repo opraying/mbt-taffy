@@ -459,7 +459,7 @@ pub fn compute_grid_layout_with_measure(
     ov_rect = ov_rect.union(contrib)
   }
   // Collect OOF candidates (direct OOF children + bubbled from items).
-  let oof_list : Array[OofCandidate] = []
+  let mut oof_list : Array[OofCandidate] = empty_oof_candidates
   let mut item_cursor = 0
   for ci in 0..<child_n {
     let child = tree.get_child_id(node, ci)
@@ -486,6 +486,9 @@ pub fn compute_grid_layout_with_measure(
         FlexEnd => End
         _ => Start
       }
+      if oof_list.is_empty() {
+        oof_list = []
+      }
       oof_list.push({
         node: child,
         position: cs.position,
@@ -505,8 +508,14 @@ pub fn compute_grid_layout_with_measure(
         avoid_right: None,
       })
     } else if item_cursor < items.length() && items[item_cursor].node == child {
-      for c in items[item_cursor].oof_candidates {
-        oof_list.push(c)
+      let item_oofs = items[item_cursor].oof_candidates
+      if !item_oofs.is_empty() {
+        if oof_list.is_empty() {
+          oof_list = []
+        }
+        for c in item_oofs {
+          oof_list.push(c)
+        }
       }
       item_cursor = item_cursor + 1
     }

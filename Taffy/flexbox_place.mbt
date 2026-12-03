@@ -55,15 +55,12 @@ pub fn flex_generate_anonymous_items(
   } else {
     None
   }
-  let percent_cross = if constants.has_definite_cross {
+  let percent_w = if constants.is_row {
+    percent_main
+  } else if constants.has_definite_cross {
     Some(constants.inner_cross)
   } else {
     None
-  }
-  let (percent_w, percent_h) = if constants.is_row {
-    (percent_main, percent_cross)
-  } else {
-    (percent_cross, percent_main)
   }
   for child in children {
     let style = tree.require(child).style
@@ -122,7 +119,6 @@ pub fn flex_generate_anonymous_items(
     if item.margin_cross_end_auto {
       item.margin_cross_end = 0.0
     }
-    ignore(flex_styled_known_size(style, percent_w, percent_h))
     items.push(item)
     order = order + 1U
   }

@@ -34,11 +34,39 @@ if [[ -z "${baseline}" ]]; then
   cand="$(cd ../.. && pwd)/mbt-platforms/api-baselines/taffy/${VERSION}"
   if [[ -d "${cand}" ]]; then
     baseline="${cand}"
+  else
+    common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    primary_root="${common_dir%/.git}"
+    if [[ -n "${primary_root}" && -d "${primary_root}/../../mbt-platforms/api-baselines/taffy" ]]; then
+      baseline="$(cd "${primary_root}/../.." && pwd)/mbt-platforms/api-baselines/taffy/${VERSION}"
+    else
+      baseline="${cand}"
+    fi
+  fi
+fi
+if [[ ! -d "${baseline}" && -d "$(dirname "${baseline}")" ]]; then
+  prev="$( (ls "$(dirname "${baseline}")"; echo "${VERSION}") | sort -V | awk -v v="${VERSION}" '$0 == v { print last; exit } { last = $0 }')"
+  if [[ -n "${prev}" ]]; then
+    echo "==> 8. public API diff vs previous release ${prev} (no baseline for ${VERSION} yet)"
+    top_entry="$(awk '/^## /{n++} n==1' CHANGELOG.md)"
+    if ! ./scripts/api-snapshot.sh diff "$(dirname "${baseline}")/${prev}"; then
+      if grep -q '\*\*Breaking' <<<"${top_entry}"; then
+        echo "api diff: removals declared in CHANGELOG (${VERSION})"
+      else
+        echo "FAIL: public API removed vs ${prev} without a **Breaking** CHANGELOG entry for ${VERSION}" >&2
+        exit 1
+      fi
+    fi
+    baseline=""
   fi
 fi
 if [[ -n "${baseline}" && -d "${baseline}" ]]; then
   echo "==> 8. public API diff vs ${baseline}"
   ./scripts/api-snapshot.sh diff "${baseline}"
+elif [[ -z "${baseline}" ]]; then
+  :
+else
+  echo "==> 8. public API diff skipped (no baseline at ${baseline}; set API_BASELINE_DIR)"
 fi
 
 echo "ci: ok"

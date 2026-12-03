@@ -150,3 +150,83 @@ test "cache_v2_mode_change_evicts_and_block_margins_not_cached" {
   cache.store(m_in, m_out)
   assert_eq(cache.get(m_in), None)
 }
+
+///|
+test "cache_v2_definite_infinity_does_not_collide_with_min_or_max_content" {
+  let cache = @Taffy.LayoutCache::new()
+  let inf = 1.0 / 0.0
+  let inf_avail = @Taffy.LayoutInput::compute_size_axis(
+    { width: @Taffy.Definite(inf), height: @Taffy.Definite(100.0), },
+    @Taffy.Both,
+  )
+  let min_avail = @Taffy.LayoutInput::compute_size_axis(
+    { width: @Taffy.MinContent, height: @Taffy.Definite(100.0), },
+    @Taffy.Both,
+  )
+  let max_avail = @Taffy.LayoutInput::compute_size_axis(
+    { width: @Taffy.MaxContent, height: @Taffy.Definite(100.0), },
+    @Taffy.Both,
+  )
+  cache.store(inf_avail, @Taffy.LayoutOutput::new(width=500.0, height=20.0))
+  cache.store(min_avail, @Taffy.LayoutOutput::new(width=50.0, height=80.0))
+  cache.store(max_avail, @Taffy.LayoutOutput::new(width=300.0, height=40.0))
+  assert_eq(
+    cache.get(inf_avail),
+    Some(@Taffy.LayoutOutput::new(width=500.0, height=20.0)),
+  )
+  assert_eq(
+    cache.get(min_avail),
+    Some(@Taffy.LayoutOutput::new(width=50.0, height=80.0)),
+  )
+  assert_eq(
+    cache.get(max_avail),
+    Some(@Taffy.LayoutOutput::new(width=300.0, height=40.0)),
+  )
+  // Some(+Infinity) known_width / parent_width must not alias None / MaxContent.
+  let kw_inf = @Taffy.LayoutInput::compute_size_axis(
+    { width: @Taffy.MaxContent, height: @Taffy.Definite(50.0), },
+    @Taffy.Both,
+    known_width=Some(inf),
+    parent_width=Some(inf),
+  )
+  let kw_none = @Taffy.LayoutInput::compute_size_axis(
+    { width: @Taffy.MaxContent, height: @Taffy.Definite(50.0), },
+    @Taffy.Both,
+    known_width=None,
+    parent_width=None,
+  )
+  cache.store(kw_inf, @Taffy.LayoutOutput::new(width=999.0, height=11.0))
+  cache.store(kw_none, @Taffy.LayoutOutput::new(width=111.0, height=22.0))
+  assert_eq(
+    cache.get(kw_inf),
+    Some(@Taffy.LayoutOutput::new(width=999.0, height=11.0)),
+  )
+  assert_eq(
+    cache.get(kw_none),
+    Some(@Taffy.LayoutOutput::new(width=111.0, height=22.0)),
+  )
+}
+
+///|
+test "record_measured_nan_input_does_not_thrash_history" {
+  let tree = @Taffy.LayoutTree::new()
+  let leaf = tree.new_leaf(@Taffy.LayoutStyle::default())
+  let nan = 0.0 / 0.0
+  let nan_in = @Taffy.LayoutInput::compute_size_axis(
+    { width: @Taffy.Definite(nan), height: @Taffy.Definite(40.0), },
+    @Taffy.Both,
+  )
+  let measure = fn(
+    _inp : @Taffy.LayoutInput,
+    _nid : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    _st : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    @Taffy.LayoutOutput::new(width=25.0, height=40.0)
+  }
+  for _ in 0..<12 {
+    tree.cache_clear(leaf)
+    ignore(tree.compute_child_layout(leaf, nan_in, measure))
+  }
+  assert_true(tree.measures_as_before(leaf, measure))
+}

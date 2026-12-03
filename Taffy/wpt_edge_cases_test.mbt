@@ -163,7 +163,7 @@ test "WPT cumulative round_tree_cumulative eliminates seams across fractional DP
 
 ///|
 test "Layout geometry primitives and version contract" {
-  assert_eq(@Taffy.version(), "0.3.0")
+  assert_eq(@Taffy.version(), "0.3.1")
   let p = @Taffy.Point::new(x=3.0, y=4.0)
   assert_eq(p.length(), 5.0)
   assert_eq(p.add(@Taffy.Point::splat(1.0)), @Taffy.Point::new(x=4.0, y=5.0))
@@ -182,4 +182,94 @@ test "Layout geometry primitives and version contract" {
   )
   assert_true(@Taffy.NodeFlags::scrollport().is_scrollport)
   assert_true(@Taffy.NodeFlags::page_boundary().breaks_page_walk)
+}
+
+///|
+test "removing Fixed node across relayout boundary purges hoisted and avoids slab aliasing" {
+  let tree = @Taffy.LayoutTree::with_capacity(8)
+  let fixed = tree.new_leaf({
+    ..@Taffy.LayoutStyle::fixed(40.0, 20.0),
+    position: @Taffy.Fixed,
+    inset: {
+      top: @Taffy.Length(10.0),
+      right: @Taffy.Auto,
+      bottom: @Taffy.Auto,
+      left: @Taffy.Length(15.0),
+    },
+  })
+  // Fixed-size non-shrinking flex item becomes a relayout boundary (`is_boundary`) after layout.
+  let boundary = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      width: @Taffy.Length(100.0),
+      height: @Taffy.Length(100.0),
+      flex_shrink: 0.0,
+      position: @Taffy.Relative,
+    },
+    [fixed],
+  )
+  let root = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      width: @Taffy.Length(300.0),
+      height: @Taffy.Length(300.0),
+    },
+    [boundary],
+  )
+  ignore(
+    tree.compute_layout_with_measure(
+      root,
+      @Taffy.SizeSpace::definite(width=300.0, height=300.0),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+  assert_eq(tree.hoisted(root), [fixed])
+  assert_eq(tree.hoisted(boundary), [])
+  // Removing `fixed` across the `boundary` parent must purge `root.hoisted` and dirty `root`.
+  tree.remove(fixed)
+  assert_eq(tree.hoisted(root), [])
+  assert_true(tree.dirty(root))
+  // Rounding immediately after remove must not abort on dangling NodeId.
+  let rounded_after_remove = tree.round_tree_cumulative(root, 2.0)
+  assert_false(rounded_after_remove.contains(fixed))
+  // Reusing the freed slab slot must not alias into `root.hoisted` or `round_tree_cumulative`.
+  let reused = tree.new_leaf(@Taffy.LayoutStyle::fixed(99.0, 99.0))
+  assert_eq(reused.key(), fixed.key())
+  assert_eq(tree.hoisted(root), [])
+  let rounded_after_reuse = tree.round_tree_cumulative(root, 2.0)
+  assert_false(rounded_after_reuse.contains(reused))
+
+  // Reparenting via insert_child_at_index detaches from old_parent & purges paint_order/hoisted.
+  let other = tree.new_leaf(@Taffy.LayoutStyle::fixed(50.0, 50.0))
+  tree.add_child(root, other)
+  tree.refresh_paint_order(root)
+  assert_true(tree.paint_order(root).contains(other))
+  tree.insert_child_at_index(boundary, 0, other)
+  assert_false(tree.children(root).contains(other))
+  assert_false(tree.paint_order(root).contains(other))
+  assert_eq(tree.parent(other), Some(boundary))
+
+  // Detaching a subtree containing a Fixed descendant purges root.hoisted too.
+  let fixed2 = tree.new_leaf({
+    ..@Taffy.LayoutStyle::fixed(30.0, 15.0),
+    position: @Taffy.Fixed,
+    inset: {
+      top: @Taffy.Length(5.0),
+      right: @Taffy.Auto,
+      bottom: @Taffy.Auto,
+      left: @Taffy.Length(5.0),
+    },
+  })
+  tree.set_children(boundary, [fixed2])
+  ignore(
+    tree.compute_layout_with_measure(
+      root,
+      @Taffy.SizeSpace::definite(width=300.0, height=300.0),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+  assert_eq(tree.hoisted(root), [fixed2])
+  tree.remove_child(root, boundary)
+  assert_eq(tree.hoisted(root), [])
+  assert_false(tree.round_tree_cumulative(root, 2.0).contains(fixed2))
 }

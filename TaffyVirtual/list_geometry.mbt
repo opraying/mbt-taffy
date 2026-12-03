@@ -90,11 +90,16 @@ fn ListState::rows_changed(self : ListState) -> Unit {
 fn ListState::rebuild_offsets(self : ListState) -> Unit {
   let gap = self.main_gap()
   let rc = self.row_count().reinterpret_as_int()
-  let sizes : Array[Double] = []
+  let tree = Array::make(rc + 1, 0.0)
   for r = 0; r < rc; r = r + 1 {
-    sizes.push(self.row_size(r.reinterpret_as_uint()) + gap)
+    let j = r + 1
+    tree[j] = tree[j] + self.row_size(r.reinterpret_as_uint()) + gap
+    let parent = j + (j & -j)
+    if parent <= rc {
+      tree[parent] = tree[parent] + tree[j]
+    }
   }
-  self.rows = Fenwick::from_sizes(sizes)
+  self.rows = { tree, len: rc, }
   self.dirty = true
 }
 

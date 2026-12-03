@@ -8,9 +8,41 @@ pub fn ListState::set_count(self : ListState, count : UInt32) -> Unit {
   if count == self.count {
     return
   }
+  let old_count = self.count
   self.count = count
   self.items_changed = true
   self.sizes.resize(count.reinterpret_as_int(), @double.not_a_number)
+  if count < old_count {
+    let nslots = self.slots.length()
+    for slot_i = 0; slot_i < nslots; slot_i = slot_i + 1 {
+      let s = self.slots[slot_i]
+      match s.index {
+        Some(idx) if idx >= count => self.unbind(slot_i.reinterpret_as_uint())
+        _ => ()
+      }
+      if count == 0U {
+        s.requested = None
+        s.rendered = None
+      } else {
+        let stale_req = match s.requested {
+          Some(r) => r >= count
+          None => false
+        }
+        let stale_ren = match s.rendered {
+          Some(r) => r >= count
+          None => false
+        }
+        if stale_req || stale_ren {
+          s.requested = None
+          s.rendered = None
+        }
+      }
+    }
+    self.kept.retain(fn(i) { i < count })
+    if !self.moved.is_empty() {
+      self.moved.retain(fn(m) { m.1 < count })
+    }
+  }
   self.rebuild_offsets()
   match self.load_more_at {
     Some(c) => if c != count { self.load_more_at = None }
