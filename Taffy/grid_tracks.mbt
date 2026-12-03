@@ -538,6 +538,15 @@ fn grid_dim_definite_limit(dim : Dimension, basis : Double?) -> Double? {
         Some(b) => Some(if p * b < 0.0 { 0.0 } else { p * b })
         None => None
       }
+    Calc(id) =>
+      match (basis, active_calc_resolver.val) {
+        (Some(b), Some(f)) => {
+          let v = f(id, b)
+          Some(if v < 0.0 { 0.0 } else { v })
+        }
+        (Some(_), None) => Some(0.0)
+        (None, _) => None
+      }
     FitContent(px) => Some(if px < 0.0 { 0.0 } else { px })
     FitContentPercent(p) =>
       match basis {

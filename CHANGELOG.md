@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 (2026-12-03)
+
+- **CSS Grid `%` & `calc()` Edge Resolution**: Resolved `padding_dim`, `border_dim`, and `margin_dim` via `resolve_padding_border_axes`, `resolve_box_sizing_adjustment`, `resolve_style_padding`, `resolve_style_border`, and `resolve_style_margin` with `tree.calc_resolver` across Grid track sizing (`grid_item.mbt`), baseline shimming (`grid_distribute.mbt`), overflow/client box & OOF static positioning (`grid_compute.mbt`), and item border/overflow calculation (`grid_align.mbt`).
+- **Grid `minmax(auto, calc(...))` & `active_calc_resolver` Unwind Safety**: Added the missing `Calc(id)` arm to `grid_dim_definite_limit` (`grid_tracks.mbt`) and scoped `active_calc_resolver` restoration with `defer` in `LayoutTree::compute_child_layout` (`layout_tree_compute.mbt`) and `compute_grid_layout_with_measure` (`grid_compute.mbt`).
+- **Zero-Alloc `layout_style_is_unstyled`**: Replaced the 60-field `LayoutStyle::clone_with` allocation on every `set_style`/`set_holder` call in `layout_style_is_unstyled` (`layout_style_box.mbt`) with pre-allocated `(WritingDirection, WritingMode)` singletons and a `physical_equal` fast path.
+
 ## 0.3.1 (2026-12-03)
 
 - **Virtualized List `ListState::set_count` Fix**: Unbind out-of-range active slots, clear stale `requested`/`rendered` state (for indices `>= count` and all slots when `count == 0`), and prune `kept`/`moved` entries when shrinking `count`, fixing bind suppression across `set_count(0) -> update_window() -> set_count(N)` cycles.

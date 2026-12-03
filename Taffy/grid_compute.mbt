@@ -9,6 +9,11 @@ pub fn compute_grid_layout_with_measure(
   inputs : LayoutInput,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
+  let prev_calc = active_calc_resolver.val
+  active_calc_resolver.val = tree.calc_resolver
+  defer {
+    active_calc_resolver.val = prev_calc
+  }
   let style = tree.require(node).style
   let is_rtl = style.writing_direction.is_rtl()
   let parent_w = match inputs.parent_width {
@@ -392,15 +397,17 @@ pub fn compute_grid_layout_with_measure(
   let (gx, gy) = style_scrollbar_gutter(style)
   let is_sc = style.overflow_x.is_scroll_container() ||
     style.overflow_y.is_scroll_container()
-  let pb_inset_l = style.border.left + (if is_rtl { gx } else { 0.0 })
-  let pb_inset_t = style.border.top
-  let client_w = if width - style.border.horizontal() - gx > 0.0 {
-    width - style.border.horizontal() - gx
+  let bdr = resolve_style_border(style, parent_w, tree.calc_resolver)
+  let pad = resolve_style_padding(style, parent_w, tree.calc_resolver)
+  let pb_inset_l = bdr.left + (if is_rtl { gx } else { 0.0 })
+  let pb_inset_t = bdr.top
+  let client_w = if width - bdr.horizontal() - gx > 0.0 {
+    width - bdr.horizontal() - gx
   } else {
     0.0
   }
-  let client_h = if height - style.border.vertical() - gy > 0.0 {
-    height - style.border.vertical() - gy
+  let client_h = if height - bdr.vertical() - gy > 0.0 {
+    height - bdr.vertical() - gy
   } else {
     0.0
   }
@@ -410,7 +417,7 @@ pub fn compute_grid_layout_with_measure(
     parent_height: client_h,
     reversed_x: is_rtl,
     reversed_y: false,
-    padding: style.padding,
+    padding: pad,
   }
   let mut ov_rect = OverflowRect::zero()
   for item in items {
@@ -489,11 +496,17 @@ pub fn compute_grid_layout_with_measure(
       if oof_list.is_empty() {
         oof_list = []
       }
+      let cs_margin = resolve_style_margin(
+        cs,
+        Some(content_w),
+        tree.calc_resolver,
+      )
       oof_list.push({
         node: child,
         position: cs.position,
-        static_x: cbi_l + cs.margin.left,
-        static_y: cbi_t + cs.margin.top,
+        static_x: cbi_l +
+        (if cs.margin_auto.left { 0.0 } else { cs_margin.left }),
+        static_y: cbi_t + (if cs.margin_auto.top { 0.0 } else { cs_margin.top }),
         static_x_pos: AxisStaticPosition::new(
           area_start=cbi_l,
           area_end=width - cbi_r,

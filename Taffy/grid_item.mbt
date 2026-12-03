@@ -170,16 +170,19 @@ fn grid_item_area_estimate(
 ///|
 fn grid_item_margins_sum(
   style : LayoutStyle,
+  cb_width : Double?,
+  calc : ((Int32, Double) -> Double)?,
   baseline_shim : Double,
   is_inline : Bool,
 ) -> Double {
+  let m = resolve_style_margin(style, cb_width, calc)
   if is_inline {
-    let ml = if style.margin_auto.left { 0.0 } else { style.margin.left }
-    let mr = if style.margin_auto.right { 0.0 } else { style.margin.right }
+    let ml = if style.margin_auto.left { 0.0 } else { m.left }
+    let mr = if style.margin_auto.right { 0.0 } else { m.right }
     ml + mr
   } else {
-    let mt = if style.margin_auto.top { 0.0 } else { style.margin.top }
-    let mb = if style.margin_auto.bottom { 0.0 } else { style.margin.bottom }
+    let mt = if style.margin_auto.top { 0.0 } else { m.top }
+    let mb = if style.margin_auto.bottom { 0.0 } else { m.bottom }
     mt + mb + baseline_shim
   }
 }
@@ -202,8 +205,16 @@ fn grid_item_measure_contribution(
   let (area_w, area_h) = grid_item_area_estimate(
     item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
   )
-  let (pb_w, pb_h) = style_padding_border_axes(style)
-  let (adj_w, adj_h) = style_box_sizing_adjustment(style)
+  let (pb_w, pb_h) = resolve_padding_border_axes(
+    style,
+    area_w,
+    tree.calc_resolver,
+  )
+  let (adj_w, adj_h) = resolve_box_sizing_adjustment(
+    style,
+    area_w,
+    tree.calc_resolver,
+  )
   fn add_opt(v : Double?, d : Double) -> Double? {
     match v {
       Some(x) => Some(x + d)
@@ -243,6 +254,8 @@ fn grid_item_measure_contribution(
   let known_h = flex_clamp_size(sh, min_h, max_h)
   let other_margin_sum = grid_item_margins_sum(
     style,
+    area_w,
+    tree.calc_resolver,
     item.baseline_shim,
     !is_inline,
   )
@@ -306,7 +319,14 @@ fn grid_item_measure_contribution(
       }
     }
   }
-  border_box + grid_item_margins_sum(style, item.baseline_shim, is_inline)
+  border_box +
+  grid_item_margins_sum(
+    style,
+    area_w,
+    tree.calc_resolver,
+    item.baseline_shim,
+    is_inline,
+  )
 }
 
 ///|
@@ -403,8 +423,16 @@ fn grid_item_minimum_contrib(
   let (area_w, area_h) = grid_item_area_estimate(
     item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
   )
-  let (pb_w, pb_h) = style_padding_border_axes(style)
-  let (adj_w, adj_h) = style_box_sizing_adjustment(style)
+  let (pb_w, pb_h) = resolve_padding_border_axes(
+    style,
+    area_w,
+    tree.calc_resolver,
+  )
+  let (adj_w, adj_h) = resolve_box_sizing_adjustment(
+    style,
+    area_w,
+    tree.calc_resolver,
+  )
   let pb_axis = if is_inline { pb_w } else { pb_h }
   let adj_axis = if is_inline { adj_w } else { adj_h }
   let area_axis = if is_inline { area_w } else { area_h }
@@ -412,7 +440,13 @@ fn grid_item_minimum_contrib(
   let size_dim = if is_inline { style.width } else { style.height }
   let max_dim = if is_inline { style.max_width } else { style.max_height }
   let ov_axis = if is_inline { style.overflow_x } else { style.overflow_y }
-  let margin_sum = grid_item_margins_sum(style, item.baseline_shim, is_inline)
+  let margin_sum = grid_item_margins_sum(
+    style,
+    area_w,
+    tree.calc_resolver,
+    item.baseline_shim,
+    is_inline,
+  )
   // Explicit definite min-size wins directly (plus box-sizing adjustment, floored by pb).
   let resolved_min = match flex_resolve_dimension(min_dim, area_axis) {
     Some(v) => Some(v + adj_axis)
@@ -428,7 +462,7 @@ fn grid_item_minimum_contrib(
   }
   let size_is_definite = match size_dim {
     Length(_) => true
-    Percent(_) => area_axis is Some(_)
+    Percent(_) | Calc(_) => area_axis is Some(_)
     _ => false
   }
   let contrib = if size_is_definite {

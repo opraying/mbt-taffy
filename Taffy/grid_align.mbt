@@ -506,10 +506,11 @@ fn grid_align_and_position_item_full(
   } else {
     None
   }
+  let bdr = resolve_style_border(style, Some(area_w), tree.calc_resolver)
   let child_cw = if child_out.content_width > 0.0 {
     child_out.content_width
   } else {
-    let cw0 = final_w - style.border.horizontal()
+    let cw0 = final_w - bdr.horizontal()
     if cw0 > 0.0 {
       cw0
     } else {
@@ -519,7 +520,7 @@ fn grid_align_and_position_item_full(
   let child_ch = if child_out.content_height > 0.0 {
     child_out.content_height
   } else {
-    let ch0 = final_h - style.border.vertical()
+    let ch0 = final_h - bdr.vertical()
     if ch0 > 0.0 {
       ch0
     } else {
@@ -548,7 +549,7 @@ fn grid_align_and_position_item_full(
       right: child_out.overflow_right,
       bottom: child_out.overflow_bottom,
     },
-    style.border,
+    bdr,
     style.overflow_x,
     style.overflow_y,
     overflow_container,

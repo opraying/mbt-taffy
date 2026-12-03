@@ -539,3 +539,200 @@ test "grid_clamp_track_sizes enforces minmax floor and ceil" {
   let clamped_hi = @Taffy.grid_clamp_track_sizes(tracks, [90.0], Some(200.0))
   assert_eq(clamped_hi[0], 70.0)
 }
+
+///|
+test "grid track sizing resolves percent and calc padding_dim, border_dim, and margin_dim" {
+  let tree = @Taffy.LayoutTree::new()
+  // calc(1) = 10% + 5px, calc(2) = 5% + 2px
+  tree.set_calc_resolver(
+    Some(fn(id, basis) {
+      if id == 1 {
+        0.1 * basis + 5.0
+      } else if id == 2 {
+        0.05 * basis + 2.0
+      } else {
+        0.0
+      }
+    }),
+  )
+  // Item in 200px column, auto row:
+  // content-box height=20 + padding_dim top/bottom=10% (20+20) + border_dim top/bottom=calc(2) (12+12) = 84px box
+  // margin_dim top/bottom=calc(1) (25+25=50) -> auto row track must be 134px!
+  let item = tree.new_leaf({
+    ..@Taffy.LayoutStyle::css_default(),
+    box_sizing: @Taffy.ContentBox,
+    width: @Taffy.Dimension::length(60.0),
+    height: @Taffy.Dimension::length(20.0),
+    padding_dim: Some({
+      top: @Taffy.Dimension::percent(0.1),
+      right: @Taffy.Dimension::length(0.0),
+      bottom: @Taffy.Dimension::percent(0.1),
+      left: @Taffy.Dimension::length(0.0),
+    }),
+    border_dim: Some({
+      top: @Taffy.Dimension::calc(2),
+      right: @Taffy.Dimension::length(0.0),
+      bottom: @Taffy.Dimension::calc(2),
+      left: @Taffy.Dimension::length(0.0),
+    }),
+    margin_dim: Some({
+      top: @Taffy.Dimension::calc(1),
+      right: @Taffy.Dimension::length(0.0),
+      bottom: @Taffy.Dimension::calc(1),
+      left: @Taffy.Dimension::length(0.0),
+    }),
+  })
+  let root = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::css_default(),
+      display: @Taffy.Grid,
+      width: @Taffy.Dimension::length(200.0),
+      grid_template_columns: [@Taffy.GridTrackSize::length(200.0)],
+      grid_template_rows: [@Taffy.GridTrackSize::auto()],
+    },
+    [item],
+  )
+  let out = @Taffy.compute_grid_layout(
+    tree,
+    root,
+    @Taffy.LayoutInput::perform_layout(
+      @Taffy.SizeSpace::definite(width=800.0, height=600.0),
+    ),
+  )
+  let li = tree.unrounded_layout(item)
+  assert_eq(li.height, 84.0)
+  assert_eq(li.y, 25.0)
+  assert_eq(out.height, 134.0)
+}
+
+///|
+test "grid baseline shimming and OOF static position resolve percent and calc margin_dim" {
+  let tree = @Taffy.LayoutTree::new()
+  // calc(1) = 10% + 10px
+  tree.set_calc_resolver(Some(fn(_id, basis) { 0.1 * basis + 10.0 }))
+  // Two baseline items in a 200px grid (two 100px columns):
+  // item A: height=20, margin-top=calc(1) against inner_w=200 -> 30px -> baseline+mt = 50px
+  // item B: height=20, margin-top=0 -> shim = 30px, row height = 50px
+  let a = tree.new_leaf({
+    ..@Taffy.LayoutStyle::css_default(),
+    height: @Taffy.Dimension::length(20.0),
+    align_self: Some(@Taffy.Baseline),
+    margin_dim: Some({
+      top: @Taffy.Dimension::calc(1),
+      right: @Taffy.Dimension::length(0.0),
+      bottom: @Taffy.Dimension::length(0.0),
+      left: @Taffy.Dimension::length(0.0),
+    }),
+  })
+  let b = tree.new_leaf({
+    ..@Taffy.LayoutStyle::css_default(),
+    height: @Taffy.Dimension::length(20.0),
+    align_self: Some(@Taffy.Baseline),
+  })
+  // OOF child with margin-left = 10% (20px) and margin-top = calc(1) (30px)
+  let oof = tree.new_leaf({
+    ..@Taffy.LayoutStyle::css_default(),
+    position: @Taffy.Absolute,
+    width: @Taffy.Dimension::length(10.0),
+    height: @Taffy.Dimension::length(10.0),
+    margin_dim: Some({
+      top: @Taffy.Dimension::calc(1),
+      right: @Taffy.Dimension::length(0.0),
+      bottom: @Taffy.Dimension::length(0.0),
+      left: @Taffy.Dimension::percent(0.1),
+    }),
+  })
+  let root = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::css_default(),
+      display: @Taffy.Grid,
+      position: @Taffy.Relative,
+      width: @Taffy.Dimension::length(200.0),
+      grid_template_columns: [
+        @Taffy.GridTrackSize::length(100.0),
+        @Taffy.GridTrackSize::length(100.0),
+      ],
+      grid_template_rows: [@Taffy.GridTrackSize::auto()],
+    },
+    [a, b, oof],
+  )
+  let out = tree.compute_layout_with_measure(
+    root,
+    @Taffy.SizeSpace::definite(width=800.0, height=600.0),
+    @Taffy.default_leaf_measure,
+  )
+  let lb = tree.unrounded_layout(b)
+  let lo = tree.unrounded_layout(oof)
+  assert_eq(lb.y, 30.0)
+  assert_eq(out.height, 50.0)
+  assert_eq(lo.x, 20.0)
+  assert_eq(lo.y, 30.0)
+}
+
+///|
+test "grid minmax(auto, calc(...)) clamps intrinsic track growth limit" {
+  let tree = @Taffy.LayoutTree::new()
+  // calc(1) = 50% - 10px
+  tree.set_calc_resolver(Some(fn(_id, basis) { 0.5 * basis - 10.0 }))
+  // Indefinite-width grid under MaxContent pass-2: item has min-content=120px, min_width=0.
+  // Pass 1 resolves container inner_w = 120px; pass 2 evaluates minmax(auto, calc(50%-10px)) = 50px!
+  let item = tree.new_leaf({
+    ..@Taffy.LayoutStyle::css_default(),
+    min_width: @Taffy.Dimension::length(0.0),
+    height: @Taffy.Dimension::length(20.0),
+  })
+  let root = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::css_default(),
+      display: @Taffy.Grid,
+      grid_template_columns: [
+        @Taffy.GridTrackSize::minmax(
+          @Taffy.Dimension::auto(),
+          @Taffy.Dimension::calc(1),
+        ),
+      ],
+      grid_template_rows: [@Taffy.GridTrackSize::length(20.0)],
+    },
+    [item],
+  )
+  ignore(
+    @Taffy.compute_grid_layout_with_measure(
+      tree,
+      root,
+      @Taffy.LayoutInput::perform_layout({
+        width: @Taffy.AvailableSpace::MaxContent,
+        height: @Taffy.AvailableSpace::Definite(200.0),
+      }),
+      fn(_inp, _id, _ctx, _st) {
+        @Taffy.LayoutOutput::new(width=120.0, height=20.0)
+      },
+    ),
+  )
+  let li = tree.unrounded_layout(item)
+  assert_eq(li.width, 50.0)
+}
+
+///|
+test "layout_style_is_unstyled matches all writing directions and modes without mutating defaults" {
+  let base = @Taffy.LayoutStyle::unstyled_layout()
+  assert_true(@Taffy.layout_style_is_unstyled(base))
+  assert_true(
+    @Taffy.layout_style_is_unstyled({ ..base, writing_direction: @Taffy.Rtl, }),
+  )
+  assert_true(
+    @Taffy.layout_style_is_unstyled({
+      ..base,
+      writing_direction: @Taffy.Rtl,
+      writing_mode: @Taffy.VerticalRl,
+    }),
+  )
+  assert_true(
+    @Taffy.layout_style_is_unstyled({ ..base, writing_mode: @Taffy.VerticalLr, }),
+  )
+  assert_false(
+    @Taffy.layout_style_is_unstyled(@Taffy.LayoutStyle::css_default()),
+  )
+  assert_false(
+    @Taffy.layout_style_is_unstyled(base.with_size(width=10.0, height=10.0)),
+  )
+}

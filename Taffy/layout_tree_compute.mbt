@@ -247,6 +247,9 @@ pub fn LayoutTree::compute_child_layout(
   }
   let prev_calc = active_calc_resolver.val
   active_calc_resolver.val = self.calc_resolver
+  defer {
+    active_calc_resolver.val = prev_calc
+  }
   let style = self.require(node).style
   let has_children = self.require(node).children.length() > 0
   let mut eff_inputs = inputs
@@ -321,7 +324,6 @@ pub fn LayoutTree::compute_child_layout(
   } else {
     output
   }
-  active_calc_resolver.val = prev_calc
   self.cache_store(node, inputs, output)
   if inputs.run_mode == PerformLayout {
     self.require(node).last = Some((inputs, output))

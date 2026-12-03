@@ -396,7 +396,8 @@ fn grid_resolve_item_baselines(
           None => out.height
         }
         item.baseline = Some(bl)
-        let mt = if st.margin_auto.top { 0.0 } else { st.margin.top }
+        let m = resolve_style_margin(st, inner_w, tree.calc_resolver)
+        let mt = if st.margin_auto.top { 0.0 } else { m.top }
         let mbl = bl + mt
         if mbl > max_bl {
           max_bl = mbl
@@ -410,7 +411,8 @@ fn grid_resolve_item_baselines(
           Some(b) => b
           None => 0.0
         }
-        let mt = if st.margin_auto.top { 0.0 } else { st.margin.top }
+        let m = resolve_style_margin(st, inner_w, tree.calc_resolver)
+        let mt = if st.margin_auto.top { 0.0 } else { m.top }
         item.baseline_shim = max_bl - (bl + mt)
       }
     }

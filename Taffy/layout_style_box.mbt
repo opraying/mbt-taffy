@@ -654,52 +654,49 @@ pub fn LayoutStyle::with_flex_direction(
 }
 
 ///|
+let unstyled_ltr_vrl : LayoutStyle = {
+  ..default_layout_style_singleton,
+  writing_mode: VerticalRl,
+}
+
+///|
+let unstyled_ltr_vlr : LayoutStyle = {
+  ..default_layout_style_singleton,
+  writing_mode: VerticalLr,
+}
+
+///|
+let unstyled_rtl_htb : LayoutStyle = {
+  ..default_layout_style_singleton,
+  writing_direction: Rtl,
+}
+
+///|
+let unstyled_rtl_vrl : LayoutStyle = {
+  ..default_layout_style_singleton,
+  writing_direction: Rtl,
+  writing_mode: VerticalRl,
+}
+
+///|
+let unstyled_rtl_vlr : LayoutStyle = {
+  ..default_layout_style_singleton,
+  writing_direction: Rtl,
+  writing_mode: VerticalLr,
+}
+
+///|
 /// Whether `style` matches RN unstyled defaults in either writing direction.
 pub fn layout_style_is_unstyled(style : LayoutStyle) -> Bool {
-  let base = LayoutStyle::unstyled_layout()
-  let plain = base.clone_with(
-    base.display,
-    base.flex_direction,
-    base.flex_wrap,
-    style.writing_direction,
-    style.writing_mode,
-    base.flex_grow,
-    base.flex_shrink,
-    base.flex_basis,
-    base.width,
-    base.height,
-    base.min_width,
-    base.min_height,
-    base.max_width,
-    base.max_height,
-    base.padding,
-    base.margin,
-    base.gap,
-    base.align_items,
-    base.align_content,
-    base.align_self,
-    base.css_float,
-    base.clear,
-    base.grid_template_columns,
-    base.grid_template_rows,
-    base.position,
-    base.inset,
-    base.z_index,
-    base.opacity,
-    base.has_transform,
-    base.has_filter,
-    base.overflow_x,
-    base.overflow_y,
-    base.aspect_ratio,
-    base.intrinsic_width,
-    base.intrinsic_height,
-    base.margin_auto,
-    base.scroll_padding,
-    base.scroll_margin,
-    base.border_collapse,
-    base.border,
-  )
-  style == plain
+  let plain = match (style.writing_direction, style.writing_mode) {
+    (Ltr, HorizontalTb) => default_layout_style_singleton
+    (Ltr, VerticalRl) => unstyled_ltr_vrl
+    (Ltr, VerticalLr) => unstyled_ltr_vlr
+    (Rtl, HorizontalTb) => unstyled_rtl_htb
+    (Rtl, VerticalRl) => unstyled_rtl_vrl
+    (Rtl, VerticalLr) => unstyled_rtl_vlr
+  }
+  physical_equal(style, plain) || style == plain
 }
 
 ///|
