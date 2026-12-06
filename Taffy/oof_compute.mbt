@@ -275,12 +275,23 @@ pub fn compute_oof_layout_full(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
   if output.oof_candidates.is_empty() {
-    if !tree.require(node).hoisted.is_empty() {
+    if tree.has_hoisted(node) {
       tree.set_hoisted(node, [])
     }
     return output
   }
-  let style = tree.require(node).style
+  compute_oof_layout_with_style(tree, node, tree.style(node), output, measure)
+}
+
+///|
+#inline(never)
+fn compute_oof_layout_with_style(
+  tree : LayoutTree,
+  node : NodeId,
+  style : LayoutStyle,
+  output : LayoutOutput,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> LayoutOutput {
   let is_root = match tree.parent(node) {
     None => true
     Some(_) => false
@@ -317,7 +328,7 @@ pub fn compute_oof_layout_full(
     if containing_block_claims_accepts(claims, cand.position) {
       any_claimed = true
       hoisted.push(cand.node)
-      let cs = tree.require(cand.node).style
+      let cs = tree.style(cand.node)
       let inset = cs.inset
       let mut cb_w = area_w
       let mut cb_h = area_h

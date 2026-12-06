@@ -41,6 +41,74 @@ pub fn flex_determine_available_space(
 }
 
 ///|
+#inline(never)
+fn flex_item_from_style(
+  child : NodeId,
+  order : UInt32,
+  style : LayoutStyle,
+  constants : FlexAlgoConstants,
+  percent_w : Double?,
+  calc_resolver : ((Int32, Double) -> Double)?,
+) -> FlexItem? {
+  if style.display == DisplayNone || style.position.is_out_of_flow() {
+    // Out of flow: placed by the containing block (`oof` candidates).
+    return None
+  }
+  let align = match style.align_self {
+    Some(a) => flex_resolve_normal_alignment(a)
+    None => constants.align_items
+  }
+  let item = FlexItem::new(child, order~)
+  item.flex_grow = style.flex_grow
+  item.flex_shrink = style.flex_shrink
+  item.align_self = align
+  item.overflow_main = if constants.is_row {
+    style.overflow_x
+  } else {
+    style.overflow_y
+  }
+  let cm = resolve_style_margin(style, percent_w, calc_resolver)
+  item.margin_main_start = if constants.is_row { cm.left } else { cm.top }
+  item.margin_main_end = if constants.is_row { cm.right } else { cm.bottom }
+  item.margin_cross_start = if constants.is_row { cm.top } else { cm.left }
+  item.margin_cross_end = if constants.is_row { cm.bottom } else { cm.right }
+  item.margin_main_start_auto = if constants.is_row {
+    style.margin_auto.left
+  } else {
+    style.margin_auto.top
+  }
+  item.margin_main_end_auto = if constants.is_row {
+    style.margin_auto.right
+  } else {
+    style.margin_auto.bottom
+  }
+  item.margin_cross_start_auto = if constants.is_row {
+    style.margin_auto.top
+  } else {
+    style.margin_auto.left
+  }
+  item.margin_cross_end_auto = if constants.is_row {
+    style.margin_auto.bottom
+  } else {
+    style.margin_auto.right
+  }
+  // Auto margins contribute 0 until free-space distribute.
+  if item.margin_main_start_auto {
+    item.margin_main_start = 0.0
+  }
+  if item.margin_main_end_auto {
+    item.margin_main_end = 0.0
+  }
+  if item.margin_cross_start_auto {
+    item.margin_cross_start = 0.0
+  }
+  if item.margin_cross_end_auto {
+    item.margin_cross_end = 0.0
+  }
+  Some(item)
+}
+
+///|
 /// Generate in-flow flex items (`generate_anonymous_flex_items`).
 pub fn flex_generate_anonymous_items(
   tree : LayoutTree,
@@ -63,64 +131,21 @@ pub fn flex_generate_anonymous_items(
     None
   }
   for child in children {
-    let style = tree.require(child).style
-    if style.display == DisplayNone || style.position.is_out_of_flow() {
-      // Out of flow: placed by the containing block (`oof` candidates).
-      continue
+    match
+      flex_item_from_style(
+        child,
+        order,
+        tree.style(child),
+        constants,
+        percent_w,
+        tree.calc_resolver,
+      ) {
+      Some(item) => {
+        items.push(item)
+        order = order + 1U
+      }
+      None => ()
     }
-    let align = match style.align_self {
-      Some(a) => flex_resolve_normal_alignment(a)
-      None => constants.align_items
-    }
-    let item = FlexItem::new(child, order~)
-    item.flex_grow = style.flex_grow
-    item.flex_shrink = style.flex_shrink
-    item.align_self = align
-    item.overflow_main = if constants.is_row {
-      style.overflow_x
-    } else {
-      style.overflow_y
-    }
-    let cm = resolve_style_margin(style, percent_w, tree.calc_resolver)
-    item.margin_main_start = if constants.is_row { cm.left } else { cm.top }
-    item.margin_main_end = if constants.is_row { cm.right } else { cm.bottom }
-    item.margin_cross_start = if constants.is_row { cm.top } else { cm.left }
-    item.margin_cross_end = if constants.is_row { cm.bottom } else { cm.right }
-    item.margin_main_start_auto = if constants.is_row {
-      style.margin_auto.left
-    } else {
-      style.margin_auto.top
-    }
-    item.margin_main_end_auto = if constants.is_row {
-      style.margin_auto.right
-    } else {
-      style.margin_auto.bottom
-    }
-    item.margin_cross_start_auto = if constants.is_row {
-      style.margin_auto.top
-    } else {
-      style.margin_auto.left
-    }
-    item.margin_cross_end_auto = if constants.is_row {
-      style.margin_auto.bottom
-    } else {
-      style.margin_auto.right
-    }
-    // Auto margins contribute 0 until free-space distribute.
-    if item.margin_main_start_auto {
-      item.margin_main_start = 0.0
-    }
-    if item.margin_main_end_auto {
-      item.margin_main_end = 0.0
-    }
-    if item.margin_cross_start_auto {
-      item.margin_cross_start = 0.0
-    }
-    if item.margin_cross_end_auto {
-      item.margin_cross_end = 0.0
-    }
-    items.push(item)
-    order = order + 1U
   }
   items
 }
@@ -255,7 +280,7 @@ fn flex_place_items_full(
       } else {
         (x0, y0)
       }
-      let item_style = tree.require(item.node).style
+      let item_style = tree.style(item.node)
       let cb_w = if constants.is_row {
         Some(constants.inner_main)
       } else {
@@ -422,7 +447,7 @@ fn flex_collect_oof_candidates(
 ) -> Array[OofCandidate] {
   let mut has_direct_oof = false
   for child in tree.children(node) {
-    let cs = tree.require(child).style
+    let cs = tree.style(child)
     if cs.display != DisplayNone && cs.position.is_out_of_flow() {
       has_direct_oof = true
       break
@@ -469,7 +494,7 @@ fn flex_collect_oof_candidates(
     oof.push(c)
   }
   for child in tree.children(node) {
-    let cs = tree.require(child).style
+    let cs = tree.style(child)
     if cs.display != DisplayNone && cs.position.is_out_of_flow() {
       let a_self = flex_resolve_normal_alignment(
         match cs.align_self {

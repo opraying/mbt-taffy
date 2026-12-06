@@ -216,7 +216,7 @@ pub impl Show for StickyGroup with fn output(self, logger) {
 
 ///|
 fn sticky_host_id(tree : LayoutTree, node : NodeId, fallback : Int32) -> Int32 {
-  match tree.require(node).tag {
+  match tree.get_tag(node) {
     Some(t) => t.reinterpret_as_int()
     None => fallback
   }

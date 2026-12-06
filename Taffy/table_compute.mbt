@@ -11,7 +11,7 @@ pub fn compute_table_layout(
   inputs : LayoutInput,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
-  let style = tree.require(node).style
+  let style = tree.style(node)
   let parent_w = flex_available_definite(inputs.available.width)
   let parent_h = flex_available_definite(inputs.available.height)
   let (styled_w, styled_h) = style_sized_axes(style, parent_w, parent_h)
@@ -628,7 +628,7 @@ pub fn compute_table_row_layout(
   inputs : LayoutInput,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
-  let style = tree.require(node).style
+  let style = tree.style(node)
   let parent_w = flex_available_definite(inputs.available.width)
   let parent_h = flex_available_definite(inputs.available.height)
   let (styled_w, styled_h) = style_sized_axes(style, parent_w, parent_h)

@@ -137,6 +137,55 @@ pub fn flex_sum_line_cross(
 }
 
 ///|
+#inline(never)
+fn flex_apply_used_cross_style(
+  item : FlexItem,
+  style : LayoutStyle,
+  line : FlexLine,
+  constants : FlexAlgoConstants,
+) -> Unit {
+  let cross_dim = if constants.is_row { style.height } else { style.width }
+  let should_stretch = match cross_dim {
+    Stretch => true
+    Auto => item.align_self == Stretch
+    _ => false
+  }
+  if should_stretch {
+    let stretched = line.cross_size -
+      item.margin_cross_start -
+      item.margin_cross_end
+    let basis = if constants.has_definite_cross {
+      Some(constants.inner_cross)
+    } else {
+      None
+    }
+    let (adj_w, adj_h) = style_box_sizing_adjustment(style)
+    let adj_cross = if constants.is_row { adj_h } else { adj_w }
+    let (pb_w, pb_h) = style_padding_border_axes(style)
+    let pb_cross = if constants.is_row { pb_h } else { pb_w }
+    let (min_dim, max_dim) = if constants.is_row {
+      (style.min_height, style.max_height)
+    } else {
+      (style.min_width, style.max_width)
+    }
+    let min_c = match flex_resolve_dimension(min_dim, basis) {
+      Some(v) => Some(v + adj_cross)
+      None => None
+    }
+    let max_c = match flex_resolve_dimension(max_dim, basis) {
+      Some(v) => Some(v + adj_cross)
+      None => None
+    }
+    let clamped = flex_clamp_size(
+      Some(if stretched < 0.0 { 0.0 } else { stretched }),
+      min_c,
+      max_c,
+    ).unwrap()
+    item.target_cross = if clamped < pb_cross { pb_cross } else { clamped }
+  }
+}
+
+///|
 /// `flex_determine_used_cross` layout helper (CSS Flexbox §9.4 step 11: stretch auto/stretch cross items
 /// without cross auto margins, honouring cross min/max & box-sizing).
 pub fn flex_determine_used_cross(
@@ -152,46 +201,7 @@ pub fn flex_determine_used_cross(
       if item.margin_cross_start_auto || item.margin_cross_end_auto {
         continue
       }
-      let style = tree.require(item.node).style
-      let cross_dim = if constants.is_row { style.height } else { style.width }
-      let should_stretch = match cross_dim {
-        Stretch => true
-        Auto => item.align_self == Stretch
-        _ => false
-      }
-      if should_stretch {
-        let stretched = line.cross_size -
-          item.margin_cross_start -
-          item.margin_cross_end
-        let basis = if constants.has_definite_cross {
-          Some(constants.inner_cross)
-        } else {
-          None
-        }
-        let (adj_w, adj_h) = style_box_sizing_adjustment(style)
-        let adj_cross = if constants.is_row { adj_h } else { adj_w }
-        let (pb_w, pb_h) = style_padding_border_axes(style)
-        let pb_cross = if constants.is_row { pb_h } else { pb_w }
-        let (min_dim, max_dim) = if constants.is_row {
-          (style.min_height, style.max_height)
-        } else {
-          (style.min_width, style.max_width)
-        }
-        let min_c = match flex_resolve_dimension(min_dim, basis) {
-          Some(v) => Some(v + adj_cross)
-          None => None
-        }
-        let max_c = match flex_resolve_dimension(max_dim, basis) {
-          Some(v) => Some(v + adj_cross)
-          None => None
-        }
-        let clamped = flex_clamp_size(
-          Some(if stretched < 0.0 { 0.0 } else { stretched }),
-          min_c,
-          max_c,
-        ).unwrap()
-        item.target_cross = if clamped < pb_cross { pb_cross } else { clamped }
-      }
+      flex_apply_used_cross_style(item, tree.style(item.node), line, constants)
     }
   }
 }

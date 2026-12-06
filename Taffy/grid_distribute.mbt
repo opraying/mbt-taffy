@@ -344,6 +344,21 @@ fn grid_find_size_of_fr(
 }
 
 ///|
+#inline(never)
+fn grid_item_margin_top(
+  st : LayoutStyle,
+  inner_w : Double?,
+  calc_resolver : ((Int32, Double) -> Double)?,
+) -> Double {
+  let m = resolve_style_margin(st, inner_w, calc_resolver)
+  if st.margin_auto.top {
+    0.0
+  } else {
+    m.top
+  }
+}
+
+///|
 /// CSS Grid §11.5.1 Shim baseline-aligned items in rows with >= 2 baseline participants.
 fn grid_resolve_item_baselines(
   tree : LayoutTree,
@@ -355,7 +370,7 @@ fn grid_resolve_item_baselines(
   // Group items by `row_start`.
   let row_ids : Array[Int32] = []
   for item in items {
-    let st = tree.require(item.node).style
+    let st = tree.style(item.node)
     if item.participates_in_baseline(st) {
       let mut seen = false
       for r in row_ids {
@@ -372,7 +387,7 @@ fn grid_resolve_item_baselines(
   for row_id in row_ids {
     let mut count = 0
     for item in items {
-      let st = tree.require(item.node).style
+      let st = tree.style(item.node)
       if item.row_start == row_id && item.participates_in_baseline(st) {
         count = count + 1
       }
@@ -382,7 +397,7 @@ fn grid_resolve_item_baselines(
     }
     let mut max_bl = 0.0
     for item in items {
-      let st = tree.require(item.node).style
+      let st = tree.style(item.node)
       if item.row_start == row_id && item.participates_in_baseline(st) {
         let out = tree.compute_child_layout(
           item.node,
@@ -396,8 +411,7 @@ fn grid_resolve_item_baselines(
           None => out.height
         }
         item.baseline = Some(bl)
-        let m = resolve_style_margin(st, inner_w, tree.calc_resolver)
-        let mt = if st.margin_auto.top { 0.0 } else { m.top }
+        let mt = grid_item_margin_top(st, inner_w, tree.calc_resolver)
         let mbl = bl + mt
         if mbl > max_bl {
           max_bl = mbl
@@ -405,14 +419,13 @@ fn grid_resolve_item_baselines(
       }
     }
     for item in items {
-      let st = tree.require(item.node).style
+      let st = tree.style(item.node)
       if item.row_start == row_id && item.participates_in_baseline(st) {
         let bl = match item.baseline {
           Some(b) => b
           None => 0.0
         }
-        let m = resolve_style_margin(st, inner_w, tree.calc_resolver)
-        let mt = if st.margin_auto.top { 0.0 } else { m.top }
+        let mt = grid_item_margin_top(st, inner_w, tree.calc_resolver)
         item.baseline_shim = max_bl - (bl + mt)
       }
     }

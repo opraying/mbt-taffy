@@ -43,7 +43,7 @@ pub fn LayoutTree::in_tree(
     if key == root {
       return true
     }
-    match self.require(key).parent {
+    match self.parent(key) {
       None => return false
       Some(parent) => key = parent
     }
@@ -113,8 +113,12 @@ pub fn LayoutTree::compute_layout_then_measure(
 
 ///|
 /// Stored overflow extent for `node` (`None` = no outside coverage / clips).
+#inline(never)
 pub fn LayoutTree::overflow(self : LayoutTree, node : NodeId) -> Rect? {
-  self.require(node).overflow
+  match self.nodes[node.key()] {
+    Some(n) => n.overflow
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|

@@ -138,10 +138,119 @@ fn LayoutTree::insert_node(self : LayoutTree, node : LayoutNode) -> NodeId {
 }
 
 ///|
+#inline(never)
+fn dangling_node_msg(node : NodeId) -> String {
+  "LayoutTree: dangling NodeId \{node.key()}"
+}
+
+///|
 fn LayoutTree::require(self : LayoutTree, node : NodeId) -> LayoutNode {
   match self.nodes[node.key()] {
     Some(n) => n
-    None => abort("LayoutTree: dangling NodeId \{node.key()}")
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+#inline(never)
+fn LayoutTree::set_parent(
+  self : LayoutTree,
+  node : NodeId,
+  parent : NodeId?,
+) -> Unit {
+  match self.nodes[node.key()] {
+    Some(n) => n.parent = parent
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+#inline(never)
+fn LayoutTree::set_last(
+  self : LayoutTree,
+  node : NodeId,
+  last : (LayoutInput, LayoutOutput)?,
+) -> Unit {
+  match self.nodes[node.key()] {
+    Some(n) => n.last = last
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+#inline(never)
+fn LayoutTree::get_last(
+  self : LayoutTree,
+  node : NodeId,
+) -> (LayoutInput, LayoutOutput)? {
+  match self.nodes[node.key()] {
+    Some(n) => n.last
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+#inline(never)
+fn LayoutTree::has_hoisted(self : LayoutTree, node : NodeId) -> Bool {
+  match self.nodes[node.key()] {
+    Some(n) => !n.hoisted.is_empty()
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+#inline(never)
+fn LayoutTree::get_tag(self : LayoutTree, node : NodeId) -> UInt32? {
+  match self.nodes[node.key()] {
+    Some(n) => n.tag
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+#inline(never)
+fn LayoutTree::set_queued(
+  self : LayoutTree,
+  node : NodeId,
+  queued : Bool,
+) -> Unit {
+  match self.nodes[node.key()] {
+    Some(n) => n.queued = queued
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+#inline(never)
+fn LayoutTree::queue_boundary_if_needed(
+  self : LayoutTree,
+  node : NodeId,
+) -> Unit {
+  match self.nodes[node.key()] {
+    Some(n) =>
+      if !n.queued {
+        n.queued = true
+        self.dirty_boundaries.push(node)
+      }
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+#inline(never)
+fn LayoutTree::clear_hidden_node(self : LayoutTree, node : NodeId) -> Unit {
+  match self.nodes[node.key()] {
+    Some(entry) => {
+      entry.clear_cache()
+      entry.last = None
+      if !entry.hoisted.is_empty() {
+        entry.hoisted = empty_node_id_arr
+      }
+      if !entry.paint_order.is_empty() {
+        entry.paint_order = empty_node_id_arr
+      }
+    }
+    None => abort(dangling_node_msg(node))
   }
 }
 
@@ -171,20 +280,27 @@ pub fn LayoutTree::new_with_children(
   let id = self.insert_node(LayoutNode::new(style, None))
   let arr = children.to_owned()
   for child in arr {
-    self.require(child).parent = Some(id)
+    self.set_parent(child, Some(id))
   }
-  self.require(id).children = arr
+  match self.nodes[id.key()] {
+    Some(n) => n.children = arr
+    None => abort(dangling_node_msg(id))
+  }
   id
 }
 
 ///|
 /// `LayoutTree::set_tag` layout helper.
+#inline(never)
 pub fn LayoutTree::set_tag(
   self : LayoutTree,
   node : NodeId,
   tag : UInt32,
 ) -> Unit {
-  self.require(node).tag = Some(tag)
+  match self.nodes[node.key()] {
+    Some(n) => n.tag = Some(tag)
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
@@ -196,7 +312,7 @@ fn LayoutTree::collect_subtree_ids(
   let stack : Array[NodeId] = [root]
   while stack.pop() is Some(cur) {
     out[cur] = true
-    for k in self.require(cur).children {
+    for k in self.children(cur) {
       stack.push(k)
     }
   }
@@ -214,33 +330,40 @@ fn LayoutTree::purge_hoisted_in_ancestors(
   let mut any_hoisted = false
   let mut scan : NodeId? = Some(start_ancestor)
   while scan is Some(cur) {
-    let anc = self.require(cur)
-    if !anc.hoisted.is_empty() {
+    if self.has_hoisted(cur) {
       any_hoisted = true
       break
     }
-    scan = anc.parent
+    scan = self.parent(cur)
   }
   if !any_hoisted {
     return
   }
-  if detached_roots.length() == 1 &&
-    self.require(detached_roots[0]).children.is_empty() {
+  if detached_roots.length() == 1 && self.children(detached_roots[0]).is_empty() {
     let target = detached_roots[0]
     let mut at : NodeId? = Some(start_ancestor)
     while at is Some(cur) {
-      let anc = self.require(cur)
-      if !anc.hoisted.is_empty() {
-        let before = anc.hoisted.length()
-        anc.hoisted.retain(fn(h) { !(h == target) })
-        if anc.hoisted.length() != before {
-          if anc.hoisted.is_empty() {
-            anc.hoisted = empty_node_id_arr
+      let mut dirty = false
+      let next = match self.nodes[cur.key()] {
+        Some(anc) => {
+          if !anc.hoisted.is_empty() {
+            let before = anc.hoisted.length()
+            anc.hoisted.retain(fn(h) { !(h == target) })
+            if anc.hoisted.length() != before {
+              if anc.hoisted.is_empty() {
+                anc.hoisted = empty_node_id_arr
+              }
+              dirty = true
+            }
           }
-          self.mark_dirty(cur)
+          anc.parent
         }
+        None => abort(dangling_node_msg(cur))
       }
-      at = anc.parent
+      if dirty {
+        self.mark_dirty(cur)
+      }
+      at = next
     }
     return
   }
@@ -250,79 +373,106 @@ fn LayoutTree::purge_hoisted_in_ancestors(
   }
   let mut at : NodeId? = Some(start_ancestor)
   while at is Some(cur) {
-    let anc = self.require(cur)
-    if !anc.hoisted.is_empty() {
-      let before = anc.hoisted.length()
-      anc.hoisted.retain(fn(h) { !detached.contains(h) })
-      if anc.hoisted.length() != before {
-        if anc.hoisted.is_empty() {
-          anc.hoisted = empty_node_id_arr
+    let mut dirty = false
+    let next = match self.nodes[cur.key()] {
+      Some(anc) => {
+        if !anc.hoisted.is_empty() {
+          let before = anc.hoisted.length()
+          anc.hoisted.retain(fn(h) { !detached.contains(h) })
+          if anc.hoisted.length() != before {
+            if anc.hoisted.is_empty() {
+              anc.hoisted = empty_node_id_arr
+            }
+            dirty = true
+          }
         }
-        self.mark_dirty(cur)
+        anc.parent
       }
+      None => abort(dangling_node_msg(cur))
     }
-    at = anc.parent
+    if dirty {
+      self.mark_dirty(cur)
+    }
+    at = next
   }
 }
 
 ///|
 /// Frees `node`, detaching it from its parent; children are left parentless.
 pub fn LayoutTree::remove(self : LayoutTree, node : NodeId) -> Unit {
-  let n = self.require(node)
-  match n.parent {
+  let (parent_opt, queued, children) = match self.nodes[node.key()] {
+    Some(n) => (n.parent, n.queued, n.children)
+    None => abort(dangling_node_msg(node))
+  }
+  match parent_opt {
     Some(parent) => {
-      let p = self.require(parent)
-      if !p.children.is_empty() {
-        p.children.retain(fn(c) { !(c == node) })
-      }
-      if !p.paint_order.is_empty() {
-        p.paint_order.retain(fn(c) { !(c == node) })
-        if p.paint_order.is_empty() {
-          p.paint_order = empty_node_id_arr
+      match self.nodes[parent.key()] {
+        Some(p) => {
+          if !p.children.is_empty() {
+            p.children.retain(fn(c) { !(c == node) })
+          }
+          if !p.paint_order.is_empty() {
+            p.paint_order.retain(fn(c) { !(c == node) })
+            if p.paint_order.is_empty() {
+              p.paint_order = empty_node_id_arr
+            }
+          }
         }
+        None => abort(dangling_node_msg(parent))
       }
       self.purge_hoisted_in_ancestors(parent, [node])
       self.mark_dirty(parent)
     }
     None => ()
   }
-  if n.queued {
+  if queued {
     self.dirty_boundaries.retain(fn(b) { !(b == node) })
   }
-  let children = n.children
   self.nodes[node.key()] = None
   self.free.push(node.key())
   for child in children {
-    self.require(child).parent = None
+    self.set_parent(child, None)
   }
 }
 
 ///|
 /// `LayoutTree::style` layout helper.
+#inline(never)
 pub fn LayoutTree::style(self : LayoutTree, node : NodeId) -> LayoutStyle {
-  self.require(node).style
+  match self.nodes[node.key()] {
+    Some(n) => n.style
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// Mark `node` as a JSX holder: unstyled + one child ⇒ laid out through.
 pub fn LayoutTree::set_holder(self : LayoutTree, node : NodeId) -> Unit {
-  let n = self.require(node)
-  if n.holder {
-    return
+  let parent_opt = match self.nodes[node.key()] {
+    Some(n) => {
+      if n.holder {
+        return
+      }
+      n.holder = true
+      n.unstyled = layout_style_is_unstyled(n.style)
+      n.clear_cache()
+      n.parent
+    }
+    None => abort(dangling_node_msg(node))
   }
-  n.holder = true
-  n.unstyled = layout_style_is_unstyled(n.style)
-  n.clear_cache()
-  match n.parent {
+  match parent_opt {
     Some(parent) => self.mark_dirty(parent)
     None => ()
   }
 }
 
 ///|
+#inline(never)
 fn LayoutTree::through(self : LayoutTree, node : NodeId) -> Bool {
-  let n = self.require(node)
-  n.holder && n.unstyled && n.children.length() == 1
+  match self.nodes[node.key()] {
+    Some(n) => n.holder && n.unstyled && n.children.length() == 1
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
@@ -330,19 +480,19 @@ fn LayoutTree::through(self : LayoutTree, node : NodeId) -> Bool {
 pub fn LayoutTree::laid_out(self : LayoutTree, node : NodeId) -> NodeId {
   let mut at = node
   while self.through(at) {
-    at = self.require(at).children[0]
+    at = self.children(at)[0]
   }
   at
 }
 
 ///|
 fn LayoutTree::layout_parent(self : LayoutTree, node : NodeId) -> NodeId? {
-  match self.require(node).parent {
+  match self.parent(node) {
     None => None
     Some(p0) => {
       let mut parent = p0
       while self.through(parent) {
-        match self.require(parent).parent {
+        match self.parent(parent) {
           None => return None
           Some(p) => parent = p
         }
@@ -359,17 +509,22 @@ pub fn LayoutTree::set_style(
   node : NodeId,
   style : LayoutStyle,
 ) -> Unit {
-  let n = self.require(node)
-  if n.style == style {
-    return
+  let parent_opt = match self.nodes[node.key()] {
+    Some(n) => {
+      if n.style == style {
+        return
+      }
+      if n.holder {
+        n.unstyled = layout_style_is_unstyled(style)
+      }
+      n.style = style
+      n.clear_cache()
+      n.parent
+    }
+    None => abort(dangling_node_msg(node))
   }
   self.mark_stale(node)
-  if n.holder {
-    n.unstyled = layout_style_is_unstyled(style)
-  }
-  n.style = style
-  n.clear_cache()
-  match n.parent {
+  match parent_opt {
     Some(parent) => self.mark_dirty(parent)
     None => ()
   }
@@ -377,24 +532,32 @@ pub fn LayoutTree::set_style(
 
 ///|
 /// `LayoutTree::set_node_context` layout helper.
+#inline(never)
 pub fn LayoutTree::set_node_context(
   self : LayoutTree,
   node : NodeId,
   context : LeafContext?,
 ) -> Unit {
-  self.require(node).context = context
+  match self.nodes[node.key()] {
+    Some(n) => n.context = context
+    None => abort(dangling_node_msg(node))
+  }
   self.mark_dirty(node)
 }
 
 ///|
 /// Updates `node`'s leaf context without invalidating its cache or `measured`
 /// history so `mark_content_dirty` can check `measures_as_before`.
+#inline(never)
 pub fn LayoutTree::update_context_only(
   self : LayoutTree,
   node : NodeId,
   context : LeafContext?,
 ) -> Unit {
-  self.require(node).context = context
+  match self.nodes[node.key()] {
+    Some(n) => n.context = context
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
@@ -430,23 +593,35 @@ pub fn LayoutTree::compute_count(self : LayoutTree) -> Int32 {
 
 ///|
 /// `LayoutTree::get_node_context` layout helper.
+#inline(never)
 pub fn LayoutTree::get_node_context(
   self : LayoutTree,
   node : NodeId,
 ) -> LeafContext? {
-  self.require(node).context
+  match self.nodes[node.key()] {
+    Some(n) => n.context
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::parent` layout helper.
+#inline(never)
 pub fn LayoutTree::parent(self : LayoutTree, node : NodeId) -> NodeId? {
-  self.require(node).parent
+  match self.nodes[node.key()] {
+    Some(n) => n.parent
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::children` layout helper.
+#inline(never)
 pub fn LayoutTree::children(self : LayoutTree, node : NodeId) -> Array[NodeId] {
-  self.require(node).children
+  match self.nodes[node.key()] {
+    Some(n) => n.children
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
@@ -456,7 +631,7 @@ pub fn LayoutTree::add_child(
   parent : NodeId,
   child : NodeId,
 ) -> Unit {
-  let index = self.require(parent).children.length()
+  let index = self.child_count(parent)
   self.insert_child_at_index(parent, index, child)
 }
 
@@ -468,21 +643,24 @@ pub fn LayoutTree::insert_child_at_index(
   index : Int32,
   child : NodeId,
 ) -> Unit {
-  match self.require(child).parent {
+  match self.parent(child) {
     Some(old_parent) => self.remove_child(old_parent, child)
     None => ()
   }
-  self.require(child).parent = Some(parent)
-  let p = self.require(parent)
-  if p.children.is_empty() {
-    p.children = [child]
-  } else {
-    let idx = if index > p.children.length() {
-      p.children.length()
-    } else {
-      index
-    }
-    p.children.insert(idx, child)
+  self.set_parent(child, Some(parent))
+  match self.nodes[parent.key()] {
+    Some(p) =>
+      if p.children.is_empty() {
+        p.children = [child]
+      } else {
+        let idx = if index > p.children.length() {
+          p.children.length()
+        } else {
+          index
+        }
+        p.children.insert(idx, child)
+      }
+    None => abort(dangling_node_msg(parent))
   }
   self.mark_dirty(parent)
   self.mark_stale(child)
@@ -495,18 +673,22 @@ pub fn LayoutTree::remove_child(
   parent : NodeId,
   child : NodeId,
 ) -> Unit {
-  let p = self.require(parent)
-  if !p.children.is_empty() {
-    p.children.retain(fn(c) { !(c == child) })
-  }
-  if !p.paint_order.is_empty() {
-    p.paint_order.retain(fn(c) { !(c == child) })
-    if p.paint_order.is_empty() {
-      p.paint_order = empty_node_id_arr
+  match self.nodes[parent.key()] {
+    Some(p) => {
+      if !p.children.is_empty() {
+        p.children.retain(fn(c) { !(c == child) })
+      }
+      if !p.paint_order.is_empty() {
+        p.paint_order.retain(fn(c) { !(c == child) })
+        if p.paint_order.is_empty() {
+          p.paint_order = empty_node_id_arr
+        }
+      }
     }
+    None => abort(dangling_node_msg(parent))
   }
   self.purge_hoisted_in_ancestors(parent, [child])
-  self.require(child).parent = None
+  self.set_parent(child, None)
   self.mark_dirty(parent)
 }
 
@@ -517,13 +699,16 @@ pub fn LayoutTree::set_children(
   parent : NodeId,
   children : ArrayView[NodeId],
 ) -> Unit {
-  let p = self.require(parent)
-  let old = p.children
+  let old = self.children(parent)
   let arr = children.to_owned()
   if !old.is_empty() {
     if arr.is_empty() {
-      if !p.paint_order.is_empty() {
-        p.paint_order = empty_node_id_arr
+      match self.nodes[parent.key()] {
+        Some(p) =>
+          if !p.paint_order.is_empty() {
+            p.paint_order = empty_node_id_arr
+          }
+        None => abort(dangling_node_msg(parent))
       }
       self.purge_hoisted_in_ancestors(parent, old)
     } else {
@@ -546,41 +731,44 @@ pub fn LayoutTree::set_children(
         }
       }
       if !removed.is_empty() {
-        if !p.paint_order.is_empty() {
-          if removed.length() <= 8 {
-            p.paint_order.retain(fn(id) { !removed.contains(id) })
-          } else {
-            let rem_map : Map[NodeId, Bool] = Map([])
-            for r in removed {
-              rem_map[r] = true
+        match self.nodes[parent.key()] {
+          Some(p) =>
+            if !p.paint_order.is_empty() {
+              if removed.length() <= 8 {
+                p.paint_order.retain(fn(id) { !removed.contains(id) })
+              } else {
+                let rem_map : Map[NodeId, Bool] = Map([])
+                for r in removed {
+                  rem_map[r] = true
+                }
+                p.paint_order.retain(fn(id) { !rem_map.contains(id) })
+              }
+              if p.paint_order.is_empty() {
+                p.paint_order = empty_node_id_arr
+              }
             }
-            p.paint_order.retain(fn(id) { !rem_map.contains(id) })
-          }
-          if p.paint_order.is_empty() {
-            p.paint_order = empty_node_id_arr
-          }
+          None => abort(dangling_node_msg(parent))
         }
         self.purge_hoisted_in_ancestors(parent, removed)
       }
     }
   }
   for c in old {
-    self.require(c).parent = None
+    self.set_parent(c, None)
     self.mark_stale(c)
   }
   for c in arr {
-    match self.require(c).parent {
+    match self.parent(c) {
       Some(old_parent) if old_parent != parent =>
         self.remove_child(old_parent, c)
       _ => ()
     }
-    self.require(c).parent = Some(parent)
+    self.set_parent(c, Some(parent))
     self.mark_stale(c)
   }
-  self.require(parent).children = if arr.is_empty() {
-    empty_node_id_arr
-  } else {
-    arr
+  match self.nodes[parent.key()] {
+    Some(p) => p.children = if arr.is_empty() { empty_node_id_arr } else { arr }
+    None => abort(dangling_node_msg(parent))
   }
   self.mark_dirty(parent)
 }
@@ -594,30 +782,35 @@ pub fn LayoutTree::mark_dirty(self : LayoutTree, node : NodeId) -> Unit {
     match at {
       None => return
       Some(n) => {
-        self.require(n).clear_cache()
+        self.cache_clear(n)
         if self.is_boundary(n) {
-          let entry = self.require(n)
-          if !entry.queued {
-            entry.queued = true
-            self.dirty_boundaries.push(n)
-          }
+          self.queue_boundary_if_needed(n)
           return
         }
-        at = self.require(n).parent
+        at = self.parent(n)
       }
     }
   }
 }
 
 ///|
+#inline(never)
 fn LayoutTree::set_unrounded(
   self : LayoutTree,
   node : NodeId,
   layout : LayoutBox,
 ) -> Unit {
-  let n = self.require(node)
-  if n.unrounded != layout {
-    n.unrounded = layout
+  let changed = match self.nodes[node.key()] {
+    Some(n) =>
+      if n.unrounded != layout {
+        n.unrounded = layout
+        true
+      } else {
+        false
+      }
+    None => abort(dangling_node_msg(node))
+  }
+  if changed {
     self.mark_stale(node)
   }
 }
@@ -629,25 +822,36 @@ pub fn LayoutTree::mark_stale(self : LayoutTree, node : NodeId) -> Unit {
   for ;; {
     match at {
       None => return
-      Some(n) => {
-        let entry = self.require(n)
-        entry.stale = true
-        at = entry.parent
-      }
+      Some(n) =>
+        at = match self.nodes[n.key()] {
+          Some(entry) => {
+            entry.stale = true
+            entry.parent
+          }
+          None => abort(dangling_node_msg(n))
+        }
     }
   }
 }
 
 ///|
 /// `LayoutTree::stale` layout helper.
+#inline(never)
 pub fn LayoutTree::stale(self : LayoutTree, node : NodeId) -> Bool {
-  self.require(node).stale
+  match self.nodes[node.key()] {
+    Some(n) => n.stale
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::emitted` layout helper.
+#inline(never)
 pub fn LayoutTree::emitted(self : LayoutTree, node : NodeId) -> Unit {
-  self.require(node).stale = false
+  match self.nodes[node.key()] {
+    Some(n) => n.stale = false
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
@@ -686,18 +890,22 @@ fn placed_by_insets(style : LayoutStyle) -> Bool {
 /// Relayout boundary check: either a fixed-size non-shrinking flex item or an
 /// `Absolute` box placed by insets.
 fn LayoutTree::is_boundary(self : LayoutTree, node : NodeId) -> Bool {
-  let n = self.require(node)
-  if n.last is None {
-    return false
+  let style = match self.nodes[node.key()] {
+    Some(n) => {
+      if n.last is None {
+        return false
+      }
+      n.style
+    }
+    None => abort(dangling_node_msg(node))
   }
-  let style = n.style
   if style.position == Absolute {
     return style.display != DisplayNone && placed_by_insets(style)
   }
   match self.layout_parent(node) {
     None => false
     Some(parent_id) => {
-      let parent = self.require(parent_id).style
+      let parent = self.style(parent_id)
       let baseline_self = match style.align_self {
         Some(a) => a.is_baseline()
         None => false
@@ -722,13 +930,16 @@ pub fn LayoutTree::measures_as_before(
   node : NodeId,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Bool {
-  let n = self.require(node)
-  match n.measured {
+  let (measured_opt, ctx, style) = match self.nodes[node.key()] {
+    Some(n) => (n.measured, n.context, n.style)
+    None => abort(dangling_node_msg(node))
+  }
+  match measured_opt {
     None => false
     Some(measured) => {
       for pair in measured {
         let (input, output) = pair
-        let again = measure(input, node, n.context, n.style)
+        let again = measure(input, node, ctx, style)
         if again != output {
           return false
         }
@@ -740,42 +951,62 @@ pub fn LayoutTree::measures_as_before(
 
 ///|
 /// `LayoutTree::dirty` layout helper.
+#inline(never)
 pub fn LayoutTree::dirty(self : LayoutTree, node : NodeId) -> Bool {
-  self.require(node).cache.is_empty()
+  match self.nodes[node.key()] {
+    Some(n) => n.cache.is_empty()
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::unrounded_layout` layout helper.
+#inline(never)
 pub fn LayoutTree::unrounded_layout(
   self : LayoutTree,
   node : NodeId,
 ) -> LayoutBox {
-  self.require(node).unrounded
+  match self.nodes[node.key()] {
+    Some(n) => n.unrounded
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::detailed` layout helper.
+#inline(never)
 pub fn LayoutTree::detailed(
   self : LayoutTree,
   node : NodeId,
 ) -> DetailedLayoutInfo {
-  self.require(node).detailed
+  match self.nodes[node.key()] {
+    Some(n) => n.detailed
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::set_detailed` layout helper.
+#inline(never)
 pub fn LayoutTree::set_detailed(
   self : LayoutTree,
   node : NodeId,
   detailed : DetailedLayoutInfo,
 ) -> Unit {
-  self.require(node).detailed = detailed
+  match self.nodes[node.key()] {
+    Some(n) => n.detailed = detailed
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::is_holder` layout helper.
+#inline(never)
 pub fn LayoutTree::is_holder(self : LayoutTree, node : NodeId) -> Bool {
-  self.require(node).holder
+  match self.nodes[node.key()] {
+    Some(n) => n.holder
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
@@ -786,90 +1017,130 @@ pub fn LayoutTree::dirty_boundary_count(self : LayoutTree) -> Int32 {
 
 ///|
 /// `LayoutTree::hoisted` layout helper.
+#inline(never)
 pub fn LayoutTree::hoisted(self : LayoutTree, node : NodeId) -> Array[NodeId] {
-  self.require(node).hoisted
+  match self.nodes[node.key()] {
+    Some(n) => n.hoisted
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::clear_hoisted` layout helper.
+#inline(never)
 pub fn LayoutTree::clear_hoisted(self : LayoutTree, node : NodeId) -> Unit {
-  self.require(node).hoisted = []
+  match self.nodes[node.key()] {
+    Some(n) => n.hoisted = []
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::set_hoisted` layout helper.
+#inline(never)
 pub fn LayoutTree::set_hoisted(
   self : LayoutTree,
   node : NodeId,
   kids : ArrayView[NodeId],
 ) -> Unit {
-  self.require(node).hoisted = kids.to_owned()
+  match self.nodes[node.key()] {
+    Some(n) => n.hoisted = kids.to_owned()
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::sticky_range` layout helper.
+#inline(never)
 pub fn LayoutTree::sticky_range(
   self : LayoutTree,
   node : NodeId,
 ) -> ViewStickyRange? {
-  self.require(node).sticky_range
+  match self.nodes[node.key()] {
+    Some(n) => n.sticky_range
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::set_sticky_range` layout helper.
+#inline(never)
 pub fn LayoutTree::set_sticky_range(
   self : LayoutTree,
   node : NodeId,
   range : ViewStickyRange?,
 ) -> Unit {
-  self.require(node).sticky_range = range
+  match self.nodes[node.key()] {
+    Some(n) => n.sticky_range = range
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
-
-///|
 /// Mark `node` as an explicit sticky scrollport along the vertical or horizontal axis.
+#inline(never)
 pub fn LayoutTree::set_scrollport(
   self : LayoutTree,
   node : NodeId,
   horizontal : Bool,
 ) -> Unit {
-  let n = self.require(node)
-  n.scrollport = Some({ horizontal, })
-  n.flags = { ..n.flags, is_scrollport: true, }
+  match self.nodes[node.key()] {
+    Some(n) => {
+      n.scrollport = Some({ horizontal, })
+      n.flags = { ..n.flags, is_scrollport: true, }
+    }
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// Set consumer-neutral `NodeFlags` on `node` (scrollport & page-walk boundary).
+#inline(never)
 pub fn LayoutTree::set_flags(
   self : LayoutTree,
   node : NodeId,
   flags : NodeFlags,
 ) -> Unit {
-  self.require(node).flags = flags
+  match self.nodes[node.key()] {
+    Some(n) => n.flags = flags
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// Return the `NodeFlags` currently set on `node`.
+#inline(never)
 pub fn LayoutTree::flags(self : LayoutTree, node : NodeId) -> NodeFlags {
-  self.require(node).flags
+  match self.nodes[node.key()] {
+    Some(n) => n.flags
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// Clear any scrollport annotation on `node`.
+#inline(never)
 pub fn LayoutTree::clear_scrollport(self : LayoutTree, node : NodeId) -> Unit {
-  let n = self.require(node)
-  n.scrollport = None
-  n.flags = { ..n.flags, is_scrollport: false, }
+  match self.nodes[node.key()] {
+    Some(n) => {
+      n.scrollport = None
+      n.flags = { ..n.flags, is_scrollport: false, }
+    }
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::scrollport` layout helper.
+#inline(never)
 pub fn LayoutTree::scrollport(
   self : LayoutTree,
   node : NodeId,
 ) -> ScrollPortInfo? {
-  self.require(node).scrollport
+  match self.nodes[node.key()] {
+    Some(n) => n.scrollport
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
@@ -884,17 +1155,20 @@ pub fn LayoutTree::sticky_scroller(
     Some(start) => {
       let mut k : NodeId? = Some(start)
       while k is Some(cur) {
-        let n = self.require(cur)
-        match n.scrollport {
-          Some(sp) => return Some((cur, sp.horizontal))
-          None =>
-            // Kind::Scroll auto-detect (Rust sticky_scroller Kind::Scroll).
-            // Horizontal defaults false until ScrollPortInfo / ScrollConfig lands.
-            if n.flags.is_scrollport {
-              return Some((cur, false))
-            } else {
-              k = self.parent(cur)
+        match self.nodes[cur.key()] {
+          Some(n) =>
+            match n.scrollport {
+              Some(sp) => return Some((cur, sp.horizontal))
+              None =>
+                // Kind::Scroll auto-detect (Rust sticky_scroller Kind::Scroll).
+                // Horizontal defaults false until ScrollPortInfo / ScrollConfig lands.
+                if n.flags.is_scrollport {
+                  return Some((cur, false))
+                } else {
+                  k = n.parent
+                }
             }
+          None => abort(dangling_node_msg(cur))
         }
       }
       None
@@ -942,7 +1216,7 @@ pub fn LayoutTree::sticky_parent_bound(
         None => None
         Some(at_p) => {
           let play = self.unrounded_layout(parent)
-          let pad = self.require(parent).style.padding
+          let pad = self.style(parent).padding
           let end = if horizontal {
             play.width - pad.right
           } else {
@@ -962,7 +1236,7 @@ pub fn LayoutTree::compute_sticky_range(
   self : LayoutTree,
   node : NodeId,
 ) -> ViewStickyRange? {
-  let style = self.require(node).style
+  let style = self.style(node)
   if !style.position.is_sticky() {
     return None
   }
@@ -970,7 +1244,7 @@ pub fn LayoutTree::compute_sticky_range(
     None => None
     Some((view, horizontal)) => {
       let vlay = self.unrounded_layout(view)
-      let vstyle = self.require(view).style
+      let vstyle = self.style(view)
       let sp = vstyle.scroll_padding
       let sm = style.scroll_margin
       let (pad_lead, pad_trail) = if horizontal {
@@ -1027,11 +1301,15 @@ pub fn LayoutTree::refresh_sticky_range(
 
 ///|
 /// Cached paint order of `node`'s children (empty until refresh).
+#inline(never)
 pub fn LayoutTree::paint_order(
   self : LayoutTree,
   node : NodeId,
 ) -> Array[NodeId] {
-  self.require(node).paint_order
+  match self.nodes[node.key()] {
+    Some(n) => n.paint_order
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
@@ -1040,8 +1318,10 @@ pub fn LayoutTree::refresh_paint_order(
   self : LayoutTree,
   parent : NodeId,
 ) -> Unit {
-  let pn = self.require(parent)
-  let kids = pn.children
+  let kids = self.children(parent)
   let order = stack_paint_order_walk(kids, fn(id) { self.style(id) })
-  pn.paint_order = order
+  match self.nodes[parent.key()] {
+    Some(pn) => pn.paint_order = order
+    None => abort(dangling_node_msg(parent))
+  }
 }

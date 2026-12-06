@@ -48,30 +48,34 @@ fn layout_input_eq_nan_safe(a : LayoutInput, b : LayoutInput) -> Bool {
 
 ///|
 /// Record a leaf measure answer into `measured` history (cap [`MEASURED`]).
+#inline(never)
 fn LayoutTree::record_measured(
   self : LayoutTree,
   node : NodeId,
   input : LayoutInput,
   output : LayoutOutput,
 ) -> Unit {
-  let n = self.require(node)
-  match n.measured {
-    None => ()
-    Some(measured) => {
-      for pair in measured {
-        let (asked, _) = pair
-        if layout_input_eq_nan_safe(asked, input) {
-          return
+  match self.nodes[node.key()] {
+    Some(n) =>
+      match n.measured {
+        None => ()
+        Some(measured) => {
+          for pair in measured {
+            let (asked, _) = pair
+            if layout_input_eq_nan_safe(asked, input) {
+              return
+            }
+          }
+          if measured.is_empty() {
+            n.measured = Some([(input, output)])
+          } else if measured.length() < MEASURED {
+            measured.push((input, output))
+          } else {
+            n.measured = None
+          }
         }
       }
-      if measured.is_empty() {
-        n.measured = Some([(input, output)])
-      } else if measured.length() < MEASURED {
-        measured.push((input, output))
-      } else {
-        n.measured = None
-      }
-    }
+    None => abort(dangling_node_msg(node))
   }
 }
 
@@ -86,7 +90,7 @@ pub fn LayoutTree::set_unrounded_layout(
   let mut at = node
   let mut own = layout
   for ;; {
-    match self.require(at).parent {
+    match self.parent(at) {
       None => {
         self.set_unrounded(at, own)
         return
@@ -127,45 +131,66 @@ pub fn LayoutTree::set_unrounded_layout(
 
 ///|
 /// Cache helpers (taffy `CacheTree`).
+#inline(never)
 pub fn LayoutTree::cache_get(
   self : LayoutTree,
   node : NodeId,
   input : LayoutInput,
 ) -> LayoutOutput? {
-  self.require(node).cache.get(input)
+  match self.nodes[node.key()] {
+    Some(n) => n.cache.get(input)
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::cache_store` layout helper.
+#inline(never)
 pub fn LayoutTree::cache_store(
   self : LayoutTree,
   node : NodeId,
   input : LayoutInput,
   output : LayoutOutput,
 ) -> Unit {
-  self.require(node).cache.store(input, output)
+  match self.nodes[node.key()] {
+    Some(n) => n.cache.store(input, output)
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// `LayoutTree::cache_clear` layout helper.
+#inline(never)
 pub fn LayoutTree::cache_clear(self : LayoutTree, node : NodeId) -> Unit {
-  self.require(node).clear_cache()
+  match self.nodes[node.key()] {
+    Some(n) => n.clear_cache()
+    None => abort(dangling_node_msg(node))
+  }
 }
 
 ///|
 /// Child id as laid out (holders skipped) — taffy `TraversePartialTree::get_child_id`.
+#inline(never)
 pub fn LayoutTree::get_child_id(
   self : LayoutTree,
   parent : NodeId,
   index : Int32,
 ) -> NodeId {
-  self.laid_out(self.require(parent).children[index])
+  let raw = match self.nodes[parent.key()] {
+    Some(n) => n.children[index]
+    None => abort(dangling_node_msg(parent))
+  }
+  self.laid_out(raw)
 }
 
 ///|
 /// `LayoutTree::child_count` layout helper.
+#inline(never)
 pub fn LayoutTree::child_count(self : LayoutTree, parent : NodeId) -> Int32 {
-  self.require(parent).children.length()
+  match self.nodes[parent.key()] {
+    Some(n) => n.children.length()
+    None => abort(dangling_node_msg(parent))
+  }
 }
 
 ///|
@@ -175,15 +200,7 @@ fn compute_hidden_layout(
   node : NodeId,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
-  tree.cache_clear(node)
-  let entry = tree.require(node)
-  entry.last = None
-  if !entry.hoisted.is_empty() {
-    entry.hoisted = empty_node_id_arr
-  }
-  if !entry.paint_order.is_empty() {
-    entry.paint_order = empty_node_id_arr
-  }
+  tree.clear_hidden_node(node)
   tree.set_unrounded_layout(node, LayoutBox::with_order(0U))
   let n = tree.child_count(node)
   let mut i = 0
@@ -196,18 +213,50 @@ fn compute_hidden_layout(
 }
 
 ///|
-/// Child count helper above; container dispatch calls `compute_flexbox_layout`,
-/// `compute_grid_layout`, `compute_block_layout`, and `compute_table_layout` directly.
-
-///|
-/// Block container layout — see `block_compute.mbt` (taffy 0.15 first slice).
-fn compute_block_layout_stub(
+fn compute_leaf_layout_node(
   tree : LayoutTree,
   node : NodeId,
-  inputs : LayoutInput,
+  style : LayoutStyle,
+  eff_inputs : LayoutInput,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
-  compute_block_layout(tree, node, inputs, measure)
+  let ctx = tree.get_node_context(node)
+  let out = measure(eff_inputs, node, ctx, style)
+  tree.record_measured(node, eff_inputs, out)
+  out
+}
+
+///|
+fn dispatch_full_container(
+  tree : LayoutTree,
+  node : NodeId,
+  style : LayoutStyle,
+  has_children : Bool,
+  eff_inputs : LayoutInput,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> LayoutOutput {
+  match (style.display, has_children) {
+    (DisplayNone, _) => compute_hidden_layout(tree, node, measure)
+    (Block, true)
+    | (FlowRoot, true)
+    | (TableCell, true)
+    | (TableCaption, true)
+    | (TableHeaderGroup, true)
+    | (TableRowGroup, true)
+    | (TableFooterGroup, true) =>
+      compute_block_layout(tree, node, eff_inputs, measure)
+    (Flex, true) => compute_flexbox_layout(tree, node, eff_inputs, measure)
+    (Grid, true) =>
+      compute_grid_layout_with_measure(tree, node, eff_inputs, measure)
+    (Table, _) => compute_table_layout(tree, node, eff_inputs, measure)
+    (TableRow, true) =>
+      compute_table_row_layout(tree, node, eff_inputs, measure)
+    // table-column / colgroup: no principal box (width consumed by table_compute).
+    (TableColumn, _) => compute_hidden_layout(tree, node, measure)
+    (TableColumnGroup, _) => compute_hidden_layout(tree, node, measure)
+    (_, false) =>
+      compute_leaf_layout_node(tree, node, style, eff_inputs, measure)
+  }
 }
 
 ///|
@@ -223,7 +272,7 @@ fn compute_oof_layout_stub(
 
 ///|
 /// Central child layout dispatch (taffy `View::compute_child_layout` + cache).
-/// Container algorithms are stubs; leaves call `measure`.
+/// Supports all CSS display modes (Flex, Grid, Block, Table).
 pub fn LayoutTree::compute_child_layout(
   self : LayoutTree,
   node : NodeId,
@@ -236,7 +285,7 @@ pub fn LayoutTree::compute_child_layout(
   match self.cache_get(node, inputs) {
     Some(hit) => {
       if inputs.run_mode == PerformLayout {
-        self.require(node).last = Some((inputs, hit))
+        self.set_last(node, Some((inputs, hit)))
       }
       return hit
     }
@@ -250,8 +299,8 @@ pub fn LayoutTree::compute_child_layout(
   defer {
     active_calc_resolver.val = prev_calc
   }
-  let style = self.require(node).style
-  let has_children = self.require(node).children.length() > 0
+  let style = self.style(node)
+  let has_children = self.child_count(node) > 0
   let mut eff_inputs = inputs
   if has_children && (style.contain.size || style.contain.inline_size) {
     let pw = match inputs.parent_width {
@@ -279,54 +328,23 @@ pub fn LayoutTree::compute_child_layout(
     }
     eff_inputs = { ..inputs, known_width: kw, known_height: kh, }
   }
-  let output = match (style.display, has_children) {
-    (DisplayNone, _) => compute_hidden_layout(self, node, measure)
-    (Block, true) => compute_block_layout_stub(self, node, eff_inputs, measure)
-    (FlowRoot, true) =>
-      compute_block_layout_stub(self, node, eff_inputs, measure)
-    (Flex, true) => compute_flexbox_layout(self, node, eff_inputs, measure)
-    (Grid, true) =>
-      compute_grid_layout_with_measure(self, node, eff_inputs, measure)
-    (Table, _) => compute_table_layout(self, node, eff_inputs, measure)
-    (TableRow, true) =>
-      compute_table_row_layout(self, node, eff_inputs, measure)
-    (TableCell, true) =>
-      compute_block_layout_stub(self, node, eff_inputs, measure)
-    (TableCaption, true) =>
-      compute_block_layout_stub(self, node, eff_inputs, measure)
-    (TableHeaderGroup, true) =>
-      compute_block_layout_stub(self, node, eff_inputs, measure)
-    (TableRowGroup, true) =>
-      compute_block_layout_stub(self, node, eff_inputs, measure)
-    (TableFooterGroup, true) =>
-      compute_block_layout_stub(self, node, eff_inputs, measure)
-    // table-column / colgroup: no principal box (width consumed by table_compute).
-    (TableColumn, _) => compute_hidden_layout(self, node, measure)
-    (TableColumnGroup, _) => compute_hidden_layout(self, node, measure)
-    (_, false) => {
-      let n = self.require(node)
-      let out = measure(eff_inputs, node, n.context, n.style)
-      self.record_measured(node, eff_inputs, out)
-      out
-    }
-  }
+  let output = dispatch_full_container(
+    self, node, style, has_children, eff_inputs, measure,
+  )
   let output = if style.contain.suppresses_baseline() {
     { ..output, first_baseline: None, }
   } else {
     output
   }
   let output = if inputs.run_mode == PerformLayout &&
-    (
-      !output.oof_candidates.is_empty() ||
-      !self.require(node).hoisted.is_empty()
-    ) {
+    (!output.oof_candidates.is_empty() || self.has_hoisted(node)) {
     compute_oof_layout_stub(self, node, output, measure)
   } else {
     output
   }
   self.cache_store(node, inputs, output)
   if inputs.run_mode == PerformLayout {
-    self.require(node).last = Some((inputs, output))
+    self.set_last(node, Some((inputs, output)))
     // Write a simple unrounded box for leaves / stubs so callers can read frames.
     if !has_children ||
       (
@@ -334,15 +352,14 @@ pub fn LayoutTree::compute_child_layout(
         style.display != Grid &&
         style.display != DisplayNone
       ) {
-      let stub_style = self.require(node).style
-      let stub_clip : ClipRect? = if layout_style_clips(stub_style) {
+      let stub_clip : ClipRect? = if layout_style_clips(style) {
         Some({ x: 0.0, y: 0.0, w: output.width, h: output.height, })
       } else {
         None
       }
       self.set_unrounded_layout(node, {
         order: 0U,
-        z_index: stub_style.z_index,
+        z_index: style.z_index,
         x: 0.0,
         y: 0.0,
         width: output.width,
@@ -390,8 +407,8 @@ pub fn LayoutTree::relayout_boundaries(
     match self.dirty_boundaries.pop() {
       None => break
       Some(node) => {
-        self.require(node).queued = false
-        let parent = self.require(node).parent
+        self.set_queued(node, false)
+        let parent = self.parent(node)
         if !self.is_boundary(node) {
           match parent {
             Some(p) => self.mark_dirty(p)
@@ -399,7 +416,7 @@ pub fn LayoutTree::relayout_boundaries(
           }
           continue
         }
-        let last = self.require(node).last
+        let last = self.get_last(node)
         match last {
           None =>
             abort("LayoutTree::relayout_boundaries: boundary without last")
@@ -408,14 +425,13 @@ pub fn LayoutTree::relayout_boundaries(
             // Child compute as a sub-root writes location 0,0; keep the
             // parent-relative frame when the boundary's output stands.
             let prev_box = self.unrounded_layout(node)
-            let prev_overflow = self.require(node).overflow
-            let style = self.require(node).style
+            let prev_overflow = self.overflow(node)
+            let style = self.style(node)
             let after = self.compute_child_layout(node, input, measure)
             let stands = after == before ||
               (clips_both_axes(style) && same_clipped(after, before))
             if stands {
-              if clips_both_axes(style) &&
-                prev_overflow != self.require(node).overflow {
+              if clips_both_axes(style) && prev_overflow != self.overflow(node) {
                 self.mark_stale(node)
               }
               self.set_unrounded_layout(node, {
@@ -437,7 +453,7 @@ pub fn LayoutTree::relayout_boundaries(
                 },
                 clip: prev_box.clip,
               })
-              match self.require(node).tag {
+              match self.get_tag(node) {
                 Some(tag) => relaid.push(tag)
                 None => ()
               }
@@ -457,19 +473,13 @@ pub fn LayoutTree::relayout_boundaries(
 
 ///|
 /// Root layout entry (taffy `compute_layout_with_measure` / `compute_root_layout`).
-///
-/// **Stubbed containers:** flex/grid/block compute are TODO. Leaf roots run
-/// `measure` and store unrounded size. For full flex trees prefer the façade
-/// [`measure`] / [`measure_with`] on [`FlexNode`] until taffy algorithms port.
+/// Supports full CSS display dispatch (Flex, Grid, Block, Table).
 pub fn LayoutTree::compute_layout_with_measure(
   self : LayoutTree,
   root : NodeId,
   available : SizeSpace,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
-  // TODO(taffy): compute_root_layout — full tree walk with known dimensions.
-  // Minimal entry: treat available definite sizes as the root input and
-  // dispatch through compute_child_layout (leaf measure / container stubs).
   let inputs = LayoutInput::perform_layout(available)
   let output = self.compute_child_layout(root, inputs, measure)
   // If available is definite and container stub returned zeros, still seed
@@ -477,28 +487,31 @@ pub fn LayoutTree::compute_layout_with_measure(
   match (available.width, available.height, output.width, output.height) {
     (Definite(w), Definite(h), 0.0, 0.0) =>
       // Do not reseed DisplayNone / hidden roots (taffy compute_hidden_layout).
-      if self.child_count(root) > 0 &&
-        self.require(root).style.display != DisplayNone {
-        let seeded = LayoutOutput::new(width=w, height=h)
-        let root_style = self.require(root).style
-        let root_clip : ClipRect? = if layout_style_clips(root_style) {
-          Some({ x: 0.0, y: 0.0, w, h, })
+      if self.child_count(root) > 0 {
+        let root_style = self.style(root)
+        if root_style.display != DisplayNone {
+          let seeded = LayoutOutput::new(width=w, height=h)
+          let root_clip : ClipRect? = if layout_style_clips(root_style) {
+            Some({ x: 0.0, y: 0.0, w, h, })
+          } else {
+            None
+          }
+          self.set_unrounded_layout(root, {
+            order: 0U,
+            z_index: root_style.z_index,
+            x: 0.0,
+            y: 0.0,
+            width: w,
+            height: h,
+            content_width: w,
+            content_height: h,
+            clip: root_clip,
+          })
+          self.set_last(root, Some((inputs, seeded)))
+          seeded
         } else {
-          None
+          output
         }
-        self.set_unrounded_layout(root, {
-          order: 0U,
-          z_index: root_style.z_index,
-          x: 0.0,
-          y: 0.0,
-          width: w,
-          height: h,
-          content_width: w,
-          content_height: h,
-          clip: root_clip,
-        })
-        self.require(root).last = Some((inputs, seeded))
-        seeded
       } else {
         output
       }

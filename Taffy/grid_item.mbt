@@ -201,7 +201,7 @@ fn grid_item_measure_contribution(
   use_base_size : Bool,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double {
-  let style = tree.require(item.node).style
+  let style = tree.style(item.node)
   let (area_w, area_h) = grid_item_area_estimate(
     item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
   )
@@ -419,7 +419,7 @@ fn grid_item_minimum_contrib(
     Some(v) => return v
     None => ()
   }
-  let style = tree.require(item.node).style
+  let style = tree.style(item.node)
   let (area_w, area_h) = grid_item_area_estimate(
     item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
   )

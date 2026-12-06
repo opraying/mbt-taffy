@@ -261,7 +261,7 @@ pub fn compute_flexbox_layout(
   inputs : LayoutInput,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
-  let style = tree.require(node).style
+  let style = tree.style(node)
   let parent_w = match inputs.parent_width {
     Some(_) => inputs.parent_width
     None => flex_available_definite(inputs.available.width)
@@ -547,7 +547,7 @@ pub fn compute_flexbox_layout(
   // line's cross size) and are then removed from main-axis layout.
   let mut any_collapsed = false
   for it in items {
-    if tree.require(it.node).style.visibility == Collapse {
+    if tree.style(it.node).visibility == Collapse {
       any_collapsed = true
       break
     }
@@ -558,7 +558,7 @@ pub fn compute_flexbox_layout(
     let col : Array[(NodeId, UInt32, Double)] = []
     let visible_items : Array[FlexItem] = []
     for it in items {
-      if tree.require(it.node).style.visibility == Collapse {
+      if tree.style(it.node).visibility == Collapse {
         let c = it.target_cross + it.margin_cross_start + it.margin_cross_end
         if c > strut_cross {
           strut_cross = c
@@ -808,7 +808,7 @@ pub fn compute_flexbox_layout(
       }
       tree.set_unrounded_layout(cid, {
         ..LayoutBox::with_order(corder),
-        z_index: tree.require(cid).style.z_index,
+        z_index: tree.style(cid).z_index,
         width: cw_i,
         height: ch_i,
       })

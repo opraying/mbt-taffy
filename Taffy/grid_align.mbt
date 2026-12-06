@@ -212,7 +212,7 @@ fn grid_align_and_position_item_full(
   overflow_container : ScrollableOverflowContainer,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> OverflowRect {
-  let style = tree.require(item.node).style
+  let style = tree.style(item.node)
   let (pb_w, pb_h) = resolve_padding_border_axes(
     style,
     Some(area_w),

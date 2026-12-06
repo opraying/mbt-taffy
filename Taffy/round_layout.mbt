@@ -141,7 +141,7 @@ pub fn LayoutTree::round_tree_cumulative(
     let cx = parent_x + raw.x
     let cy = parent_y + raw.y
     for child in tree.children(nid) {
-      if !tree.require(child).style.position.is_out_of_flow() {
+      if !tree.style(child).position.is_out_of_flow() {
         walk(tree, child, cx, cy, ratio, out)
       }
     }

@@ -14,7 +14,7 @@ pub fn compute_grid_layout_with_measure(
   defer {
     active_calc_resolver.val = prev_calc
   }
-  let style = tree.require(node).style
+  let style = tree.style(node)
   let is_rtl = style.writing_direction.is_rtl()
   let parent_w = match inputs.parent_width {
     Some(_) => inputs.parent_width
@@ -206,7 +206,7 @@ pub fn compute_grid_layout_with_measure(
   let mut order_i : UInt32 = 0U
   for ci in 0..<child_n {
     let child = tree.get_child_id(node, ci)
-    let cs = tree.require(child).style
+    let cs = tree.style(child)
     if grid_child_skips_auto_place(cs) {
       continue
     }
@@ -286,7 +286,7 @@ pub fn compute_grid_layout_with_measure(
   )
   let mut has_baseline_item = false
   for item in items {
-    if item.participates_in_baseline(tree.require(item.node).style) {
+    if item.participates_in_baseline(tree.style(item.node)) {
       has_baseline_item = true
       break
     }
@@ -470,7 +470,7 @@ pub fn compute_grid_layout_with_measure(
   let mut item_cursor = 0
   for ci in 0..<child_n {
     let child = tree.get_child_id(node, ci)
-    let cs = tree.require(child).style
+    let cs = tree.style(child)
     if cs.display == DisplayNone {
       continue
     }
@@ -579,7 +579,7 @@ pub fn compute_grid_layout_with_measure(
     }
     for it in items {
       if it.row_start == min_row &&
-        it.participates_in_baseline(tree.require(it.node).style) {
+        it.participates_in_baseline(tree.style(it.node)) {
         match it.baseline {
           Some(b) => {
             grid_baseline = Some(it.y_position + b)

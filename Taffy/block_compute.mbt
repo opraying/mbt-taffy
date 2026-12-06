@@ -84,7 +84,7 @@ fn block_compute_inner(
   pb_w : Double,
   pb_h : Double,
 ) -> LayoutOutput {
-  let style = tree.require(node).style
+  let style = tree.style(node)
   let is_root = match tree.parent(node) {
     None => true
     Some(_) => false
@@ -179,7 +179,7 @@ fn block_compute_inner(
   let n = tree.child_count(node)
   while i < n {
     let child = tree.get_child_id(node, i)
-    let child_style = tree.require(child).style
+    let child_style = tree.style(child)
     if child_style.display == DisplayNone {
       if inputs.run_mode == PerformLayout {
         let _ = compute_hidden_layout(tree, child, measure)
@@ -648,7 +648,7 @@ pub fn compute_block_layout(
   inputs : LayoutInput,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
-  let style = tree.require(node).style
+  let style = tree.style(node)
   let (known_w, known_h, pb_w, pb_h) = block_known_axes(style, inputs)
   if inputs.run_mode == ComputeSize {
     match (known_w, known_h) {

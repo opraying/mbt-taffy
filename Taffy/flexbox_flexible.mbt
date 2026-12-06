@@ -47,7 +47,7 @@ pub fn flex_apply_base_sizes(
     None
   }
   for item in items {
-    let style = tree.require(item.node).style
+    let style = tree.style(item.node)
     let percent_w = if constants.is_row {
       percent_main
     } else if constants.has_definite_cross {
@@ -669,7 +669,7 @@ pub fn flex_determine_hypothetical_cross(
     let end = line.start + line.count
     for i = line.start; i < end; i = i + 1 {
       let item = items[i]
-      let style = tree.require(item.node).style
+      let style = tree.style(item.node)
       let basis = container_cross
       let (min_dim, max_dim) = if constants.is_row {
         (style.min_height, style.max_height)

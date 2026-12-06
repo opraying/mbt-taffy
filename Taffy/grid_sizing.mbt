@@ -86,7 +86,7 @@ fn grid_track_sizing_algorithm(
       let (ts, _) = item.idx_range(is_inline)
       if ts >= 0 && ts < axis_tracks.length() {
         let trk = axis_tracks[ts]
-        let style = tree.require(item.node).style
+        let style = tree.style(item.node)
         let ov_sc = (if is_inline {
           style.overflow_x
         } else {
@@ -215,7 +215,7 @@ fn grid_track_sizing_algorithm(
       if !item.crosses_intrinsic(is_inline) {
         continue
       }
-      let style = tree.require(item.node).style
+      let style = tree.style(item.node)
       let ov_sc = (if is_inline { style.overflow_x } else { style.overflow_y }).is_scroll_container()
       let (rs, re) = item.idx_range(is_inline)
       let space = match avail_axis {
@@ -329,7 +329,7 @@ fn grid_track_sizing_algorithm(
       if !any_mc {
         continue
       }
-      let style = tree.require(item.node).style
+      let style = tree.style(item.node)
       let ov_sc = (if is_inline { style.overflow_x } else { style.overflow_y }).is_scroll_container()
       let space = grid_item_min_content_contrib(
         tree, item, is_inline, other_tracks, inner_w, inner_h, use_base_size, measure,

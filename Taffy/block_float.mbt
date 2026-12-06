@@ -595,7 +595,7 @@ fn block_content_based_width(
   let mut i : Int32 = 0
   while i < n {
     let child = tree.get_child_id(node, i)
-    let cs = tree.require(child).style
+    let cs = tree.style(child)
     if cs.display == DisplayNone || cs.position.is_out_of_flow() {
       i = i + 1
       continue
