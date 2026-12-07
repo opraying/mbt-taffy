@@ -15,6 +15,47 @@ fn ListState::effective(self : ListState, i : Int32) -> Double {
 }
 
 ///|
+/// Return `true` when item `i` has an explicit measured main-axis size
+/// (including an explicitly measured `0.0`), as opposed to being unmeasured.
+pub fn ListState::is_measured(self : ListState, i : UInt32) -> Bool {
+  let idx = i.reinterpret_as_int()
+  if idx < 0 || idx >= self.sizes.length() {
+    false
+  } else {
+    !self.sizes[idx].is_nan()
+  }
+}
+
+///|
+/// Return the explicitly measured main-axis size for item `i`, or `None` if
+/// unmeasured. Distinguishes `Some(0.0)` from `None`.
+pub fn ListState::measured_size(self : ListState, i : UInt32) -> Double? {
+  let idx = i.reinterpret_as_int()
+  if idx < 0 || idx >= self.sizes.length() {
+    None
+  } else {
+    let s = self.sizes[idx]
+    if s.is_nan() {
+      None
+    } else {
+      Some(s)
+    }
+  }
+}
+
+///|
+/// Return the effective main-axis size for item `i`: the measured size when
+/// measured (including `0.0`), or `estimated` when unmeasured.
+pub fn ListState::effective_size(self : ListState, i : UInt32) -> Double {
+  let idx = i.reinterpret_as_int()
+  if idx < 0 || idx >= self.sizes.length() {
+    self.estimated
+  } else {
+    self.effective(idx)
+  }
+}
+
+///|
 fn ListState::row_count(self : ListState) -> UInt32 {
   if self.columns == 0U {
     0U

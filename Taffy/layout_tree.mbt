@@ -1,6 +1,10 @@
 /// - **Overlay**: raii-async — Slab-allocated `LayoutTree` with dirty relayout boundaries, 8-slot leaf measure caching, and scrollport/sticky queries.
 
 ///|
+/// Number of speculative text-boundary probes skipped after a miss (`backoff = 3`).
+pub const TEXT_BOUNDARY_BACKOFF : Int32 = 3
+
+///|
 /// Marks a node as a sticky scrollport (Scroll / root list lite).
 #derive(Eq, Debug)
 pub(all) struct ScrollPortInfo {
@@ -39,6 +43,8 @@ pub(all) struct LayoutNode {
   mut flags : NodeFlags
   /// Child paint order within this node's stacking context (lite).
   mut paint_order : Array[NodeId]
+  /// Remaining text relayout-boundary skips after a miss (`TEXT_BOUNDARY_BACKOFF`).
+  mut boundary_backoff : Int32
 }
 
 ///|
@@ -76,6 +82,7 @@ fn LayoutNode::new(style : LayoutStyle, context : LeafContext?) -> LayoutNode {
     scrollport: None,
     flags: default_node_flags_singleton,
     paint_order: empty_node_id_arr,
+    boundary_backoff: 0,
   }
 }
 
@@ -561,20 +568,66 @@ pub fn LayoutTree::update_context_only(
 }
 
 ///|
-/// Content-only dirtying (`measures_as_before`):
+/// Return the remaining text relayout-boundary backoff skip count for `node`.
+#inline(never)
+pub fn LayoutTree::boundary_backoff(self : LayoutTree, node : NodeId) -> Int32 {
+  match self.nodes[node.key()] {
+    Some(n) => n.boundary_backoff
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+fn LayoutTree::set_boundary_backoff(
+  self : LayoutTree,
+  node : NodeId,
+  skips : Int32,
+) -> Unit {
+  match self.nodes[node.key()] {
+    Some(n) => n.boundary_backoff = skips
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+fn LayoutTree::consume_boundary_backoff(
+  self : LayoutTree,
+  node : NodeId,
+) -> Bool {
+  match self.nodes[node.key()] {
+    Some(n) =>
+      if n.boundary_backoff > 0 {
+        n.boundary_backoff = n.boundary_backoff - 1
+        true
+      } else {
+        false
+      }
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
+/// Content-only dirtying (`measures_as_before`) with text relayout-boundary backoff:
 /// if every cached measure input still produces the same output, only marks
-/// `node` stale (no ancestor relayout) and returns `false`. Otherwise calls
-/// `mark_dirty(node)` and returns `true`.
+/// `node` stale (no ancestor relayout) and returns `false`. On a miss, arms
+/// `TEXT_BOUNDARY_BACKOFF` (`3`) skips so rapidly resizing text skips wasted
+/// speculative re-measures on the next 3 ticks, calls `mark_dirty(node)`, and
+/// returns `true`.
 pub fn LayoutTree::mark_content_dirty(
   self : LayoutTree,
   node : NodeId,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Bool {
+  if self.consume_boundary_backoff(node) {
+    self.mark_dirty_inner(node, true)
+    return true
+  }
   if self.measures_as_before(node, measure) {
     self.mark_stale(node)
     false
   } else {
-    self.mark_dirty(node)
+    self.set_boundary_backoff(node, TEXT_BOUNDARY_BACKOFF)
+    self.mark_dirty_inner(node, true)
     true
   }
 }
@@ -774,23 +827,36 @@ pub fn LayoutTree::set_children(
 }
 
 ///|
-/// Clear caches up to root or the first boundary (queued). Always marks stale.
-pub fn LayoutTree::mark_dirty(self : LayoutTree, node : NodeId) -> Unit {
+fn LayoutTree::mark_dirty_inner(
+  self : LayoutTree,
+  node : NodeId,
+  bypass_self_boundary : Bool,
+) -> Unit {
   self.mark_stale(node)
   let mut at : NodeId? = Some(node)
+  let mut first = true
   for ;; {
     match at {
       None => return
       Some(n) => {
         self.cache_clear(n)
-        if self.is_boundary(n) {
-          self.queue_boundary_if_needed(n)
-          return
+        if !(first && bypass_self_boundary) && self.is_boundary(n) {
+          if !self.consume_boundary_backoff(n) {
+            self.queue_boundary_if_needed(n)
+            return
+          }
         }
+        first = false
         at = self.parent(n)
       }
     }
   }
+}
+
+///|
+/// Clear caches up to root or the first boundary (queued). Always marks stale.
+pub fn LayoutTree::mark_dirty(self : LayoutTree, node : NodeId) -> Unit {
+  self.mark_dirty_inner(node, false)
 }
 
 ///|

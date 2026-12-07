@@ -398,14 +398,21 @@ fn ListState::before_viewport_changed(
 }
 
 ///|
-/// `ListState::measured` layout helper.
+/// Record a measured main-axis size for item `i`.
+/// Measured `0.0` is strictly distinguished from unmeasured (`NaN`) and is never
+/// overwritten by `estimated`; non-finite inputs are ignored and negative values
+/// clamp to `0.0`.
 pub fn ListState::measured(
   self : ListState,
   i : UInt32,
   size : Double,
 ) -> Double {
+  if size.is_nan() || size.is_inf() {
+    return 0.0
+  }
+  let size = if size < 0.0 { 0.0 } else { size }
   let idx = i.reinterpret_as_int()
-  if idx >= self.sizes.length() || self.sizes[idx] == size {
+  if idx < 0 || idx >= self.sizes.length() || self.sizes[idx] == size {
     return 0.0
   }
   let row = self.row_of(i)

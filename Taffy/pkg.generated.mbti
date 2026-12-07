@@ -14,6 +14,8 @@ pub const MEASURED : Int32 = 8
 
 pub const OVERFLOW_EPSILON : Double = 0.5
 
+pub const TEXT_BOUNDARY_BACKOFF : Int32 = 3
+
 pub fn block_establishes_new_bfc(LayoutStyle) -> Bool
 
 pub fn cache_key_bits(LayoutInput) -> (UInt64, UInt64)
@@ -161,6 +163,8 @@ pub fn measure_with(FlexNode, Available, ((FlexNode, Double, Double) -> (Double,
 pub fn measurement_answer(Measurement?) -> MeasurementReport?
 
 pub fn measurement_valid(Rect) -> Bool
+
+pub fn monotonic_text_width_hit(measured_width~ : Double, constraint_width~ : AvailableSpace, next_constraint~ : AvailableSpace) -> Bool
 
 pub fn oof_candidate_translate(OofCandidate, Double, Double) -> OofCandidate
 
@@ -853,6 +857,7 @@ pub(all) struct LayoutNode {
   mut scrollport : ScrollPortInfo?
   mut flags : NodeFlags
   mut paint_order : Array[NodeId]
+  mut boundary_backoff : Int32
 }
 
 #derive(Eq, @debug.Debug)
@@ -1087,6 +1092,7 @@ pub(all) struct LayoutTree {
   mut calc_resolver : ((Int32, Double) -> Double)?
 }
 pub fn LayoutTree::add_child(Self, NodeId, NodeId) -> Unit
+pub fn LayoutTree::boundary_backoff(Self, NodeId) -> Int32
 pub fn LayoutTree::cache_clear(Self, NodeId) -> Unit
 pub fn LayoutTree::cache_get(Self, NodeId, LayoutInput) -> LayoutOutput?
 pub fn LayoutTree::cache_store(Self, NodeId, LayoutInput, LayoutOutput) -> Unit

@@ -240,11 +240,13 @@ pub fn ListState::column_of(Self, UInt32) -> UInt32
 pub fn ListState::content_len(Self) -> Double
 pub fn ListState::cross_gap(Self) -> Double
 pub fn ListState::cross_padding(Self) -> (Double, Double)
+pub fn ListState::effective_size(Self, UInt32) -> Double
 pub fn ListState::end_offset(Self) -> Double
 pub fn ListState::follow_pin(Self, Double) -> ListFollow
 pub fn ListState::frees(Self, UInt32) -> Bool
 pub fn ListState::full_width(Self, Double) -> (Double, Double)
 pub fn ListState::has_paced(Self) -> Bool
+pub fn ListState::is_measured(Self, UInt32) -> Bool
 pub fn ListState::issue_scroll_by(Self, Double) -> Unit
 pub fn ListState::issue_scroll_to(Self, Double) -> Unit
 pub fn ListState::item_at(Self, UInt32) -> Double
@@ -252,6 +254,7 @@ pub fn ListState::items_in(Self, Double, Double) -> (UInt32, UInt32)?
 pub fn ListState::jump(Self, Double) -> Unit
 pub fn ListState::measured(Self, UInt32, Double) -> Double
 pub fn ListState::measured_extra(Self, ListExtraKind, Double) -> Double
+pub fn ListState::measured_size(Self, UInt32) -> Double?
 pub fn ListState::new() -> Self
 pub fn ListState::offset_for_index(Self, UInt32, Double, Double) -> Double
 pub fn ListState::pin(Self, ListPinTarget?, Double, Bool) -> Unit

@@ -454,3 +454,286 @@ test "set_style no-op preserves cache and ComputeSize does not clobber unrounded
   )
   assert_eq(tree.unrounded_layout(leaf), box_before)
 }
+
+///|
+test "monotonic_text_width_hit and leaf measure interval caching" {
+  // Pure predicate checks
+  assert_true(
+    @Taffy.monotonic_text_width_hit(
+      measured_width=80.0,
+      constraint_width=@Taffy.Definite(400.0),
+      next_constraint=@Taffy.Definite(250.0),
+    ),
+  )
+  assert_true(
+    @Taffy.monotonic_text_width_hit(
+      measured_width=80.0,
+      constraint_width=@Taffy.Definite(400.0),
+      next_constraint=@Taffy.Definite(80.0),
+    ),
+  )
+  assert_true(
+    @Taffy.monotonic_text_width_hit(
+      measured_width=80.0,
+      constraint_width=@Taffy.Definite(400.0),
+      next_constraint=@Taffy.Definite(400.0),
+    ),
+  )
+  assert_false(
+    @Taffy.monotonic_text_width_hit(
+      measured_width=80.0,
+      constraint_width=@Taffy.Definite(400.0),
+      next_constraint=@Taffy.Definite(79.9),
+    ),
+  )
+  assert_false(
+    @Taffy.monotonic_text_width_hit(
+      measured_width=80.0,
+      constraint_width=@Taffy.Definite(400.0),
+      next_constraint=@Taffy.Definite(400.1),
+    ),
+  )
+  assert_true(
+    @Taffy.monotonic_text_width_hit(
+      measured_width=80.0,
+      constraint_width=@Taffy.MaxContent,
+      next_constraint=@Taffy.Definite(1200.0),
+    ),
+  )
+  assert_false(
+    @Taffy.monotonic_text_width_hit(
+      measured_width=80.0,
+      constraint_width=@Taffy.MaxContent,
+      next_constraint=@Taffy.Definite(50.0),
+    ),
+  )
+  assert_false(
+    @Taffy.monotonic_text_width_hit(
+      measured_width=0.0 / 0.0,
+      constraint_width=@Taffy.MaxContent,
+      next_constraint=@Taffy.Definite(100.0),
+    ),
+  )
+
+  // Integration with LayoutTree::compute_child_layout on a greedy-wrap text leaf
+  let tree = @Taffy.LayoutTree::new()
+  let leaf = tree.new_leaf_with_context(
+    @Taffy.LayoutStyle::default(),
+    @Taffy.LeafContext::new(text="0123456789"),
+  )
+  let calls = Ref(0)
+  let greedy_measure = fn(
+    input : @Taffy.LayoutInput,
+    _node : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    _style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    calls.val = calls.val + 1
+    let nat_w = 80.0
+    match input.available.width {
+      @Taffy.Definite(avail_w) if avail_w < nat_w =>
+        @Taffy.LayoutOutput::new(width=avail_w, height=40.0)
+      _ => @Taffy.LayoutOutput::new(width=nat_w, height=20.0)
+    }
+  }
+
+  let r1 = tree.compute_child_layout(
+    leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.Definite(400.0),
+      height: @Taffy.MaxContent,
+    }),
+    greedy_measure,
+  )
+  assert_eq(r1.width, 80.0)
+  assert_eq(r1.height, 20.0)
+  assert_eq(calls.val, 1)
+
+  // Monotonic interval hit: 80 <= 250 <= 400 (unconstrained height) -> 0 new calls
+  let r2 = tree.compute_child_layout(
+    leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.Definite(250.0),
+      height: @Taffy.MaxContent,
+    }),
+    greedy_measure,
+  )
+  assert_eq(r2.width, 80.0)
+  assert_eq(r2.height, 20.0)
+  assert_eq(calls.val, 1)
+
+  // Lower boundary hit: 80 <= 80 <= 400 -> 0 new calls
+  let r3 = tree.compute_child_layout(
+    leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.Definite(80.0),
+      height: @Taffy.MaxContent,
+    }),
+    greedy_measure,
+  )
+  assert_eq(r3.width, 80.0)
+  assert_eq(calls.val, 1)
+
+  // Narrower than measured_width (50 < 80) -> miss, wraps to height 40
+  let r4 = tree.compute_child_layout(
+    leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.Definite(50.0),
+      height: @Taffy.MaxContent,
+    }),
+    greedy_measure,
+  )
+  assert_eq(r4.width, 50.0)
+  assert_eq(r4.height, 40.0)
+  assert_eq(calls.val, 2)
+
+  // Wider than constraint_width (500 > 400) -> miss
+  let r5 = tree.compute_child_layout(
+    leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.Definite(500.0),
+      height: @Taffy.MaxContent,
+    }),
+    greedy_measure,
+  )
+  assert_eq(r5.width, 80.0)
+  assert_eq(calls.val, 3)
+
+  // Constrained height must NOT take the unconstrained-height monotonic hit
+  let _ = tree.compute_child_layout(
+    leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.Definite(300.0),
+      height: @Taffy.Definite(100.0),
+    }),
+    greedy_measure,
+  )
+  assert_eq(calls.val, 4)
+
+  // MaxContent measurement covers any Definite(next_w >= measured_width)
+  let _ = tree.compute_child_layout(
+    leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.MaxContent,
+      height: @Taffy.MaxContent,
+    }),
+    greedy_measure,
+  )
+  assert_eq(calls.val, 5)
+  let r6 = tree.compute_child_layout(
+    leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.Definite(999.0),
+      height: @Taffy.MaxContent,
+    }),
+    greedy_measure,
+  )
+  assert_eq(r6.width, 80.0)
+  assert_eq(calls.val, 5)
+}
+
+///|
+test "text relayout-boundary backoff skips 3 probes after a miss" {
+  let tree = @Taffy.LayoutTree::new()
+  let leaf = tree.new_leaf_with_context(
+    @Taffy.LayoutStyle::default(),
+    @Taffy.LeafContext::new(text="a"),
+  )
+  let root = tree.new_with_children(
+    @Taffy.LayoutStyle::default().with_size(width=200.0, height=100.0),
+    [leaf],
+  )
+  let _ = tree.compute_layout_with_measure(
+    root,
+    @Taffy.SizeSpace::definite(width=200.0, height=100.0),
+    @Taffy.default_leaf_measure,
+  )
+  assert_eq(tree.boundary_backoff(leaf), 0)
+
+  let probe_calls = Ref(0)
+  let counting_measure = fn(
+    input : @Taffy.LayoutInput,
+    node : @Taffy.NodeId,
+    ctx : @Taffy.LeafContext?,
+    style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    probe_calls.val = probe_calls.val + 1
+    @Taffy.default_leaf_measure(input, node, ctx, style)
+  }
+
+  // Miss: text grew ("a" -> "ab"), arms TEXT_BOUNDARY_BACKOFF (3)
+  tree.update_context_only(leaf, Some(@Taffy.LeafContext::new(text="ab")))
+  assert_true(tree.mark_content_dirty(leaf, counting_measure))
+  assert_true(probe_calls.val > 0)
+  assert_eq(tree.boundary_backoff(leaf), @Taffy.TEXT_BOUNDARY_BACKOFF)
+
+  // Next 3 ticks skip speculative measure probe completely while decrementing backoff
+  let calls_after_miss = probe_calls.val
+  for expected_left in [2, 1, 0] {
+    let _ = tree.compute_layout_with_measure(
+      root,
+      @Taffy.SizeSpace::definite(width=200.0, height=100.0),
+      @Taffy.default_leaf_measure,
+    )
+    tree.update_context_only(leaf, Some(@Taffy.LeafContext::new(text="ab")))
+    assert_true(tree.mark_content_dirty(leaf, counting_measure))
+    assert_eq(probe_calls.val, calls_after_miss)
+    assert_eq(tree.boundary_backoff(leaf), expected_left)
+  }
+
+  // Backoff exhausted: next tick probes again and succeeds without dirtying root
+  let _ = tree.compute_layout_with_measure(
+    root,
+    @Taffy.SizeSpace::definite(width=200.0, height=100.0),
+    @Taffy.default_leaf_measure,
+  )
+  tree.update_context_only(leaf, Some(@Taffy.LeafContext::new(text="cd")))
+  assert_false(tree.mark_content_dirty(leaf, counting_measure))
+  assert_true(probe_calls.val > calls_after_miss)
+  assert_false(tree.dirty(root))
+  assert_eq(tree.boundary_backoff(leaf), 0)
+
+  // Regression: when `leaf` itself satisfies `is_boundary(leaf)` (e.g. definite-sized
+  // non-shrinking flex leaf), `mark_content_dirty` must NOT double-decrement backoff.
+  let b_tree = @Taffy.LayoutTree::new()
+  let b_leaf = b_tree.new_leaf_with_context(
+    {
+      ..@Taffy.LayoutStyle::default().with_size(width=80.0, height=20.0),
+      flex_shrink: 0.0,
+    },
+    @Taffy.LeafContext::new(text="a"),
+  )
+  let b_root = b_tree.new_with_children(
+    @Taffy.LayoutStyle::default().with_size(width=200.0, height=100.0),
+    [b_leaf],
+  )
+  let b_calls = Ref(0)
+  let b_measure = fn(
+    _input : @Taffy.LayoutInput,
+    _node : @Taffy.NodeId,
+    ctx : @Taffy.LeafContext?,
+    _style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    b_calls.val = b_calls.val + 1
+    let n = match ctx {
+      Some(c) => c.text.length().to_double()
+      None => 0.0
+    }
+    @Taffy.LayoutOutput::new(width=n * 8.0, height=20.0)
+  }
+  let _ = b_tree.compute_layout_with_measure(
+    b_root,
+    @Taffy.SizeSpace::definite(width=200.0, height=100.0),
+    b_measure,
+  )
+  b_tree.update_context_only(b_leaf, Some(@Taffy.LeafContext::new(text="ab")))
+  assert_true(b_tree.mark_content_dirty(b_leaf, b_measure))
+  // Must stay at 3 (not double-decremented to 2 by mark_dirty)
+  assert_eq(b_tree.boundary_backoff(b_leaf), @Taffy.TEXT_BOUNDARY_BACKOFF)
+  let calls_after = b_calls.val
+  for expected_left in [2, 1, 0] {
+    assert_true(b_tree.mark_content_dirty(b_leaf, b_measure))
+    assert_eq(b_calls.val, calls_after)
+    assert_eq(b_tree.boundary_backoff(b_leaf), expected_left)
+  }
+}

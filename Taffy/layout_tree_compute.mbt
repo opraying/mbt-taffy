@@ -213,6 +213,71 @@ fn compute_hidden_layout(
 }
 
 ///|
+/// Return `true` when a greedy-wrap text measurement of `measured_width`
+/// taken under `constraint_width` (where `MaxContent` means unconstrained)
+/// remains valid for `next_constraint` under unconstrained height:
+/// `measured_width <= next_constraint <= constraint_width`.
+pub fn monotonic_text_width_hit(
+  measured_width~ : Double,
+  constraint_width~ : AvailableSpace,
+  next_constraint~ : AvailableSpace,
+) -> Bool {
+  if measured_width.is_nan() || measured_width < 0.0 {
+    return false
+  }
+  match (constraint_width, next_constraint) {
+    (MaxContent, Definite(next_w)) =>
+      !next_w.is_nan() && next_w >= measured_width
+    (Definite(prev_w), Definite(next_w)) =>
+      !prev_w.is_nan() &&
+      !next_w.is_nan() &&
+      measured_width <= next_w &&
+      next_w <= prev_w
+    _ => false
+  }
+}
+
+///|
+fn LayoutTree::find_monotonic_text_measure(
+  self : LayoutTree,
+  node : NodeId,
+  input : LayoutInput,
+) -> LayoutOutput? {
+  if !(input.known_width is None) ||
+    !(input.known_height is None) ||
+    input.available.height != MaxContent {
+    return None
+  }
+  match self.nodes[node.key()] {
+    Some(n) =>
+      match n.measured {
+        None => None
+        Some(measured) => {
+          for pair in measured {
+            let (asked, out) = pair
+            if asked.known_width is None &&
+              asked.known_height is None &&
+              asked.available.height == MaxContent &&
+              asked.sizing_mode == input.sizing_mode &&
+              asked.collapsible_top == input.collapsible_top &&
+              asked.collapsible_bottom == input.collapsible_bottom &&
+              (asked.axis == Both || asked.axis == input.axis) &&
+              monotonic_text_width_hit(
+                measured_width=out.width,
+                constraint_width=asked.available.width,
+                next_constraint=input.available.width,
+              ) {
+              return Some(out)
+            }
+          }
+          None
+        }
+      }
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
 fn compute_leaf_layout_node(
   tree : LayoutTree,
   node : NodeId,
@@ -221,6 +286,15 @@ fn compute_leaf_layout_node(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
   let ctx = tree.get_node_context(node)
+  if ctx is Some(_) &&
+    style.width == Auto &&
+    style.height == Auto &&
+    style.aspect_ratio is None {
+    match tree.find_monotonic_text_measure(node, eff_inputs) {
+      Some(hit) => return hit
+      None => ()
+    }
+  }
   let out = measure(eff_inputs, node, ctx, style)
   tree.record_measured(node, eff_inputs, out)
   out
@@ -458,6 +532,9 @@ pub fn LayoutTree::relayout_boundaries(
                 None => ()
               }
             } else {
+              if self.get_node_context(node) is Some(_) {
+                self.set_boundary_backoff(node, TEXT_BOUNDARY_BACKOFF)
+              }
               match parent {
                 Some(p) => self.mark_dirty(p)
                 None => ()

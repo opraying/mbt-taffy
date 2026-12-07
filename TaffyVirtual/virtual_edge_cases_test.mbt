@@ -121,3 +121,50 @@ test "ListState::set_count(0) -> update_window -> set_count(N) re-binds without 
   }
   assert_true(saw_3)
 }
+
+///|
+test "TaffyVirtual strictly distinguishes measured 0.0 height from unmeasured" {
+  let st = @TaffyVirtual.ListState::new()
+  st.set_count(5U)
+  st.set_estimated(50.0)
+
+  // Unmeasured items report is_measured=false, measured_size=None, effective_size=estimated
+  for i in 0U..<5U {
+    assert_false(st.is_measured(i))
+    assert_eq(st.measured_size(i), None)
+    assert_eq(st.effective_size(i), 50.0)
+  }
+  assert_eq(st.content_len(), 250.0)
+
+  // Explicitly measure item 1 as 0.0 height (e.g. collapsed / hidden row)
+  ignore(st.measured(1U, 0.0))
+  assert_true(st.is_measured(1U))
+  assert_eq(st.measured_size(1U), Some(0.0))
+  assert_eq(st.effective_size(1U), 0.0)
+  assert_eq(st.content_len(), 200.0)
+  assert_eq(st.item_at(1U), 50.0)
+  assert_eq(st.item_at(2U), 50.0)
+
+  // Changing estimated height must NEVER overwrite measured 0.0 height
+  st.set_estimated(80.0)
+  assert_true(st.is_measured(1U))
+  assert_eq(st.measured_size(1U), Some(0.0))
+  assert_eq(st.effective_size(1U), 0.0)
+  assert_eq(st.effective_size(0U), 80.0)
+  assert_eq(st.content_len(), 320.0)
+  assert_eq(st.item_at(1U), 80.0)
+  assert_eq(st.item_at(2U), 80.0)
+
+  // Non-finite inputs (NaN / Inf) are ignored and do not un-measure item 1
+  ignore(st.measured(1U, @double.not_a_number))
+  ignore(st.measured(1U, @double.infinity))
+  assert_true(st.is_measured(1U))
+  assert_eq(st.measured_size(1U), Some(0.0))
+
+  // Negative measurement clamps to 0.0 and still counts as measured
+  ignore(st.measured(3U, -12.0))
+  assert_true(st.is_measured(3U))
+  assert_eq(st.measured_size(3U), Some(0.0))
+  assert_eq(st.effective_size(3U), 0.0)
+  assert_eq(st.content_len(), 240.0)
+}
