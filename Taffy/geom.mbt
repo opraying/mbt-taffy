@@ -3,7 +3,7 @@
 ///|
 /// Return the semantic version of `opraying/taffy`.
 pub fn version() -> String {
-  "0.3.4"
+  "0.3.5"
 }
 
 ///|
