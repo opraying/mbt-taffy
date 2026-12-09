@@ -54,15 +54,29 @@ pub fn flex_clamp_size(size : Double?, min : Double?, max : Double?) -> Double? 
     None => None
     Some(v) => {
       let mut out = v
+      let mut clamped = false
       match max {
-        Some(hi) => if out > hi { out = hi }
+        Some(hi) =>
+          if out > hi {
+            out = hi
+            clamped = true
+          }
         None => ()
       }
       match min {
-        Some(lo) => if out < lo { out = lo }
+        Some(lo) =>
+          if out < lo {
+            out = lo
+            clamped = true
+          }
         None => ()
       }
-      Some(out)
+      // Unclamped: hand back the caller's box instead of re-boxing `v`.
+      if clamped {
+        Some(out)
+      } else {
+        size
+      }
     }
   }
 }

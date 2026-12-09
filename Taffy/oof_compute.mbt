@@ -599,11 +599,11 @@ fn compute_oof_layout_with_style(
             measure,
           )
           let mw = match known_w {
-            Some(v) => Some(v)
+            Some(_) => known_w
             None => Some(measured.width)
           }
           let mh = match known_h {
-            Some(v) => Some(v)
+            Some(_) => known_h
             None => Some(measured.height)
           }
           let (aw, ah) = size_apply_aspect_ratio(mw, mh, cs.aspect_ratio)

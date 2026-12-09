@@ -359,7 +359,7 @@ pub fn LayoutTree::compute_child_layout(
   match self.cache_get(node, inputs) {
     Some(hit) => {
       if inputs.run_mode == PerformLayout {
-        self.set_last(node, Some((inputs, hit)))
+        self.set_last_if_changed(node, inputs, hit)
       }
       return hit
     }
@@ -615,11 +615,11 @@ pub fn default_leaf_measure(
     input.available.height,
   )
   let styled_w = match sw {
-    Some(v) => Some(v)
+    Some(_) => sw
     None => stub_w
   }
   let styled_h = match sh {
-    Some(v) => Some(v)
+    Some(_) => sh
     None => stub_h
   }
   match (styled_w, styled_h) {

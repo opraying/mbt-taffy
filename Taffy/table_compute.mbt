@@ -216,7 +216,7 @@ pub fn compute_table_layout(
       tree,
       captions[i],
       match content_basis_w {
-        Some(v) => Some(v)
+        Some(_) => content_basis_w
         None => if content_w > 0.0 { Some(content_w) } else { parent_w }
       },
       content_basis_h,
@@ -634,11 +634,11 @@ pub fn compute_table_row_layout(
   let (styled_w, styled_h) = style_sized_axes(style, parent_w, parent_h)
   let (pad_w, pad_h) = flex_edges_sum_axes(style.padding)
   let known_w = match inputs.known_width {
-    Some(v) => Some(v)
+    Some(_) => inputs.known_width
     None => styled_w
   }
   let known_h = match inputs.known_height {
-    Some(v) => Some(v)
+    Some(_) => inputs.known_height
     None => styled_h
   }
   if inputs.run_mode == ComputeSize {

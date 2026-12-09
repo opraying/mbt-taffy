@@ -179,11 +179,11 @@ pub fn grid_outer_node_size(
   pad_h : Double,
 ) -> (Double?, Double?) {
   let raw_w = match known_w {
-    Some(v) => Some(v)
+    Some(_) => known_w
     None => styled_w
   }
   let raw_h = match known_h {
-    Some(v) => Some(v)
+    Some(_) => known_h
     None => styled_h
   }
   let width = match raw_w {

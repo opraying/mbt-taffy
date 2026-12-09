@@ -361,8 +361,17 @@ pub fn compute_flexbox_layout(
     } else {
       0.0
     }
-    let out = LayoutOutput::new(width~, height~).with_overflow_rect(
-      0.0, 0.0, 0.0, 0.0, cw, ch,
+    let out = layout_output_box(
+      width,
+      height,
+      None,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      cw,
+      ch,
+      empty_oof_candidates[:],
     )
     if inputs.run_mode == PerformLayout {
       let fclip : ClipRect? = if layout_style_clips(style) {
@@ -854,15 +863,16 @@ pub fn compute_flexbox_layout(
     constants,
     cbi_t,
   )
-  LayoutOutput::new(width~, height~)
-  .with_first_baseline(container_baseline)
-  .with_overflow_rect(
+  layout_output_box(
+    width,
+    height,
+    container_baseline,
     final_ov.left,
     final_ov.top,
     final_ov.right,
     final_ov.bottom,
     scroll_cw,
     scroll_ch,
+    oof,
   )
-  .with_oof(oof)
 }

@@ -550,7 +550,53 @@ pub fn LayoutOutput::with_oof(
   self : LayoutOutput,
   oof_candidates : ArrayView[OofCandidate],
 ) -> LayoutOutput {
-  { ..self, oof_candidates: oof_candidates.to_owned(), }
+  { ..self, oof_candidates: owned_oof(oof_candidates), }
+}
+
+///|
+/// Owned copy of `oof`, sharing the canonical empty array (as
+/// `LayoutOutput::new` already does) instead of allocating one per layout.
+fn owned_oof(oof : ArrayView[OofCandidate]) -> Array[OofCandidate] {
+  if oof.length() == 0 {
+    empty_oof_candidates
+  } else {
+    oof.to_owned()
+  }
+}
+
+///|
+/// One-allocation equivalent of
+/// `LayoutOutput::new(..).with_first_baseline(..).with_overflow_rect(..).with_oof(..)`
+/// used by the container algorithms' final output.
+fn layout_output_box(
+  width : Double,
+  height : Double,
+  first_baseline : Double?,
+  left : Double,
+  top : Double,
+  right : Double,
+  bottom : Double,
+  content_width : Double,
+  content_height : Double,
+  oof : ArrayView[OofCandidate],
+) -> LayoutOutput {
+  {
+    width,
+    height,
+    content_width,
+    content_height,
+    overflow_left: left,
+    overflow_top: top,
+    overflow_right: right,
+    overflow_bottom: bottom,
+    first_baseline,
+    top_margin_pos: 0.0,
+    top_margin_neg: 0.0,
+    bottom_margin_pos: 0.0,
+    bottom_margin_neg: 0.0,
+    margins_can_collapse_through: false,
+    oof_candidates: owned_oof(oof),
+  }
 }
 
 ///|

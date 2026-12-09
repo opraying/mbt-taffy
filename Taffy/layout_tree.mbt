@@ -185,6 +185,28 @@ fn LayoutTree::set_last(
 }
 
 ///|
+/// `set_last(node, Some((inputs, output)))` that skips the tuple/`Some`
+/// allocation when the node already records the same output object for an
+/// equal input (the common re-layout cache-hit case).
+fn LayoutTree::set_last_if_changed(
+  self : LayoutTree,
+  node : NodeId,
+  inputs : LayoutInput,
+  output : LayoutOutput,
+) -> Unit {
+  match self.nodes[node.key()] {
+    Some(n) =>
+      match n.last {
+        Some((li, lo)) if physical_equal(lo, output) &&
+          (physical_equal(li, inputs) || layout_input_eq_nan_safe(li, inputs)) =>
+          ()
+        _ => n.last = Some((inputs, output))
+      }
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
 #inline(never)
 fn LayoutTree::get_last(
   self : LayoutTree,

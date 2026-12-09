@@ -217,7 +217,8 @@ fn grid_item_measure_contribution(
   )
   fn add_opt(v : Double?, d : Double) -> Double? {
     match v {
-      Some(x) => Some(x + d)
+      // `x + 0.0` only differs from `x` for `-0.0`; reuse the box otherwise.
+      Some(x) => if d == 0.0 && x != 0.0 { v } else { Some(x + d) }
       None => None
     }
   }
@@ -225,11 +226,11 @@ fn grid_item_measure_contribution(
   let sh0 = flex_resolve_dimension(style.height, area_h)
   let (sw1, sh1) = size_apply_aspect_ratio(
     match sw0 {
-      Some(v) => Some(v)
+      Some(_) => sw0
       None => style.intrinsic_width
     },
     match sh0 {
-      Some(v) => Some(v)
+      Some(_) => sh0
       None => style.intrinsic_height
     },
     style.aspect_ratio,

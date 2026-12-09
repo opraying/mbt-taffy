@@ -116,7 +116,8 @@ pub fn flex_generate_anonymous_items(
   constants : FlexAlgoConstants,
 ) -> Array[FlexItem] {
   let children = tree.children(node)
-  let items : Array[FlexItem] = []
+  // Pre-sized: one allocation instead of log2(n) grow-and-copy steps.
+  let items : Array[FlexItem] = Array(capacity=children.length())
   let mut order : UInt32 = 0U
   let percent_main = if constants.known_main_size_is_definite {
     Some(constants.inner_main)

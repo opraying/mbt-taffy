@@ -52,7 +52,7 @@ fn grid_track_sizing_algorithm(
     return
   }
   // §11.5 Resolve Intrinsic Track Sizes: partition non-flex items (sorted by ascending span) + flex items.
-  let non_flex_idx : Array[Int32] = []
+  let non_flex_idx : Array[Int32] = Array(capacity=items.length())
   let flex_idx : Array[Int32] = []
   for idx in 0..<items.length() {
     if items[idx].crosses_flex(is_inline) {

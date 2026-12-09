@@ -514,6 +514,38 @@ pub fn size_apply_aspect_ratio(
 }
 
 ///|
+/// Width half of `size_apply_aspect_ratio` (`ratio <= 0.0` = no ratio).
+fn ar_transfer_w(width : Double?, height : Double?, ratio : Double) -> Double? {
+  if ratio <= 0.0 {
+    return width
+  }
+  match width {
+    Some(_) => width
+    None =>
+      match height {
+        Some(h) => Some(h * ratio)
+        None => None
+      }
+  }
+}
+
+///|
+/// Height half of `size_apply_aspect_ratio` (`ratio <= 0.0` = no ratio).
+fn ar_transfer_h(width : Double?, height : Double?, ratio : Double) -> Double? {
+  if ratio <= 0.0 {
+    return height
+  }
+  match height {
+    Some(_) => height
+    None =>
+      match width {
+        Some(w) => Some(w / ratio)
+        None => None
+      }
+  }
+}
+
+///|
 /// Prefer style size; if Auto, use replaced intrinsic; apply aspect-ratio +
 /// `box-sizing: content-box` adjustment; then clamp by min/max.
 pub fn style_sized_axes(
@@ -528,21 +560,34 @@ pub fn style_sized_axes(
   )
   fn add_opt(v : Double?, delta : Double) -> Double? {
     match v {
-      Some(x) => Some(x + delta)
+      Some(x) =>
+        // `x + 0.0` only differs from `x` for `-0.0`; reuse the box otherwise.
+        if delta == 0.0 && x != 0.0 {
+          v
+        } else {
+          Some(x + delta)
+        }
       None => None
     }
   }
   let w0 = flex_resolve_dimension(style.width, parent_w)
   let h0 = flex_resolve_dimension(style.height, parent_h)
   let w = match w0 {
-    Some(v) => Some(v)
+    Some(_) => w0
     None => style.intrinsic_width
   }
   let h = match h0 {
-    Some(v) => Some(v)
+    Some(_) => h0
     None => style.intrinsic_height
   }
-  let (w2, h2) = size_apply_aspect_ratio(w, h, style.aspect_ratio)
+  // Aspect-ratio transfer per axis without intermediate tuples; identical to
+  // `size_apply_aspect_ratio` (a ratio <= 0 or None leaves both axes as is).
+  let ratio = match style.aspect_ratio {
+    Some(r) if r > 0.0 => r
+    _ => 0.0
+  }
+  let w2 = ar_transfer_w(w, h, ratio)
+  let h2 = ar_transfer_h(w, h, ratio)
   let w2b = if w0 is Some(_) || (w is None && w2 is Some(_)) {
     add_opt(w2, adj_w)
   } else {
@@ -553,20 +598,14 @@ pub fn style_sized_axes(
   } else {
     h2
   }
-  let (min_w_ar, min_h_ar) = size_apply_aspect_ratio(
-    flex_resolve_dimension(style.min_width, parent_w),
-    flex_resolve_dimension(style.min_height, parent_h),
-    style.aspect_ratio,
-  )
-  let (max_w_ar, max_h_ar) = size_apply_aspect_ratio(
-    flex_resolve_dimension(style.max_width, parent_w),
-    flex_resolve_dimension(style.max_height, parent_h),
-    style.aspect_ratio,
-  )
-  let min_w = add_opt(min_w_ar, adj_w)
-  let min_h = add_opt(min_h_ar, adj_h)
-  let max_w = add_opt(max_w_ar, adj_w)
-  let max_h = add_opt(max_h_ar, adj_h)
+  let min_w0 = flex_resolve_dimension(style.min_width, parent_w)
+  let min_h0 = flex_resolve_dimension(style.min_height, parent_h)
+  let max_w0 = flex_resolve_dimension(style.max_width, parent_w)
+  let max_h0 = flex_resolve_dimension(style.max_height, parent_h)
+  let min_w = add_opt(ar_transfer_w(min_w0, min_h0, ratio), adj_w)
+  let min_h = add_opt(ar_transfer_h(min_w0, min_h0, ratio), adj_h)
+  let max_w = add_opt(ar_transfer_w(max_w0, max_h0, ratio), adj_w)
+  let max_h = add_opt(ar_transfer_h(max_w0, max_h0, ratio), adj_h)
   let w3 = flex_clamp_size(w2b, min_w, max_w)
   let h3 = flex_clamp_size(h2b, min_h, max_h)
   (w3, h3)

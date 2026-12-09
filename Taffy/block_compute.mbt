@@ -601,10 +601,18 @@ fn block_compute_inner(
     ov_acc, client_w, client_h, is_rtl, false, is_sc,
   )
   let out = {
-    ..LayoutOutput::new(width=outer_w, height=outer_h)
-    .with_first_baseline(first_baseline)
-    .with_overflow_rect(fov.left, fov.top, fov.right, fov.bottom, scw, sch)
-    .with_oof(oof_acc),
+    ..layout_output_box(
+      outer_w,
+      outer_h,
+      first_baseline,
+      fov.left,
+      fov.top,
+      fov.right,
+      fov.bottom,
+      scw,
+      sch,
+      oof_acc,
+    ),
     top_margin_pos: out_top_m.positive,
     top_margin_neg: out_top_m.negative,
     bottom_margin_pos: out_bot_m.positive,
@@ -689,8 +697,17 @@ pub fn compute_block_layout(
       style.padding.vertical() == 0.0 &&
       style.border.vertical() == 0.0
     let out = {
-      ..LayoutOutput::new(width~, height~).with_overflow_rect(
-        0.0, 0.0, 0.0, 0.0, cw, ch,
+      ..layout_output_box(
+        width,
+        height,
+        None,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        cw,
+        ch,
+        empty_oof_candidates[:],
       ),
       margins_can_collapse_through: can_collapse,
     }

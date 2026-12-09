@@ -399,11 +399,11 @@ fn block_known_axes(
     (None, None)
   }
   let styled_w = match styled_w0 {
-    Some(v) => Some(v)
+    Some(_) => styled_w0
     None => stub_w
   }
   let styled_h = match styled_h0 {
-    Some(v) => Some(v)
+    Some(_) => styled_h0
     None => stub_h
   }
   let (pb_w, pb_h) = resolve_padding_border_axes(
@@ -532,10 +532,10 @@ fn block_child_known_axes(
   }
   let width_from_style = resolved_w is Some(_) || kw_w is Some(_)
   let w0 = match resolved_w {
-    Some(v) => Some(v)
+    Some(_) => resolved_w
     None =>
       match kw_w {
-        Some(v) => Some(v)
+        Some(_) => kw_w
         None =>
           match child_style.width {
             Auto | Fr(_) | Percent(_) | Stretch | Calc(_) =>
@@ -554,7 +554,7 @@ fn block_child_known_axes(
       }
   }
   let h0 = match resolved_h {
-    Some(v) => Some(v)
+    Some(_) => resolved_h
     None => kw_h
   }
   let (w1, h1) = size_apply_aspect_ratio(w0, h0, child_style.aspect_ratio)

@@ -83,9 +83,21 @@ fn mixed_axis_cache_key(kd : Double?, avs : AvailableSpace) -> UInt32 {
 /// Compute the bit-packed `(kd_available_space, parent_size_with_axis)` `UInt64` cache keys
 /// for a `LayoutInput` (mirroring Taffy 0.16.0 `CacheKey`).
 pub fn cache_key_bits(input : LayoutInput) -> (UInt64, UInt64) {
+  (cache_kd_key(input), cache_parent_key(input))
+}
+
+///|
+/// Known-dimension / available-space half of `cache_key_bits` (no tuple, used
+/// by `LayoutCache::get` / `store` on every child layout).
+fn cache_kd_key(input : LayoutInput) -> UInt64 {
   let kd_hi = mixed_axis_cache_key(input.known_width, input.available.width).to_uint64()
   let kd_lo = mixed_axis_cache_key(input.known_height, input.available.height).to_uint64()
-  let kd_key = (kd_hi << 32) | kd_lo
+  (kd_hi << 32) | kd_lo
+}
+
+///|
+/// Parent-size + requested-axis half of `cache_key_bits`.
+fn cache_parent_key(input : LayoutInput) -> UInt64 {
   let pw_hi = option_f64_cache_key(input.parent_width).to_uint64()
   let ph_lo = option_f64_cache_key(input.parent_height).to_uint64()
   let axis_bits : UInt64 = match input.axis {
@@ -93,8 +105,7 @@ pub fn cache_key_bits(input : LayoutInput) -> (UInt64, UInt64) {
     Vertical => CACHE_SIGN_BIT_2
     Both => CACHE_BOTH_SIGN_BITS
   }
-  let parent_key = (((pw_hi << 32) | ph_lo) & CACHE_NON_SIGN_MASK) | axis_bits
-  (kd_key, parent_key)
+  (((pw_hi << 32) | ph_lo) & CACHE_NON_SIGN_MASK) | axis_bits
 }
 
 ///|
@@ -220,7 +231,8 @@ pub fn LayoutCache::get(
     return None
   }
   let mode = cache_mode_bits(input)
-  let (kd_key, parent_key) = cache_key_bits(input)
+  let kd_key = cache_kd_key(input)
+  let parent_key = cache_parent_key(input)
   match input.run_mode {
     PerformLayout =>
       if self.has_final &&
@@ -306,7 +318,8 @@ pub fn LayoutCache::store(
     return
   }
   let mode = cache_mode_bits(input)
-  let (kd_key, parent_key) = cache_key_bits(input)
+  let kd_key = cache_kd_key(input)
+  let parent_key = cache_parent_key(input)
   match input.run_mode {
     PerformLayout => {
       self.is_empty_flag = false

@@ -43,7 +43,8 @@ pub fn compute_grid_layout_with_measure(
   )
   fn add_opt(v : Double?, d : Double) -> Double? {
     match v {
-      Some(x) => Some(x + d)
+      // `x + 0.0` only differs from `x` for `-0.0`; reuse the box otherwise.
+      Some(x) => if d == 0.0 && x != 0.0 { v } else { Some(x + d) }
       None => None
     }
   }
@@ -86,7 +87,7 @@ pub fn compute_grid_layout_with_measure(
   let outer_w = max_opt(
     flex_clamp_size(
       match inputs.known_width {
-        Some(v) => Some(v)
+        Some(_) => inputs.known_width
         None => pref_w
       },
       min_w,
@@ -97,7 +98,7 @@ pub fn compute_grid_layout_with_measure(
   let outer_h = max_opt(
     flex_clamp_size(
       match inputs.known_height {
-        Some(v) => Some(v)
+        Some(_) => inputs.known_height
         None => pref_h
       },
       min_h,
@@ -148,18 +149,18 @@ pub fn compute_grid_layout_with_measure(
   }
   // 2. Resolve explicit grid sizes (including `repeat(auto-fill)` / `repeat(auto-fit)`).
   let af_w_outer = match outer_w {
-    Some(v) => Some(v)
+    Some(_) => outer_w
     None =>
       match max_w {
-        Some(v) => Some(v)
+        Some(_) => max_w
         None => min_w
       }
   }
   let af_h_outer = match outer_h {
-    Some(v) => Some(v)
+    Some(_) => outer_h
     None =>
       match max_h {
-        Some(v) => Some(v)
+        Some(_) => max_h
         None => min_h
       }
   }
@@ -200,9 +201,10 @@ pub fn compute_grid_layout_with_measure(
     explicit_rows = MAX_GRID_TRACKS
   }
   // 3. Collect in-flow grid items and resolve their OriginZero placements.
-  let items : Array[GridItemState] = []
-  let oz_placements : Array[(OzAxisPair, OzAxisPair)] = []
   let child_n = tree.child_count(node)
+  // Pre-sized to the child count (upper bound of in-flow items).
+  let items : Array[GridItemState] = Array(capacity=child_n)
+  let oz_placements : Array[(OzAxisPair, OzAxisPair)] = Array(capacity=child_n)
   let mut order_i : UInt32 = 0U
   for ci in 0..<child_n {
     let child = tree.get_child_id(node, ci)
@@ -603,17 +605,18 @@ pub fn compute_grid_layout_with_measure(
       }
     }
   }
-  LayoutOutput::new(width~, height~)
-  .with_first_baseline(grid_baseline)
-  .with_overflow_rect(
+  layout_output_box(
+    width,
+    height,
+    grid_baseline,
     final_ov.left,
     final_ov.top,
     final_ov.right,
     final_ov.bottom,
     scroll_cw,
     scroll_ch,
+    oof_list,
   )
-  .with_oof(oof_list)
 }
 
 ///|
