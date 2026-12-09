@@ -260,6 +260,35 @@ fn grid_item_measure_contribution(
     item.baseline_shim,
     !is_inline,
   )
+  let is_replaced = style.item_is_replaced ||
+    style.intrinsic_width is Some(_) ||
+    style.intrinsic_height is Some(_)
+  let justify_stretch = match item.justify_self {
+    Stretch => true
+    Normal => !style.width.is_sizing_keyword() && !is_replaced
+    _ => false
+  }
+  let known_w : Double? = match known_w {
+    Some(_) => known_w
+    None =>
+      if !is_inline &&
+        justify_stretch &&
+        !style.margin_auto.left &&
+        !style.margin_auto.right &&
+        style.aspect_ratio is None {
+        match area_w {
+          Some(aw) => {
+            let rem = aw - other_margin_sum
+            let raw = if rem > 0.0 { rem } else { 0.0 }
+            let clamped = flex_clamp_size(Some(raw), min_w, max_w).unwrap()
+            Some(if clamped < pb_w { pb_w } else { clamped })
+          }
+          None => None
+        }
+      } else {
+        None
+      }
+  }
   let avail_other : AvailableSpace = match
     (if is_inline { area_h } else { area_w }) {
     Some(v) => {
