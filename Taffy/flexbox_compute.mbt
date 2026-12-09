@@ -322,6 +322,25 @@ pub fn compute_flexbox_layout(
           }
           return compute_flexbox_layout(tree, node, capped, measure)
         }
+        // Any other auto-width container is shrink-to-fit under its max-width:
+        // content must wrap at the cap (CSS `min(max-content, max-width)`), so
+        // the offered width never exceeds it.
+        if cap > 0.0 {
+          let over = match inputs.available.width {
+            Definite(a) => a > cap
+            MaxContent => true
+            MinContent => false
+          }
+          if over {
+            let capped = {
+              ..inputs,
+              parent_width: parent_w,
+              parent_height: parent_h,
+              available: { ..inputs.available, width: Definite(cap), },
+            }
+            return compute_flexbox_layout(tree, node, capped, measure)
+          }
+        }
       }
       None => ()
     }

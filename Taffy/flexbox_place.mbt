@@ -300,7 +300,11 @@ fn flex_place_items_full(
       let x = x_flow + rdx
       let y = y_flow + rdy
       let avail = SizeSpace::definite(width=w, height=h)
-      let child_in = LayoutInput::perform_layout_known(avail, Some(w), Some(h))
+      // Percentages on the item itself (`max-w-[80%]`) resolve against the
+      // container's content box, not the item's own final size.
+      let child_in = LayoutInput::perform_layout_known(avail, Some(w), Some(h)).with_parent_size(
+        cb_w, cb_h,
+      )
       let child_out = tree.compute_child_layout(item.node, child_in, measure)
       if child_out.oof_candidates.length() > 0 {
         if bubbled_oof.is_empty() {

@@ -97,7 +97,47 @@ pub fn flex_apply_base_sizes(
       )
     }
     let main_from_size = if constants.is_row { size_w2 } else { size_h2 }
-    let cross_from_size = if constants.is_row { size_h2 } else { size_w2 }
+    let styled_cross_from_size = if constants.is_row {
+      size_h2
+    } else {
+      size_w2
+    }
+    // CSS Flexbox §9.2 / taffy `determine_flex_base_size`: in a single-line
+    // container with a definite cross size, a stretched item whose cross size is
+    // `auto` is measured at the stretched cross size (clamped by its own
+    // min/max), so wrapping content reports its height at the width it will
+    // really get instead of at the container's available width.
+    let cross_from_size : Double? = match styled_cross_from_size {
+      Some(v) => Some(v)
+      None =>
+        if !constants.is_wrap &&
+          constants.has_definite_cross &&
+          (item.align_self == Stretch || item.align_self == Normal) &&
+          !item.margin_cross_start_auto &&
+          !item.margin_cross_end_auto &&
+          style.aspect_ratio is None {
+          let cross_pct = Some(constants.inner_cross)
+          let mut s = constants.inner_cross -
+            item.margin_cross_start -
+            item.margin_cross_end
+          let (min_c, max_c) = if constants.is_row {
+            (style.min_height, style.max_height)
+          } else {
+            (style.min_width, style.max_width)
+          }
+          match flex_resolve_dimension(max_c, cross_pct) {
+            Some(hi) => if s > hi + adj_cross { s = hi + adj_cross }
+            None => ()
+          }
+          match flex_resolve_dimension(min_c, cross_pct) {
+            Some(lo) => if s < lo + adj_cross { s = lo + adj_cross }
+            None => ()
+          }
+          Some(if s > 0.0 { s } else { 0.0 })
+        } else {
+          None
+        }
+    }
     let resolved_basis = match
       flex_resolve_dimension(style.flex_basis, percent_main) {
       Some(v) => Some(v + adj_main)
@@ -195,6 +235,8 @@ pub fn flex_apply_base_sizes(
                         } else {
                           None
                         },
+                        parent_width=flex_child_parent_width(constants),
+                        parent_height=flex_child_parent_height(constants),
                       ),
                       measure,
                     )
@@ -227,7 +269,7 @@ pub fn flex_apply_base_sizes(
     item.flex_basis = basis
     item.inner_flex_basis = if inner < 0.0 { 0.0 } else { inner }
     item.flex_basis_is_definite = definite
-    match cross_from_size {
+    match styled_cross_from_size {
       Some(v) => {
         item.hypothetical_cross = v
         item.target_cross = v
@@ -313,7 +355,6 @@ pub fn flex_apply_base_sizes(
     } else {
       tr_min_h
     }
-    ignore(adj_cross)
     item.max_main = max_main
     let item_overflow_main = if constants.is_row {
       style.overflow_x
@@ -357,6 +398,8 @@ pub fn flex_apply_base_sizes(
               },
               known_width=if constants.is_row { None } else { cross_from_size },
               known_height=if constants.is_row { cross_from_size } else { None },
+              parent_width=flex_child_parent_width(constants),
+              parent_height=flex_child_parent_height(constants),
               sizing_mode=if main_from_size is Some(_) ||
                 cross_from_size is Some(_) {
                 ContentSize
@@ -771,6 +814,8 @@ pub fn flex_determine_hypothetical_cross(
           } else {
             Some(item.target_main)
           },
+          parent_width=flex_child_parent_width(constants),
+          parent_height=flex_child_parent_height(constants),
         ),
         measure,
       )
@@ -827,7 +872,10 @@ pub fn flex_calculate_children_base_lines(
       }
       let measured = tree.compute_child_layout(
         item.node,
-        LayoutInput::compute_size(available),
+        LayoutInput::compute_size(available).with_parent_size(
+          flex_child_parent_width(constants),
+          flex_child_parent_height(constants),
+        ),
         measure,
       )
       item.first_baseline = measured.first_baseline
@@ -837,5 +885,40 @@ pub fn flex_calculate_children_base_lines(
       }
       item.baseline = base + item.margin_cross_start
     }
+  }
+}
+
+///|
+/// Containing-block width a flex item resolves its own percentages against: the
+/// container's content-box width when it is definite. Without it the child falls
+/// back to its *available* width, which after flexing is the item's own size
+/// (`max-w-[80%]` would then apply twice).
+fn flex_child_parent_width(constants : FlexAlgoConstants) -> Double? {
+  if constants.is_row {
+    if constants.known_main_size_is_definite || constants.has_definite_main {
+      Some(constants.inner_main)
+    } else {
+      None
+    }
+  } else if constants.has_definite_cross {
+    Some(constants.inner_cross)
+  } else {
+    None
+  }
+}
+
+///|
+/// Containing-block height counterpart of `flex_child_parent_width`.
+fn flex_child_parent_height(constants : FlexAlgoConstants) -> Double? {
+  if constants.is_row {
+    if constants.has_definite_cross {
+      Some(constants.inner_cross)
+    } else {
+      None
+    }
+  } else if constants.known_main_size_is_definite {
+    Some(constants.inner_main)
+  } else {
+    None
   }
 }
