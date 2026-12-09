@@ -464,7 +464,9 @@ pub fn resolve_style_row_gap(
   calc : ((Int32, Double) -> Double)?,
 ) -> Double {
   match style.row_gap_dim {
-    None => if style.row_gap > 0.0 { style.row_gap } else { style.gap }
+    // A negative gap is not CSS `gap`; it carries Tailwind's `-space-y-*`
+    // (negative sibling margins), so stacked items overlap by that amount.
+    None => if style.row_gap != 0.0 { style.row_gap } else { style.gap }
     Some(dim) =>
       match resolve_dim_with_calc(dim, cb_height, calc) {
         Some(v) => if v > 0.0 { v } else { 0.0 }
@@ -481,7 +483,8 @@ pub fn resolve_style_column_gap(
   calc : ((Int32, Double) -> Double)?,
 ) -> Double {
   match style.column_gap_dim {
-    None => if style.column_gap > 0.0 { style.column_gap } else { style.gap }
+    // See `resolve_style_row_gap`: negative = `-space-x-*` overlap.
+    None => if style.column_gap != 0.0 { style.column_gap } else { style.gap }
     Some(dim) =>
       match resolve_dim_with_calc(dim, cb_width, calc) {
         Some(v) => if v > 0.0 { v } else { 0.0 }

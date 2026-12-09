@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9 (2026-12-09)
+
+- **Negative `row_gap` / `column_gap` are honoured** by `resolve_style_row_gap` / `resolve_style_column_gap`. They are not CSS `gap` values: style lowering uses them for Tailwind `-space-x-*` / `-space-y-*` (negative sibling margins), so overlapping dot clusters and avatar stacks lay out like the browser.
+
 ## 0.3.2 (2026-12-03)
 
 - **CSS Grid `%` & `calc()` Edge Resolution**: Resolved `padding_dim`, `border_dim`, and `margin_dim` via `resolve_padding_border_axes`, `resolve_box_sizing_adjustment`, `resolve_style_padding`, `resolve_style_border`, and `resolve_style_margin` with `tree.calc_resolver` across Grid track sizing (`grid_item.mbt`), baseline shimming (`grid_distribute.mbt`), overflow/client box & OOF static positioning (`grid_compute.mbt`), and item border/overflow calculation (`grid_align.mbt`).
