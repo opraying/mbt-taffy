@@ -163,7 +163,7 @@ test "WPT cumulative round_tree_cumulative eliminates seams across fractional DP
 
 ///|
 test "Layout geometry primitives and version contract" {
-  assert_eq(@Taffy.version(), "0.3.8")
+  assert_eq(@Taffy.version(), "0.3.10")
   let p = @Taffy.Point::new(x=3.0, y=4.0)
   assert_eq(p.length(), 5.0)
   assert_eq(p.add(@Taffy.Point::splat(1.0)), @Taffy.Point::new(x=4.0, y=5.0))

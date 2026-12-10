@@ -35,7 +35,8 @@ pub fn flex_balanced_line_item_counts(
     return []
   }
   let g = bal_to_size(gap)
-  let limit = line_limit
+  // Match greedy wrap's 1e-6 IEEE-754 ULP tolerance across padding/roundtrip boundaries
+  let limit = line_limit + 1.0e-6
   let prefix : Array[Double] = Array::make(n, 0.0)
   let is_zero : Array[Bool] = Array::make(n, false)
   let mut acc = 0.0

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10 (2026-12-10)
+
+- **Flex-wrap IEEE-754 ULP tolerance (`1.0e-6`)**: `flex_collect_lines` (`Taffy/flexbox_flexible.mbt`) and `flex_balanced_line_item_counts` (`Taffy/flexbox_balance.mbt`) now tolerate `1.0e-6` rounding drift when comparing accumulated line main size against `limit`, preventing spurious second-line wrapping when a parent's `(content + padding) - padding` roundtrip drops 1–2 ULPs across a power-of-2 boundary.
+
 ## 0.3.9 (2026-12-09)
 
 - **Negative `row_gap` / `column_gap` are honoured** by `resolve_style_row_gap` / `resolve_style_column_gap`. They are not CSS `gap` values: style lowering uses them for Tailwind `-space-x-*` / `-space-y-*` (negative sibling margins), so overlapping dot clusters and avatar stacks lay out like the browser.

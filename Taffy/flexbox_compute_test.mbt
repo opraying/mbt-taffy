@@ -664,3 +664,54 @@ test "flex_clip_overflow_does_not_enable_scrollport" {
   // Clip preserves min-content floor (default_leaf_measure gives 40px for 5 chars)
   assert_eq(tree.unrounded_layout(leaf).width, 40.0)
 }
+
+///|
+test "flex_wrap_ignores_ieee754_ulp_loss_across_padding_roundtrip" {
+  let tree = @Taffy.LayoutTree::new()
+  // 57.2 + 8 + 88.4 + 8 + 88.4 == 250.00000000000003; (250.00000000000003 + 32) - 32 == 250.0
+  let a = tree.new_leaf(
+    @Taffy.LayoutStyle::default().with_size(width=57.2, height=23.0),
+  )
+  let b = tree.new_leaf(
+    @Taffy.LayoutStyle::default().with_size(width=88.4, height=23.0),
+  )
+  let c = tree.new_leaf(
+    @Taffy.LayoutStyle::default().with_size(width=88.4, height=23.0),
+  )
+  let wrap_row = tree.new_with_children(
+    @Taffy.LayoutStyle::default()
+    .with_flex_direction(@Taffy.Row)
+    .with_wrap(@Taffy.Wrap)
+    .with_column_gap(8.0)
+    .with_row_gap(8.0),
+    [a, b, c],
+  )
+  let card = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::default().with_flex_direction(@Taffy.Column),
+      padding: @Taffy.Edges::all(16.0),
+      align_items: @Taffy.AlignItems::Start,
+    },
+    [wrap_row],
+  )
+  let root = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::default().with_flex_direction(@Taffy.Column),
+      align_items: @Taffy.AlignItems::Start,
+      width: @Taffy.Dimension::Length(448.0),
+      height: @Taffy.Dimension::Length(400.0),
+    },
+    [card],
+  )
+  ignore(
+    tree.compute_child_layout(
+      root,
+      @Taffy.LayoutInput::perform_layout(
+        @Taffy.SizeSpace::definite(width=448.0, height=400.0),
+      ),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+  assert_eq(tree.unrounded_layout(c).y, 0.0)
+  assert_eq(tree.unrounded_layout(wrap_row).height, 23.0)
+}

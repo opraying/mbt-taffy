@@ -502,6 +502,8 @@ pub fn flex_collect_lines(
       lines
     }
     Definite(limit) => {
+      // Allow tiny IEEE-754 ULP drift (e.g., `(sum + padding) - padding` across power-of-2 boundaries)
+      let wrap_eps = 1.0e-6
       let mut start = 0
       while start < n {
         let mut line_length = 0.0
@@ -509,7 +511,7 @@ pub fn flex_collect_lines(
         while end < n {
           let gap = if end == start { 0.0 } else { gap_main }
           let next_len = line_length + items[end].hypothetical_outer_main + gap
-          if next_len > limit && end != start {
+          if next_len > limit + wrap_eps && end != start {
             break
           }
           line_length = next_len
