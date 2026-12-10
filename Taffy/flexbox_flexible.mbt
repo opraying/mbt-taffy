@@ -821,7 +821,7 @@ pub fn flex_determine_hypothetical_cross(
         ),
         measure,
       )
-      if item.first_baseline is None {
+      if measured.first_baseline is Some(_) {
         item.first_baseline = measured.first_baseline
       }
       let raw = if constants.is_row { measured.height } else { measured.width }
@@ -839,9 +839,8 @@ pub fn flex_determine_hypothetical_cross(
 }
 
 ///|
-/// Lite baselines: LayoutOutput has no baselines → use height (+ cross-start
-/// margin) like taffy `unwrap_or(height)`. Only rows; skip lines with ≤1
-/// baseline participant.
+/// Compute baselines for row flex items participating in baseline alignment,
+/// falling back to `measured.height` when a child reports `first_baseline: None`.
 pub fn flex_calculate_children_base_lines(
   tree : LayoutTree,
   items : ArrayView[FlexItem],
@@ -860,7 +859,7 @@ pub fn flex_calculate_children_base_lines(
         n_base = n_base + 1
       }
     }
-    if n_base <= 1 {
+    if n_base == 0 {
       continue
     }
     for i = line.start; i < end; i = i + 1 {
@@ -874,9 +873,12 @@ pub fn flex_calculate_children_base_lines(
       }
       let measured = tree.compute_child_layout(
         item.node,
-        LayoutInput::compute_size(available).with_parent_size(
-          flex_child_parent_width(constants),
-          flex_child_parent_height(constants),
+        LayoutInput::compute_size_axis(
+          available,
+          Both,
+          known_width=Some(item.target_main),
+          parent_width=flex_child_parent_width(constants),
+          parent_height=flex_child_parent_height(constants),
         ),
         measure,
       )

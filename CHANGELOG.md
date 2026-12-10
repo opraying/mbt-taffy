@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.11 (2026-12-10)
+
+- **Automatic `dirty_boundaries` draining in `compute_layout_with_measure` (`B-P0-01`)**: `LayoutTree::compute_layout_with_measure` now drains pending `dirty_boundaries` belonging to `root` before resolving root layout (skipping redundant sub-root relayout when all ancestors up to `root` are already dirty, skipping hidden ancestors, and preserving multi-root isolation and idempotent explicit `relayout_boundaries`).
+- **Definite-height monotonic text measure caching, `MEASURED = 8` ring eviction, Yoga cross-mode reuse, and exact-input leaf dedup (`B-P1-03`)**:
+  - Replaced the `n.measured = None` capacity cliff in `record_measured` with a bounded ring cursor (`LayoutNode.measured_cursor`).
+  - Replaced `find_monotonic_text_measure` with two-tier `find_leaf_measured_hit` (Tier 1 exact-input dedup across `RunMode`/`RequestedAxis` and unused `parent_width`/`parent_height`; Tier 2 Yoga cross-mode `sizeIsExactAndMatchesOldMeasuredSize`, `oldSizeIsMaxContentAndStillFits`, `newSizeIsStricterAndStillValid`, and unconstrained definite-height text reuse with `%`/`Calc` parent-size guards), preserving cached `first_baseline`.
+  - Stored non-Grid `ComputeSize` outputs under `RequestedAxis::Both` in `LayoutCache`.
+- **Flexbox baseline fixes (`B-P1-01a/b/c`)**:
+  - Computed baseline for single baseline-aligned row children (`n_base == 0` skip instead of `n_base <= 1`).
+  - Passed `known_width=Some(item.target_main)` in `flex_calculate_children_base_lines` and propagated refreshed `first_baseline` from `flex_determine_hypothetical_cross` and `flex_place_items_full`.
+  - Computed column flex container `first_baseline` from the actual placed `y` (honouring `justify-content`, `column-reverse`, main auto-margins, and `position: relative` offsets across both `PerformLayout` and `ComputeSize`) with child bottom-edge fallback when `first_baseline` is `None`.
+- **Text-node pixel-grid ceiling (`B-P1-02`)**: Added `round_text_box_cumulative` and `round_box_cumulative_with(..., is_text~ : Bool = false)` (floor left/top, ceil fractional right/bottom without inflating already pixel-aligned text), automatically applied by `LayoutTree::round_tree_cumulative` to text leaf nodes (`context is Some(_)`).
+- **`TaffyVirtual` `load_more_at` reset & last-item guard (`B-P0-02`)**: `ListState::update_window` now resets `load_more_at = None` when `!near_end` (symmetric with `load_more_at_start`) and requires the last item (`count - 1`) to be reached in the render window before firing `edges.end`.
+
 ## 0.3.10 (2026-12-10)
 
 - **Flex-wrap IEEE-754 ULP tolerance (`1.0e-6`)**: `flex_collect_lines` (`Taffy/flexbox_flexible.mbt`) and `flex_balanced_line_item_counts` (`Taffy/flexbox_balance.mbt`) now tolerate `1.0e-6` rounding drift when comparing accumulated line main size against `limit`, preventing spurious second-line wrapping when a parent's `(content + padding) - padding` roundtrip drops 1–2 ULPs across a power-of-2 boundary.

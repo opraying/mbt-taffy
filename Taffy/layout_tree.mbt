@@ -29,8 +29,10 @@ pub(all) struct LayoutNode {
   mut holder : Bool
   mut unstyled : Bool
   mut stale : Bool
-  /// Leaf measure history since cache clear; `None` once over [`MEASURED`].
+  /// Leaf measure history since cache clear (bounded ring buffer of size [`MEASURED`]).
   mut measured : Array[(LayoutInput, LayoutOutput)]?
+  /// Next overwrite index into `measured` once it reaches [`MEASURED`].
+  mut measured_cursor : Int32
   /// Descendants' hit extent outside this node's bounds ([`LayoutTree::update_overflow`]).
   mut overflow : Rect?
   /// Out-of-flow children claimed by this containing block (scaffold).
@@ -76,6 +78,7 @@ fn LayoutNode::new(style : LayoutStyle, context : LeafContext?) -> LayoutNode {
     unstyled: false,
     stale: true,
     measured: Some(empty_measured_arr),
+    measured_cursor: 0,
     overflow: None,
     hoisted: empty_node_id_arr,
     sticky_range: None,
@@ -90,6 +93,7 @@ fn LayoutNode::new(style : LayoutStyle, context : LeafContext?) -> LayoutNode {
 fn LayoutNode::clear_cache(self : LayoutNode) -> Unit {
   self.cache.clear()
   self.measured = Some(empty_measured_arr)
+  self.measured_cursor = 0
 }
 
 ///|

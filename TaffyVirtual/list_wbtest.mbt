@@ -509,3 +509,47 @@ test "list kept items stay rendered" {
   ignore(run_update_window(l, binds))
   assert_false(list_has_index(l, 3U))
 }
+
+///|
+test "B-P0-02: load_more_at resets when !near_end and requires last item reached" {
+  let st = list_fixture(100U, 50.0, 500.0)
+  st.end_threshold = 0.5
+  st.start_threshold = 0.5
+  st.moved_by_scroll = true
+
+  // 1. Scroll to bottom (total=5000, viewport=500, threshold=250 -> near_end at 4500, last=99).
+  st.offset = 4500.0
+  let u1 = st.update_window()
+  assert_true(u1.edges.end)
+  assert_eq(st.load_more_at, Some(100U))
+
+  // Staying near end with unchanged count does not re-fire.
+  let u1_dup = st.update_window()
+  assert_false(u1_dup.edges.end)
+
+  // 2. Scroll away (!near_end) -> load_more_at must reset to None so retry works after failed fetch.
+  st.offset = 0.0
+  let u2 = st.update_window()
+  assert_false(u2.edges.end)
+  assert_eq(st.load_more_at, None)
+
+  // 3. Scroll back to bottom with same count -> must fire edges.end again!
+  st.offset = 4500.0
+  let u3 = st.update_window()
+  assert_true(u3.edges.end)
+  assert_eq(st.load_more_at, Some(100U))
+
+  // 4. Last-item guard: large end_threshold where near_end is true before last item enters window.
+  let st2 = list_fixture(100U, 50.0, 500.0)
+  st2.end_threshold = 3.0 // 1500px before end -> near_end at offset >= 3000
+  // At offset=3100: viewport+overscan ends at 4100 -> last item in window is 82 < 99.
+  st2.offset = 3100.0
+  let u_early = st2.update_window()
+  assert_false(u_early.edges.end)
+  assert_eq(st2.load_more_at, None)
+  // Once scrolled far enough for last item (99) to enter render window -> fires edges.end.
+  st2.offset = 4200.0
+  let u_reached = st2.update_window()
+  assert_true(u_reached.edges.end)
+  assert_eq(st2.load_more_at, Some(100U))
+}

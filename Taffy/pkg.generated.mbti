@@ -208,9 +208,13 @@ pub fn resolve_style_row_gap(LayoutStyle, Double?, ((Int32, Double) -> Double)?)
 
 pub fn round_box_cumulative(LayoutBox, Double, Double, Double) -> LayoutBox
 
+pub fn round_box_cumulative_with(LayoutBox, Double, Double, Double, is_text? : Bool) -> LayoutBox
+
 pub fn round_layout_box_to_device(LayoutBox, Double) -> LayoutBox
 
 pub fn round_points_to_device(Double, Double) -> Double
+
+pub fn round_text_box_cumulative(LayoutBox, Double, Double, Double) -> LayoutBox
 
 pub fn same_snap(Double, Double, Double, Double, Double) -> Bool
 
@@ -851,6 +855,7 @@ pub(all) struct LayoutNode {
   mut unstyled : Bool
   mut stale : Bool
   mut measured : Array[(LayoutInput, LayoutOutput)]?
+  mut measured_cursor : Int32
   mut overflow : Rect?
   mut hoisted : Array[NodeId]
   mut sticky_range : ViewStickyRange?

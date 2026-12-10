@@ -715,3 +715,271 @@ test "flex_wrap_ignores_ieee754_ulp_loss_across_padding_roundtrip" {
   assert_eq(tree.unrounded_layout(c).y, 0.0)
   assert_eq(tree.unrounded_layout(wrap_row).height, 23.0)
 }
+
+///|
+test "B-P1-01a: single baseline-aligned row child exports true first_baseline" {
+  let tree = @Taffy.LayoutTree::new()
+  let leaf_a = tree.new_leaf_with_context(
+    {
+      ..@Taffy.LayoutStyle::default(),
+      width: @Taffy.Length(60.0),
+      height: @Taffy.Length(30.0),
+      align_self: Some(@Taffy.AlignItems::Baseline),
+    },
+    @Taffy.LeafContext::new(text="base-a"),
+  )
+  let row_a = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      width: @Taffy.Length(200.0),
+      height: @Taffy.Length(50.0),
+    },
+    [leaf_a],
+  )
+  let leaf_b = tree.new_leaf_with_context(
+    {
+      ..@Taffy.LayoutStyle::default(),
+      width: @Taffy.Length(60.0),
+      height: @Taffy.Length(30.0),
+      margin: { top: 12.0, right: 0.0, bottom: 0.0, left: 0.0, },
+      align_self: Some(@Taffy.AlignItems::Baseline),
+    },
+    @Taffy.LeafContext::new(text="base-b"),
+  )
+  let row_b = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      width: @Taffy.Length(200.0),
+      height: @Taffy.Length(50.0),
+    },
+    [leaf_b],
+  )
+  let measure = fn(
+    _input : @Taffy.LayoutInput,
+    _node : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    _style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    @Taffy.LayoutOutput::with_baseline(width=60.0, height=30.0, Some(24.0))
+  }
+  let vp = @Taffy.SizeSpace::definite(width=200.0, height=50.0)
+  let out_a = tree.compute_layout_with_measure(row_a, vp, measure)
+  let out_b = tree.compute_layout_with_measure(row_b, vp, measure)
+  assert_eq(out_a.first_baseline, Some(24.0))
+  assert_eq(out_b.first_baseline, Some(36.0))
+  assert_eq(tree.unrounded_layout(leaf_b).y, 12.0)
+}
+
+///|
+test "B-P1-01b: flex_calculate_children_base_lines passes known_width target_main" {
+  let tree = @Taffy.LayoutTree::new()
+  let item1 = tree.new_leaf_with_context(
+    { ..@Taffy.LayoutStyle::default(), flex_grow: 1.0, },
+    @Taffy.LeafContext::new(text="flex-grow-text"),
+  )
+  let item2 = tree.new_leaf_with_context(
+    {
+      ..@Taffy.LayoutStyle::default(),
+      width: @Taffy.Length(50.0),
+      height: @Taffy.Length(30.0),
+      flex_shrink: 0.0,
+    },
+    @Taffy.LeafContext::new(text="fixed-sibling"),
+  )
+  let row = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      width: @Taffy.Length(200.0),
+      align_items: @Taffy.AlignItems::Baseline,
+    },
+    [item1, item2],
+  )
+  let mut known_none_with_def150 = 0
+  let mut known_some150 = 0
+  let measure = fn(
+    input : @Taffy.LayoutInput,
+    node : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    _style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    if node == item1 {
+      match (input.known_width, input.available.width) {
+        (None, @Taffy.Definite(w)) if w == 150.0 => known_none_with_def150 += 1
+        (Some(w), _) if w == 150.0 => known_some150 += 1
+        _ => ()
+      }
+      match input.known_width {
+        Some(w) =>
+          @Taffy.LayoutOutput::with_baseline(width=w, height=20.0, Some(16.0))
+        None =>
+          @Taffy.LayoutOutput::with_baseline(
+            width=80.0,
+            height=40.0,
+            Some(32.0),
+          )
+      }
+    } else {
+      @Taffy.LayoutOutput::with_baseline(width=50.0, height=30.0, Some(24.0))
+    }
+  }
+  let out = tree.compute_layout_with_measure(
+    row,
+    @Taffy.SizeSpace::definite(width=200.0, height=100.0),
+    measure,
+  )
+  assert_eq(known_none_with_def150, 0)
+  assert_true(known_some150 >= 1)
+  assert_eq(out.first_baseline, Some(24.0))
+  assert_eq(tree.unrounded_layout(item1).y, 8.0)
+  assert_eq(tree.unrounded_layout(item2).y, 0.0)
+}
+
+///|
+test "B-P1-01c: column flex baseline uses placed y, column-reverse, relative offset, and fallback synthesis" {
+  let tree = @Taffy.LayoutTree::new()
+  // 1. justify-content: flex-end
+  let c_end = tree.new_leaf_with_context(
+    { ..@Taffy.LayoutStyle::default(), width: @Taffy.Length(100.0), },
+    @Taffy.LeafContext::new(text="c-end"),
+  )
+  let col_end = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(100.0),
+      height: @Taffy.Length(200.0),
+      justify_content: @Taffy.AlignContent::FlexEnd,
+    },
+    [c_end],
+  )
+  // 2. column-reverse
+  let c0 = tree.new_leaf_with_context(
+    { ..@Taffy.LayoutStyle::default(), width: @Taffy.Length(100.0), },
+    @Taffy.LeafContext::new(text="c0"),
+  )
+  let c1 = tree.new_leaf_with_context(
+    { ..@Taffy.LayoutStyle::default(), width: @Taffy.Length(100.0), },
+    @Taffy.LeafContext::new(text="c1"),
+  )
+  let col_rev = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      flex_direction: @Taffy.FlexDirection::ColumnReverse,
+      width: @Taffy.Length(100.0),
+      height: @Taffy.Length(200.0),
+    },
+    [c0, c1],
+  )
+  // 3. relative top offset
+  let c_rel = tree.new_leaf_with_context(
+    {
+      ..@Taffy.LayoutStyle::default(),
+      width: @Taffy.Length(100.0),
+      position: @Taffy.Relative,
+      inset: { ..@Taffy.InsetEdges::auto(), top: @Taffy.Length(15.0), },
+    },
+    @Taffy.LeafContext::new(text="c-rel"),
+  )
+  let col_rel = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(100.0),
+      height: @Taffy.Length(200.0),
+    },
+    [c_rel],
+  )
+  // 4. fixed-size leaf with baseline
+  let c_fixed_bl = tree.new_leaf_with_context(
+    @Taffy.LayoutStyle::fixed(100.0, 40.0),
+    @Taffy.LeafContext::new(text="c-fixed-bl"),
+  )
+  let col_fixed_bl = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(100.0),
+      height: @Taffy.Length(200.0),
+    },
+    [c_fixed_bl],
+  )
+  // 5. fixed-size leaf with no baseline -> bottom-edge fallback (40.0)
+  let c_fixed_none = tree.new_leaf(@Taffy.LayoutStyle::fixed(100.0, 40.0))
+  let col_fixed_none = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(100.0),
+      height: @Taffy.Length(200.0),
+      justify_content: @Taffy.AlignContent::FlexEnd,
+    },
+    [c_fixed_none],
+  )
+  let measure = fn(
+    _input : @Taffy.LayoutInput,
+    node : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    _style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    if node == c1 {
+      @Taffy.LayoutOutput::with_baseline(width=100.0, height=50.0, Some(40.0))
+    } else if node == c_fixed_none {
+      @Taffy.LayoutOutput::new(width=100.0, height=40.0)
+    } else {
+      @Taffy.LayoutOutput::with_baseline(width=100.0, height=40.0, Some(30.0))
+    }
+  }
+  let vp = @Taffy.SizeSpace::definite(width=100.0, height=200.0)
+  let out_end = tree.compute_layout_with_measure(col_end, vp, measure)
+  assert_eq(tree.unrounded_layout(c_end).y, 160.0)
+  assert_eq(out_end.first_baseline, Some(190.0))
+
+  let out_rev = tree.compute_layout_with_measure(col_rev, vp, measure)
+  assert_eq(tree.unrounded_layout(c0).y, 160.0)
+  assert_eq(out_rev.first_baseline, Some(190.0))
+
+  let out_rel = tree.compute_layout_with_measure(col_rel, vp, measure)
+  assert_eq(tree.unrounded_layout(c_rel).y, 15.0)
+  assert_eq(out_rel.first_baseline, Some(45.0))
+
+  let out_fixed_bl = tree.compute_layout_with_measure(col_fixed_bl, vp, measure)
+  assert_eq(out_fixed_bl.first_baseline, Some(30.0))
+
+  let out_fixed_none = tree.compute_layout_with_measure(
+    col_fixed_none, vp, measure,
+  )
+  assert_eq(tree.unrounded_layout(c_fixed_none).y, 160.0)
+  assert_eq(out_fixed_none.first_baseline, Some(200.0))
+
+  // 6. ComputeSize path: nested column flex (justify-end) inside an outer baseline-aligned row.
+  let inner_leaf = tree.new_leaf_with_context(
+    { ..@Taffy.LayoutStyle::default(), width: @Taffy.Length(80.0), },
+    @Taffy.LeafContext::new(text="inner"),
+  )
+  let nested_col = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(80.0),
+      min_height: @Taffy.Length(100.0),
+      justify_content: @Taffy.AlignContent::FlexEnd,
+    },
+    [inner_leaf],
+  )
+  let peer_leaf = tree.new_leaf_with_context(
+    { ..@Taffy.LayoutStyle::default(), width: @Taffy.Length(60.0), },
+    @Taffy.LeafContext::new(text="peer"),
+  )
+  let outer_row = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      width: @Taffy.Length(200.0),
+      align_items: @Taffy.AlignItems::Baseline,
+    },
+    [nested_col, peer_leaf],
+  )
+  let outer_out = tree.compute_layout_with_measure(
+    outer_row,
+    @Taffy.SizeSpace::definite(width=200.0, height=200.0),
+    measure,
+  )
+  // inner_leaf (h=40, bl=30) at y=60 in 100px col -> col baseline = 90.0.
+  // peer_leaf (h=40, bl=30) aligns to 90.0 -> peer y = 60.0.
+  assert_eq(outer_out.first_baseline, Some(90.0))
+  assert_eq(tree.unrounded_layout(peer_leaf).y, 60.0)
+}

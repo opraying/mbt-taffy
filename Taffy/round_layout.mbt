@@ -120,8 +120,95 @@ pub fn round_box_cumulative(
 }
 
 ///|
+const PIXEL_GRID_EPS : Double = 1.0e-4
+
+///|
+fn snap_pixel_floor(v : Double, ratio : Double) -> Double {
+  let r = if ratio > 0.0 { ratio } else { 1.0 }
+  let scaled = v * r
+  let nearest = scaled.round()
+  if (scaled - nearest).abs() <= PIXEL_GRID_EPS {
+    nearest
+  } else {
+    scaled.floor()
+  }
+}
+
+///|
+fn snap_pixel_ceil(v : Double, ratio : Double) -> Double {
+  let r = if ratio > 0.0 { ratio } else { 1.0 }
+  let scaled = v * r
+  let nearest = scaled.round()
+  if (scaled - nearest).abs() <= PIXEL_GRID_EPS {
+    nearest
+  } else {
+    scaled.ceil()
+  }
+}
+
+///|
+fn text_pixel_span(from : Double, size : Double, ratio : Double) -> Double {
+  let r = if ratio > 0.0 { ratio } else { 1.0 }
+  let scaled_size = size * r
+  let nearest_size = scaled_size.round()
+  if (scaled_size - nearest_size).abs() <= PIXEL_GRID_EPS {
+    nearest_size / r
+  } else {
+    (snap_pixel_ceil(from + size, r) - snap_pixel_floor(from, r)) / r
+  }
+}
+
+///|
+/// Snaps a text leaf `box_` relative to its parent's cumulative origin
+/// `(parent_x, parent_y)` using Yoga `PixelGrid.cpp`-style text ceiling:
+/// floors left/top edges and ceils fractional right/bottom edges so rounded
+/// width and height never shrink below measured glyph dimensions, while
+/// keeping already pixel-aligned dimensions from inflating by +1px.
+pub fn round_text_box_cumulative(
+  box_ : LayoutBox,
+  parent_x : Double,
+  parent_y : Double,
+  ratio : Double,
+) -> LayoutBox {
+  if !(ratio > 0.0) {
+    return box_
+  }
+  let x = parent_x + box_.x
+  let y = parent_y + box_.y
+  {
+    order: box_.order,
+    z_index: box_.z_index,
+    x: snap_pixel_floor(box_.x, ratio) / ratio,
+    y: snap_pixel_floor(box_.y, ratio) / ratio,
+    width: text_pixel_span(x, box_.width, ratio),
+    height: text_pixel_span(y, box_.height, ratio),
+    content_width: text_pixel_span(x, box_.content_width, ratio),
+    content_height: text_pixel_span(y, box_.content_height, ratio),
+    clip: box_.clip,
+  }
+}
+
+///|
+/// Snaps `box_` relative to `(parent_x, parent_y)` with optional text-leaf
+/// pixel-grid ceiling (`is_text=true` delegates to [`round_text_box_cumulative`]).
+pub fn round_box_cumulative_with(
+  box_ : LayoutBox,
+  parent_x : Double,
+  parent_y : Double,
+  ratio : Double,
+  is_text~ : Bool = false,
+) -> LayoutBox {
+  if is_text {
+    round_text_box_cumulative(box_, parent_x, parent_y, ratio)
+  } else {
+    round_box_cumulative(box_, parent_x, parent_y, ratio)
+  }
+}
+
+///|
 /// Rounds every node in `root`'s subtree cumulatively from `(0, 0)` using
-/// `span` and `snap_pixel`.
+/// `span` and `snap_pixel`, applying text-node pixel-grid ceiling
+/// ([`round_text_box_cumulative`]) to text leaf nodes (`context is Some(_)`).
 pub fn LayoutTree::round_tree_cumulative(
   self : LayoutTree,
   root : NodeId,
@@ -137,7 +224,13 @@ pub fn LayoutTree::round_tree_cumulative(
     out : Map[NodeId, LayoutBox],
   ) -> Unit {
     let raw = tree.unrounded_layout(nid)
-    out[nid] = round_box_cumulative(raw, parent_x, parent_y, ratio)
+    let is_text_leaf = tree.child_count(nid) == 0 &&
+      tree.get_node_context(nid) is Some(_)
+    out[nid] = if is_text_leaf {
+      round_text_box_cumulative(raw, parent_x, parent_y, ratio)
+    } else {
+      round_box_cumulative(raw, parent_x, parent_y, ratio)
+    }
     let cx = parent_x + raw.x
     let cy = parent_y + raw.y
     for child in tree.children(nid) {

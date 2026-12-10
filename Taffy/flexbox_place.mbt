@@ -306,6 +306,10 @@ fn flex_place_items_full(
         cb_w, cb_h,
       )
       let child_out = tree.compute_child_layout(item.node, child_in, measure)
+      item.offset_main = if constants.is_row { x } else { y }
+      if child_out.first_baseline is Some(_) {
+        item.first_baseline = child_out.first_baseline
+      }
       if child_out.oof_candidates.length() > 0 {
         if bubbled_oof.is_empty() {
           bubbled_oof = []
@@ -562,14 +566,128 @@ fn flex_collect_oof_candidates(
 }
 
 ///|
+fn flex_row_line0_item_y(
+  tree : LayoutTree,
+  lines : ArrayView[FlexLine],
+  it : FlexItem,
+  constants : FlexAlgoConstants,
+  cbi_t : Double,
+) -> Double {
+  let n_lines = lines.length()
+  let mut cross_cursor = cbi_t
+  if constants.is_wrap_reverse {
+    for k = 0; k < n_lines - 1; k = k + 1 {
+      let li = n_lines - 1 - k
+      cross_cursor = cross_cursor +
+        lines[li].offset_cross +
+        lines[li].cross_size
+    }
+  }
+  cross_cursor = cross_cursor + lines[0].offset_cross
+  let y_flow = cross_cursor + it.offset_cross
+  let item_style = tree.style(it.node)
+  let rdy = if item_style.position.is_relative() {
+    let (_, dy) = oof_relative_offset(
+      item_style.inset,
+      Some(constants.inner_main),
+      Some(constants.inner_cross),
+    )
+    dy
+  } else {
+    0.0
+  }
+  y_flow + rdy
+}
+
+///|
+fn flex_column_item0_placed_y(
+  tree : LayoutTree,
+  items : ArrayView[FlexItem],
+  line0 : FlexLine,
+  constants : FlexAlgoConstants,
+  cbi_t : Double,
+) -> Double {
+  let end = line0.start + line0.count
+  let mut used_no_gap = 0.0
+  let mut n_auto = 0
+  for i = line0.start; i < end; i = i + 1 {
+    used_no_gap = used_no_gap + items[i].outer_target_main
+    if items[i].margin_main_start_auto {
+      n_auto = n_auto + 1
+    }
+    if items[i].margin_main_end_auto {
+      n_auto = n_auto + 1
+    }
+  }
+  let gap_sum = flex_sum_axis_gaps(constants.gap_main, line0.count)
+  let free_raw = constants.inner_main - used_no_gap - gap_sum
+  let auto_each = if n_auto > 0 && free_raw > 0.0 {
+    free_raw / n_auto.to_double()
+  } else {
+    0.0
+  }
+  let free_main = if n_auto > 0 && free_raw > 0.0 { 0.0 } else { free_raw }
+  let is_main_rev = constants.dir.is_reverse()
+  let mut main_cursor = cbi_t
+  let mut y_flow = cbi_t + items[0].margin_main_start
+  for step = 0; step < line0.count; step = step + 1 {
+    let i = if is_main_rev { end - 1 - step } else { line0.start + step }
+    let item = items[i]
+    let is_first = step == 0
+    let main_off = flex_compute_alignment_offset(
+      free_main,
+      line0.count,
+      if is_first {
+        0.0
+      } else {
+        constants.gap_main
+      },
+      constants.justify_content,
+      is_main_rev,
+      is_first,
+    )
+    main_cursor = main_cursor + main_off
+    let m_start = if item.margin_main_start_auto {
+      auto_each
+    } else {
+      item.margin_main_start
+    }
+    let m_end = if item.margin_main_end_auto {
+      auto_each
+    } else {
+      item.margin_main_end
+    }
+    if i == 0 {
+      y_flow = main_cursor + m_start
+      break
+    }
+    main_cursor = main_cursor + item.target_main + m_start + m_end
+  }
+  let item_style = tree.style(items[0].node)
+  let rdy = if item_style.position.is_relative() {
+    let (_, dy) = oof_relative_offset(
+      item_style.inset,
+      Some(constants.inner_cross),
+      Some(constants.inner_main),
+    )
+    dy
+  } else {
+    0.0
+  }
+  y_flow + rdy
+}
+
+///|
 /// Compute the Flexbox container's first baseline from its first line / item.
 fn flex_compute_container_baseline(
+  tree : LayoutTree,
   items : ArrayView[FlexItem],
   lines : ArrayView[FlexLine],
   constants : FlexAlgoConstants,
   cbi_t : Double,
+  is_perform_layout : Bool,
 ) -> Double? {
-  if items.length() == 0 {
+  if items.length() == 0 || lines.length() == 0 {
     return None
   }
   if constants.is_row {
@@ -580,23 +698,35 @@ fn flex_compute_container_baseline(
       let it = items[i]
       if flex_participates_in_baseline_alignment(it, true) {
         let inner_b = it.baseline - it.margin_cross_start
-        found = Some(cbi_t + line0.offset_cross + it.offset_cross + inner_b)
+        let placed_y = flex_row_line0_item_y(tree, lines, it, constants, cbi_t)
+        found = Some(placed_y + inner_b)
         break
       }
     }
     if found is None {
       let it = items[0]
       match it.first_baseline {
-        Some(b) =>
-          found = Some(cbi_t + line0.offset_cross + it.offset_cross + b)
+        Some(b) => {
+          let placed_y = flex_row_line0_item_y(
+            tree, lines, it, constants, cbi_t,
+          )
+          found = Some(placed_y + b)
+        }
         None => ()
       }
     }
     found
   } else {
-    match items[0].first_baseline {
-      Some(b) => Some(cbi_t + items[0].margin_main_start + b)
-      None => None
+    let it0 = items[0]
+    let placed_y = if is_perform_layout {
+      it0.offset_main
+    } else {
+      flex_column_item0_placed_y(tree, items, lines[0], constants, cbi_t)
     }
+    let child_b = match it0.first_baseline {
+      Some(b) => b
+      None => it0.target_main
+    }
+    Some(placed_y + child_b)
   }
 }

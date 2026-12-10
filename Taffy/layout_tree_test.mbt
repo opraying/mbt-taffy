@@ -599,12 +599,25 @@ test "monotonic_text_width_hit and leaf measure interval caching" {
   assert_eq(r5.width, 80.0)
   assert_eq(calls.val, 3)
 
-  // Constrained height must NOT take the unconstrained-height monotonic hit
-  let _ = tree.compute_child_layout(
+  // Non-constraining definite height (100.0 >= measured 20.0) reuses the cached measurement
+  let r5b = tree.compute_child_layout(
     leaf,
     @Taffy.LayoutInput::compute_size({
       width: @Taffy.Definite(300.0),
       height: @Taffy.Definite(100.0),
+    }),
+    greedy_measure,
+  )
+  assert_eq(r5b.width, 80.0)
+  assert_eq(r5b.height, 20.0)
+  assert_eq(calls.val, 3)
+
+  // Genuinely constraining height (10.0 < measured 20.0) MUST miss and re-measure
+  let _ = tree.compute_child_layout(
+    leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.Definite(300.0),
+      height: @Taffy.Definite(10.0),
     }),
     greedy_measure,
   )
@@ -736,4 +749,246 @@ test "text relayout-boundary backoff skips 3 probes after a miss" {
     assert_eq(b_calls.val, calls_after)
     assert_eq(b_tree.boundary_backoff(b_leaf), expected_left)
   }
+}
+
+///|
+test "B-P0-01: compute_layout_with_measure drains dirty_boundaries automatically and keeps fast path" {
+  let tree = @Taffy.LayoutTree::new()
+  let c = tree.new_leaf(@Taffy.LayoutStyle::fixed(50.0, 20.0))
+  let b = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(200.0),
+      height: @Taffy.Length(100.0),
+      flex_shrink: 0.0,
+      overflow_x: @Taffy.LayoutOverflow::Hidden,
+      overflow_y: @Taffy.LayoutOverflow::Hidden,
+    },
+    [c],
+  )
+  tree.set_tag(b, 42U)
+  let p = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(400.0),
+      height: @Taffy.Length(300.0),
+    },
+    [b],
+  )
+  let root = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(400.0),
+      height: @Taffy.Length(400.0),
+    },
+    [p],
+  )
+  let vp = @Taffy.SizeSpace::definite(width=400.0, height=400.0)
+  let _ = tree.compute_layout_with_measure(
+    root, vp, @Taffy.default_leaf_measure,
+  )
+  assert_eq(tree.unrounded_layout(c).width, 50.0)
+  assert_eq(tree.unrounded_layout(c).height, 20.0)
+
+  // Mutate child C inside fixed boundary B.
+  tree.reset_compute_count()
+  tree.set_style(c, @Taffy.LayoutStyle::fixed(120.0, 40.0))
+  assert_eq(tree.dirty_boundary_count(), 1)
+  assert_false(tree.dirty(p))
+  assert_false(tree.dirty(root))
+
+  // Calling compute_layout_with_measure directly must update C and keep root/P clean.
+  let _ = tree.compute_layout_with_measure(
+    root, vp, @Taffy.default_leaf_measure,
+  )
+  assert_eq(tree.unrounded_layout(c).width, 120.0)
+  assert_eq(tree.unrounded_layout(c).height, 40.0)
+  assert_eq(tree.dirty_boundary_count(), 0)
+  assert_false(tree.dirty(p))
+  assert_false(tree.dirty(root))
+  // Only B and C were recomputed (2 computes, not full 4-node root traversal).
+  assert_true(tree.compute_count() <= 2)
+
+  // Explicit relayout_boundaries afterwards is idempotent.
+  assert_eq(tree.relayout_boundaries(@Taffy.default_leaf_measure), [])
+
+  // Multi-root isolation: dirty boundary in root2 stays pending when root1 lays out.
+  let c2 = tree.new_leaf(@Taffy.LayoutStyle::fixed(30.0, 10.0))
+  let b2 = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(100.0),
+      height: @Taffy.Length(80.0),
+      flex_shrink: 0.0,
+      overflow_x: @Taffy.LayoutOverflow::Hidden,
+      overflow_y: @Taffy.LayoutOverflow::Hidden,
+    },
+    [c2],
+  )
+  tree.set_tag(b2, 99U)
+  let root2 = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(200.0),
+      height: @Taffy.Length(200.0),
+    },
+    [b2],
+  )
+  let vp2 = @Taffy.SizeSpace::definite(width=200.0, height=200.0)
+  let _ = tree.compute_layout_with_measure(
+    root2, vp2, @Taffy.default_leaf_measure,
+  )
+  tree.set_style(c2, @Taffy.LayoutStyle::fixed(70.0, 25.0))
+  assert_eq(tree.dirty_boundary_count(), 1)
+  // Layout root1 must not consume root2's dirty boundary.
+  let _ = tree.compute_layout_with_measure(
+    root, vp, @Taffy.default_leaf_measure,
+  )
+  assert_eq(tree.dirty_boundary_count(), 1)
+  // Layout root2 drains b2 and updates c2.
+  let _ = tree.compute_layout_with_measure(
+    root2, vp2, @Taffy.default_leaf_measure,
+  )
+  assert_eq(tree.dirty_boundary_count(), 0)
+  assert_eq(tree.unrounded_layout(c2).width, 70.0)
+  assert_eq(tree.unrounded_layout(c2).height, 25.0)
+}
+
+///|
+test "B-P1-03: definite-height monotonic text cache, MEASURED=8 ring eviction, Yoga exact reuse, and baseline preservation" {
+  let tree = @Taffy.LayoutTree::new()
+  let leaf = tree.new_leaf_with_context(
+    @Taffy.LayoutStyle::default(),
+    @Taffy.LeafContext::new(text="Hello monotonic"),
+  )
+  let root = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      align_items: @Taffy.AlignItems::FlexStart,
+      width: @Taffy.Length(400.0),
+      height: @Taffy.Length(600.0),
+    },
+    [leaf],
+  )
+  let mut total_calls = 0
+  let mut base_calls = 0
+  let measure = fn(
+    input : @Taffy.LayoutInput,
+    _node : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    _style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    total_calls += 1
+    if input.known_width is None && input.known_height is None {
+      base_calls += 1
+    }
+    @Taffy.LayoutOutput::with_baseline(width=120.0, height=16.0, Some(12.5))
+  }
+  for w in [400.0, 380.0, 360.0, 340.0, 320.0, 300.0, 280.0, 260.0, 240.0] {
+    tree.set_style(root, { ..tree.style(root), width: @Taffy.Length(w), })
+    let out = tree.compute_layout_with_measure(
+      root,
+      @Taffy.SizeSpace::definite(width=w, height=600.0),
+      measure,
+    )
+    assert_eq(tree.unrounded_layout(leaf).width, 120.0)
+    assert_eq(tree.unrounded_layout(leaf).height, 16.0)
+    assert_eq(out.first_baseline, Some(12.5))
+  }
+  // Across 9 shrinking widths under definite height=600: only 1 single leaf measure!
+  assert_eq(base_calls, 1)
+  assert_eq(total_calls, 1)
+
+  // Ring-buffer eviction past MEASURED=8 must NOT wipe n.measured to None.
+  let ring_tree = @Taffy.LayoutTree::new()
+  let ring_leaf = ring_tree.new_leaf_with_context(
+    @Taffy.LayoutStyle::default(),
+    @Taffy.LeafContext::new(text="wrapping paragraph"),
+  )
+  let mut ring_calls = 0
+  let wrap_measure = fn(
+    input : @Taffy.LayoutInput,
+    _node : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    _style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    ring_calls += 1
+    let nat = 200.0
+    match input.available.width {
+      @Taffy.Definite(aw) if aw < nat =>
+        @Taffy.LayoutOutput::with_baseline(width=aw, height=40.0, Some(14.0))
+      _ =>
+        @Taffy.LayoutOutput::with_baseline(width=nat, height=20.0, Some(14.0))
+    }
+  }
+  // Force 12 distinct cache misses (exceeds MEASURED=8) by widening across the wrap boundary.
+  for i in 0..<12 {
+    let w = 60.0 + i.to_double() * 10.0
+    let _ = ring_tree.compute_child_layout(
+      ring_leaf,
+      @Taffy.LayoutInput::compute_size({
+        width: @Taffy.Definite(w),
+        height: @Taffy.Definite(300.0),
+      }),
+      wrap_measure,
+    )
+  }
+  assert_eq(ring_calls, 12)
+  // Now probe exact match against the most recent recorded width (170.0) in PerformLayout
+  // and exact known_width/known_height reuse — must hit ring buffer with 0 new calls!
+  let hit1 = ring_tree.compute_child_layout(
+    ring_leaf,
+    @Taffy.LayoutInput::perform_layout_known(
+      @Taffy.SizeSpace::definite(width=170.0, height=40.0),
+      Some(170.0),
+      Some(40.0),
+    ),
+    wrap_measure,
+  )
+  assert_eq(hit1.width, 170.0)
+  assert_eq(hit1.height, 40.0)
+  assert_eq(hit1.first_baseline, Some(14.0))
+  assert_eq(ring_calls, 12)
+
+  // Parent-size % guard: leaf with min_width: Percent(0.5) must NOT falsely reuse when parent_width changes.
+  let pct_tree = @Taffy.LayoutTree::new()
+  let pct_leaf = pct_tree.new_leaf_with_context(
+    { ..@Taffy.LayoutStyle::default(), min_width: @Taffy.Percent(0.5), },
+    @Taffy.LeafContext::new(text="hi"),
+  )
+  let mut pct_calls = 0
+  let pct_measure = fn(
+    input : @Taffy.LayoutInput,
+    _node : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    pct_calls += 1
+    let pw = match input.parent_width {
+      Some(_) => input.parent_width
+      None => @Taffy.flex_available_definite(input.available.width)
+    }
+    let mw = @Taffy.flex_resolve_dimension(style.min_width, pw).unwrap_or(0.0)
+    @Taffy.LayoutOutput::new(width=mw.max(40.0), height=16.0)
+  }
+  let p1 = pct_tree.compute_child_layout(
+    pct_leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.Definite(400.0),
+      height: @Taffy.Definite(600.0),
+    }).with_parent_size(Some(400.0), Some(600.0)),
+    pct_measure,
+  )
+  assert_eq(p1.width, 200.0)
+  assert_eq(pct_calls, 1)
+  let p2 = pct_tree.compute_child_layout(
+    pct_leaf,
+    @Taffy.LayoutInput::compute_size({
+      width: @Taffy.Definite(300.0),
+      height: @Taffy.Definite(600.0),
+    }).with_parent_size(Some(300.0), Some(600.0)),
+    pct_measure,
+  )
+  assert_eq(p2.width, 150.0)
+  assert_eq(pct_calls, 2)
 }

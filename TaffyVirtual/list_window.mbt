@@ -394,8 +394,14 @@ pub fn ListState::update_window(self : ListState) -> ListWindowUpdate {
   let total = self.blocks().total
   let near_end = at + self.viewport >=
     total - self.viewport * self.end_threshold
+  let last_in_window = match range {
+    Some((_, last)) => last == self.count - 1U
+    None => false
+  }
   let edges = ListEdges::default()
-  if near_end {
+  if !near_end {
+    self.load_more_at = None
+  } else if last_in_window {
     match self.load_more_at {
       Some(c) =>
         if c != self.count {

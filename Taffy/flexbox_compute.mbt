@@ -877,10 +877,12 @@ pub fn compute_flexbox_layout(
     bubbled_oof[:],
   )
   let container_baseline = flex_compute_container_baseline(
+    tree,
     items[:],
     lines[:],
     constants,
     cbi_t,
+    inputs.run_mode == PerformLayout,
   )
   layout_output_box(
     width,

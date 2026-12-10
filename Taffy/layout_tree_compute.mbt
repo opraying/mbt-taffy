@@ -47,7 +47,7 @@ fn layout_input_eq_nan_safe(a : LayoutInput, b : LayoutInput) -> Bool {
 }
 
 ///|
-/// Record a leaf measure answer into `measured` history (cap [`MEASURED`]).
+/// Record a leaf measure answer into `measured` history (ring buffer capped at [`MEASURED`]).
 #inline(never)
 fn LayoutTree::record_measured(
   self : LayoutTree,
@@ -58,20 +58,31 @@ fn LayoutTree::record_measured(
   match self.nodes[node.key()] {
     Some(n) =>
       match n.measured {
-        None => ()
+        None => {
+          n.measured = Some([(input, output)])
+          n.measured_cursor = 0
+        }
         Some(measured) => {
-          for pair in measured {
-            let (asked, _) = pair
+          for i = 0; i < measured.length(); i = i + 1 {
+            let (asked, _) = measured[i]
             if layout_input_eq_nan_safe(asked, input) {
+              measured[i] = (input, output)
               return
             }
           }
           if measured.is_empty() {
             n.measured = Some([(input, output)])
+            n.measured_cursor = 0
           } else if measured.length() < MEASURED {
             measured.push((input, output))
           } else {
-            n.measured = None
+            let idx = if n.measured_cursor >= 0 && n.measured_cursor < MEASURED {
+              n.measured_cursor
+            } else {
+              0
+            }
+            measured[idx] = (input, output)
+            n.measured_cursor = (idx + 1) % MEASURED
           }
         }
       }
@@ -238,43 +249,227 @@ pub fn monotonic_text_width_hit(
 }
 
 ///|
-fn LayoutTree::find_monotonic_text_measure(
+const LEAF_CACHE_EPS : Double = 1.0e-4
+
+///|
+fn approx_f64_eq(a : Double, b : Double) -> Bool {
+  a == b ||
+  (a.is_nan() && b.is_nan()) ||
+  (!a.is_nan() && !b.is_nan() && (a - b).abs() <= LEAF_CACHE_EPS)
+}
+
+///|
+fn dim_depends_on_parent(d : Dimension) -> Bool {
+  match d {
+    Percent(_) | FitContentPercent(_) | Calc(_) => true
+    _ => false
+  }
+}
+
+///|
+fn dim_depends_on_available(d : Dimension) -> Bool {
+  match d {
+    Auto | Length(_) => false
+    _ => true
+  }
+}
+
+///|
+fn inset_edges_depend_on_parent(e : InsetEdges?) -> Bool {
+  match e {
+    None => false
+    Some(ins) =>
+      dim_depends_on_parent(ins.left) ||
+      dim_depends_on_parent(ins.right) ||
+      dim_depends_on_parent(ins.top) ||
+      dim_depends_on_parent(ins.bottom)
+  }
+}
+
+///|
+fn leaf_depends_on_parent_width(style : LayoutStyle) -> Bool {
+  dim_depends_on_parent(style.width) ||
+  dim_depends_on_parent(style.min_width) ||
+  dim_depends_on_parent(style.max_width) ||
+  inset_edges_depend_on_parent(style.padding_dim) ||
+  inset_edges_depend_on_parent(style.border_dim)
+}
+
+///|
+fn leaf_depends_on_parent_height(style : LayoutStyle) -> Bool {
+  dim_depends_on_parent(style.height) ||
+  dim_depends_on_parent(style.min_height) ||
+  dim_depends_on_parent(style.max_height)
+}
+
+///|
+fn leaf_width_is_simple(style : LayoutStyle) -> Bool {
+  !dim_depends_on_available(style.width) &&
+  !dim_depends_on_available(style.min_width) &&
+  !dim_depends_on_available(style.max_width) &&
+  !inset_edges_depend_on_parent(style.padding_dim) &&
+  !inset_edges_depend_on_parent(style.border_dim)
+}
+
+///|
+fn leaf_height_is_simple(style : LayoutStyle) -> Bool {
+  !dim_depends_on_available(style.height) &&
+  !dim_depends_on_available(style.min_height) &&
+  !dim_depends_on_available(style.max_height)
+}
+
+///|
+/// Yoga-style single-axis leaf measurement reuse:
+/// 1. `hasSameSpec` (within `LEAF_CACHE_EPS`)
+/// 2. `sizeIsExactAndMatchesOldMeasuredSize` (`query_known == Some(k)` with `|k - measured| <= 1e-4`)
+/// 3. `oldSizeIsMaxContentAndStillFits` (`MaxContent -> Definite(qa >= measured)`)
+/// 4. `newSizeIsStricterAndStillValid` (`Definite(aa) -> Definite(measured <= qa <= aa)`)
+/// 5. Optional vertical relaxation (`allow_unconstrained_relax`): when a horizontal
+///    text leaf did not saturate a definite height cap (`measured < aa`), a taller
+///    definite height (`qa >= measured`) or `MaxContent` yields the same layout.
+fn leaf_axis_matches_yoga(
+  asked_known : Double?,
+  asked_avail : AvailableSpace,
+  measured : Double,
+  query_known : Double?,
+  query_avail : AvailableSpace,
+  allow_unconstrained_relax : Bool,
+) -> Bool {
+  if measured.is_nan() || measured < 0.0 {
+    return false
+  }
+  // Rule 1: hasSameSpec
+  match (asked_known, query_known) {
+    (Some(ak), Some(qk)) => if approx_f64_eq(ak, qk) { return true }
+    (None, None) =>
+      match (asked_avail, query_avail) {
+        (Definite(aa), Definite(qa)) => if approx_f64_eq(aa, qa) { return true }
+        (MaxContent, MaxContent) | (MinContent, MinContent) => return true
+        _ => ()
+      }
+    _ => ()
+  }
+  // Rule 2: sizeIsExactAndMatchesOldMeasuredSize
+  match query_known {
+    Some(qk) => if approx_f64_eq(qk, measured) { return true }
+    None => ()
+  }
+  if !(asked_known is None) || !(query_known is None) {
+    return false
+  }
+  // Rules 3 & 4: MaxContent -> Definite(>= measured) and Definite(aa) -> Definite([measured, aa])
+  if monotonic_text_width_hit(
+      measured_width=measured,
+      constraint_width=asked_avail,
+      next_constraint=query_avail,
+    ) {
+    return true
+  }
+  // Rule 5 (vertical axis of horizontal text): unconstrained definite height
+  if allow_unconstrained_relax {
+    match (asked_avail, query_avail) {
+      (Definite(aa), MaxContent) =>
+        !aa.is_nan() && measured + LEAF_CACHE_EPS < aa
+      (Definite(aa), Definite(qa)) =>
+        !aa.is_nan() &&
+        !qa.is_nan() &&
+        measured + LEAF_CACHE_EPS < aa &&
+        qa >= measured
+      _ => false
+    }
+  } else {
+    false
+  }
+}
+
+///|
+/// Look up a reusable cached leaf measurement (including `first_baseline`) in `node.measured`:
+/// - Tier 1 (all leaves): exact-input deduplication across `RunMode` and `RequestedAxis`,
+///   ignoring `parent_width`/`parent_height` when style has no `%`/`Calc` dependency.
+/// - Tier 2 (text leaves `ctx is Some(_)` without `aspect_ratio`): Yoga cross-mode and
+///   monotonic width/height reuse (including under definite-height Flex containers).
+fn LayoutTree::find_leaf_measured_hit(
   self : LayoutTree,
   node : NodeId,
+  style : LayoutStyle,
+  ctx : LeafContext?,
   input : LayoutInput,
 ) -> LayoutOutput? {
-  if !(input.known_width is None) ||
-    !(input.known_height is None) ||
-    input.available.height != MaxContent {
-    return None
-  }
-  match self.nodes[node.key()] {
+  let measured = match self.nodes[node.key()] {
     Some(n) =>
       match n.measured {
-        None => None
-        Some(measured) => {
-          for pair in measured {
-            let (asked, out) = pair
-            if asked.known_width is None &&
-              asked.known_height is None &&
-              asked.available.height == MaxContent &&
-              asked.sizing_mode == input.sizing_mode &&
-              asked.collapsible_top == input.collapsible_top &&
-              asked.collapsible_bottom == input.collapsible_bottom &&
-              (asked.axis == Both || asked.axis == input.axis) &&
-              monotonic_text_width_hit(
-                measured_width=out.width,
-                constraint_width=asked.available.width,
-                next_constraint=input.available.width,
-              ) {
-              return Some(out)
-            }
-          }
-          None
-        }
+        None => return None
+        Some(m) => if m.is_empty() { return None } else { m }
       }
     None => abort(dangling_node_msg(node))
   }
+  let dep_pw = leaf_depends_on_parent_width(style)
+  let dep_ph = leaf_depends_on_parent_height(style)
+  // Tier 1: exact-input deduplication across RunMode / RequestedAxis (and parent size when unused).
+  for pair in measured {
+    let (asked, out) = pair
+    if asked.sizing_mode == input.sizing_mode &&
+      asked.collapsible_top == input.collapsible_top &&
+      asked.collapsible_bottom == input.collapsible_bottom &&
+      opt_f64_eq_nan_safe(asked.known_width, input.known_width) &&
+      opt_f64_eq_nan_safe(asked.known_height, input.known_height) &&
+      avail_eq_nan_safe(asked.available.width, input.available.width) &&
+      avail_eq_nan_safe(asked.available.height, input.available.height) &&
+      (!dep_pw || opt_f64_eq_nan_safe(asked.parent_width, input.parent_width)) &&
+      (!dep_ph || opt_f64_eq_nan_safe(asked.parent_height, input.parent_height)) {
+      return Some(out)
+    }
+  }
+  // Tier 2: Yoga cross-mode + monotonic reuse for text leaves without aspect-ratio transfer.
+  if !(ctx is Some(_)) || !(style.aspect_ratio is None) {
+    return None
+  }
+  let simple_w = leaf_width_is_simple(style)
+  let simple_h = leaf_height_is_simple(style)
+  let horiz_text = style.writing_mode.is_horizontal()
+  for pair in measured {
+    let (asked, out) = pair
+    if asked.sizing_mode != input.sizing_mode ||
+      asked.collapsible_top != input.collapsible_top ||
+      asked.collapsible_bottom != input.collapsible_bottom {
+      continue
+    }
+    let w_ok = if simple_w {
+      leaf_axis_matches_yoga(
+        asked.known_width,
+        asked.available.width,
+        out.width,
+        input.known_width,
+        input.available.width,
+        false,
+      )
+    } else {
+      opt_f64_eq_nan_safe(asked.parent_width, input.parent_width) &&
+      opt_f64_eq_nan_safe(asked.known_width, input.known_width) &&
+      avail_eq_nan_safe(asked.available.width, input.available.width)
+    }
+    if !w_ok {
+      continue
+    }
+    let h_ok = if simple_h {
+      leaf_axis_matches_yoga(
+        asked.known_height,
+        asked.available.height,
+        out.height,
+        input.known_height,
+        input.available.height,
+        horiz_text,
+      )
+    } else {
+      opt_f64_eq_nan_safe(asked.parent_height, input.parent_height) &&
+      opt_f64_eq_nan_safe(asked.known_height, input.known_height) &&
+      avail_eq_nan_safe(asked.available.height, input.available.height)
+    }
+    if h_ok {
+      return Some(out)
+    }
+  }
+  None
 }
 
 ///|
@@ -286,14 +481,9 @@ fn compute_leaf_layout_node(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
   let ctx = tree.get_node_context(node)
-  if ctx is Some(_) &&
-    style.width == Auto &&
-    style.height == Auto &&
-    style.aspect_ratio is None {
-    match tree.find_monotonic_text_measure(node, eff_inputs) {
-      Some(hit) => return hit
-      None => ()
-    }
+  match tree.find_leaf_measured_hit(node, style, ctx, eff_inputs) {
+    Some(hit) => return hit
+    None => ()
   }
   let out = measure(eff_inputs, node, ctx, style)
   tree.record_measured(node, eff_inputs, out)
@@ -416,7 +606,16 @@ pub fn LayoutTree::compute_child_layout(
   } else {
     output
   }
-  self.cache_store(node, inputs, output)
+  // Non-Grid ComputeSize always computes both width and height (plus first_baseline),
+  // so storing under `RequestedAxis::Both` lets Horizontal/Vertical/Both probes share slots.
+  let cache_in = if inputs.run_mode == ComputeSize &&
+    inputs.axis != Both &&
+    !(has_children && style.display == Grid) {
+    inputs.with_axis(Both)
+  } else {
+    inputs
+  }
+  self.cache_store(node, cache_in, output)
   if inputs.run_mode == PerformLayout {
     self.set_last(node, Some((inputs, output)))
     // Write a simple unrounded box for leaves / stubs so callers can read frames.
@@ -468,20 +667,77 @@ fn same_clipped(a : LayoutOutput, b : LayoutOutput) -> Bool {
 }
 
 ///|
-/// Relayout dirty boundaries with frozen last inputs; return tags that stood.
-pub fn LayoutTree::relayout_boundaries(
+fn LayoutTree::has_hidden_ancestor(self : LayoutTree, node : NodeId) -> Bool {
+  let mut at = self.parent(node)
+  while at is Some(cur) {
+    if self.style(cur).display == DisplayNone {
+      return true
+    }
+    at = self.parent(cur)
+  }
+  false
+}
+
+///|
+fn LayoutTree::all_ancestors_dirty_up_to(
   self : LayoutTree,
+  node : NodeId,
+  root : NodeId,
+) -> Bool {
+  if node == root {
+    return true
+  }
+  let mut at = self.parent(node)
+  while at is Some(cur) {
+    if !self.dirty(cur) {
+      return false
+    }
+    if cur == root {
+      return true
+    }
+    at = self.parent(cur)
+  }
+  false
+}
+
+///|
+fn LayoutTree::relayout_boundaries_inner(
+  self : LayoutTree,
+  root_filter : NodeId?,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Array[UInt32] {
   let relaid : Array[UInt32] = []
   if self.dirty_boundaries.is_empty() {
     return relaid
   }
+  let mut deferred : Array[NodeId] = empty_node_id_arr
   for ;; {
     match self.dirty_boundaries.pop() {
       None => break
       Some(node) => {
+        match root_filter {
+          Some(r) =>
+            if !self.in_tree(node, r) {
+              if deferred.is_empty() {
+                deferred = [node]
+              } else {
+                deferred.push(node)
+              }
+              continue
+            }
+          None => ()
+        }
         self.set_queued(node, false)
+        if !self.dirty(node) {
+          continue
+        }
+        match root_filter {
+          Some(r) => if self.all_ancestors_dirty_up_to(node, r) { continue }
+          None => ()
+        }
+        if self.has_hidden_ancestor(node) {
+          continue
+        }
         let parent = self.parent(node)
         if !self.is_boundary(node) {
           match parent {
@@ -545,11 +801,28 @@ pub fn LayoutTree::relayout_boundaries(
       }
     }
   }
+  if !deferred.is_empty() {
+    for b in deferred {
+      self.dirty_boundaries.push(b)
+    }
+  }
   relaid
 }
 
 ///|
+/// Relayout dirty boundaries with frozen last inputs; return tags that stood.
+pub fn LayoutTree::relayout_boundaries(
+  self : LayoutTree,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> Array[UInt32] {
+  self.relayout_boundaries_inner(None, measure)
+}
+
+///|
 /// Root layout entry (taffy `compute_layout_with_measure` / `compute_root_layout`).
+/// Automatically drains pending dirty relayout boundaries belonging to `root`
+/// before resolving `root` so incremental edits inside fixed/inset boundaries
+/// are never skipped when callers do not call `relayout_boundaries` manually.
 /// Supports full CSS display dispatch (Flex, Grid, Block, Table).
 pub fn LayoutTree::compute_layout_with_measure(
   self : LayoutTree,
@@ -557,6 +830,9 @@ pub fn LayoutTree::compute_layout_with_measure(
   available : SizeSpace,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
+  if !self.dirty_boundaries.is_empty() {
+    ignore(self.relayout_boundaries_inner(Some(root), measure))
+  }
   let inputs = LayoutInput::perform_layout(available)
   let output = self.compute_child_layout(root, inputs, measure)
   // If available is definite and container stub returned zeros, still seed

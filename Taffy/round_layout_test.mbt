@@ -110,3 +110,119 @@ test "same_snap detects whole-device-pixel scroll shifts" {
   // 10.0pt and 10.25pt differ by 0.5 device pixel -> different snap.
   assert_false(@Taffy.same_snap(10.0, 4.0, 10.25, 4.0, 2.0))
 }
+
+///|
+test "B-P1-02: text pixel-grid ceiling prevents glyph truncation without inflating aligned text" {
+  let raw : @Taffy.LayoutBox = {
+    order: 0U,
+    z_index: 0,
+    x: 10.6,
+    y: 0.4,
+    width: 50.2,
+    height: 16.2,
+    content_width: 50.2,
+    content_height: 16.2,
+    clip: None,
+  }
+  // Scale 1.0: floor left/top, ceil fractional right/bottom -> width >= 50.2, height >= 16.2.
+  let r1 = @Taffy.round_text_box_cumulative(raw, 0.0, 0.0, 1.0)
+  assert_eq(r1.x, 10.0)
+  assert_eq(r1.y, 0.0)
+  assert_eq(r1.width, 51.0)
+  assert_eq(r1.height, 17.0)
+  assert_true(r1.width >= raw.width)
+  assert_true(r1.height >= raw.height)
+  assert_eq(
+    @Taffy.round_box_cumulative_with(raw, 0.0, 0.0, 1.0, is_text=true),
+    r1,
+  )
+  assert_eq(
+    @Taffy.round_box_cumulative_with(raw, 0.0, 0.0, 1.0, is_text=false),
+    @Taffy.round_box_cumulative(raw, 0.0, 0.0, 1.0),
+  )
+
+  // Scale 2.0 (Retina):
+  // x: floor(10.6*2)=21, ceil(60.8*2)=122 -> (122-21)/2 = 50.5 >= 50.2.
+  // y: floor(0.4*2)=0, ceil(16.6*2)=34 -> (34-0)/2 = 17.0 >= 16.2.
+  let r2 = @Taffy.round_text_box_cumulative(raw, 0.0, 0.0, 2.0)
+  assert_eq(r2.width, 50.5)
+  assert_eq(r2.height, 17.0)
+  assert_true(r2.width >= raw.width)
+  assert_true(r2.height >= raw.height)
+  // With aligned y=0.0 at 2x: ceil(16.2*2)=33 -> 16.5 >= 16.2.
+  let r2_y0 = @Taffy.round_text_box_cumulative(
+    { ..raw, y: 0.0, },
+    0.0,
+    0.0,
+    2.0,
+  )
+  assert_eq(r2_y0.height, 16.5)
+
+  // Already pixel-aligned dimensions do NOT inflate by +1px even at fractional origin.
+  let aligned_1x : @Taffy.LayoutBox = {
+    ..raw,
+    x: 10.6,
+    width: 50.0,
+    height: 16.0,
+    content_width: 50.0,
+    content_height: 16.0,
+  }
+  let ra1 = @Taffy.round_text_box_cumulative(aligned_1x, 0.0, 0.0, 1.0)
+  assert_eq(ra1.width, 50.0)
+  assert_eq(ra1.height, 16.0)
+
+  let aligned_2x : @Taffy.LayoutBox = {
+    ..raw,
+    x: 10.3,
+    width: 50.5,
+    height: 16.5,
+    content_width: 50.5,
+    content_height: 16.5,
+  }
+  let ra2 = @Taffy.round_text_box_cumulative(aligned_2x, 0.0, 0.0, 2.0)
+  assert_eq(ra2.width, 50.5)
+  assert_eq(ra2.height, 16.5)
+
+  // End-to-end round_tree_cumulative applies text ceiling to LeafContext leaves automatically.
+  let tree = @Taffy.LayoutTree::new()
+  let spacer = tree.new_leaf(@Taffy.LayoutStyle::fixed(10.6, 20.0))
+  let text_leaf = tree.new_leaf_with_context(
+    @Taffy.LayoutStyle::default(),
+    @Taffy.LeafContext::new(text="glyph-clip"),
+  )
+  let root = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      align_items: @Taffy.AlignItems::FlexStart,
+      width: @Taffy.Length(200.0),
+      height: @Taffy.Length(40.0),
+    },
+    [spacer, text_leaf],
+  )
+  let measure = fn(
+    _input : @Taffy.LayoutInput,
+    node : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    _style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    if node == text_leaf {
+      @Taffy.LayoutOutput::new(width=50.2, height=16.2)
+    } else {
+      @Taffy.LayoutOutput::new(width=10.6, height=20.0)
+    }
+  }
+  let _ = tree.compute_layout_with_measure(
+    root,
+    @Taffy.SizeSpace::definite(width=200.0, height=40.0),
+    measure,
+  )
+  let rounded_map = tree.round_tree_cumulative(root, 1.0)
+  let text_box = rounded_map.get(text_leaf).unwrap()
+  assert_true(text_box.width >= 50.2)
+  assert_true(text_box.height >= 16.2)
+  assert_eq(text_box.width, 51.0)
+  assert_eq(text_box.height, 17.0)
+  // Non-text leaf still uses standard cumulative rounding.
+  let spacer_box = rounded_map.get(spacer).unwrap()
+  assert_eq(spacer_box.width, 11.0)
+}
