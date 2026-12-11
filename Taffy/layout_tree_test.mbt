@@ -1114,3 +1114,42 @@ test "change inside a fixed-size container does not re-lay out its siblings" {
   assert_eq(tree.unrounded_layout(sibling), sibling_before)
   assert_eq(tree.dirty(root), false)
 }
+
+///|
+test "stretched items in a definite single-line column keep min/max and margins" {
+  let tree = @Taffy.LayoutTree::new()
+  let leaf = fn() { tree.new_leaf(@Taffy.LayoutStyle::fixed(40.0, 20.0)) }
+  let capped = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      max_width: @Taffy.Length(200.0),
+      margin: { left: 10.0, right: 0.0, top: 0.0, bottom: 0.0, },
+    },
+    [leaf(), leaf()],
+  )
+  let floored = tree.new_with_children(
+    { ..@Taffy.LayoutStyle::flex_row(), min_width: @Taffy.Length(400.0), },
+    [leaf()],
+  )
+  let plain = tree.new_with_children(
+    { ..@Taffy.LayoutStyle::flex_row(), padding: @Taffy.Edges::all(4.0), },
+    [leaf()],
+  )
+  let col = tree.new_with_children(
+    @Taffy.LayoutStyle::flex_column().with_size(width=300.0, height=500.0),
+    [capped, floored, plain],
+  )
+  ignore(
+    tree.compute_layout_with_measure(
+      col,
+      @Taffy.SizeSpace::definite(width=300.0, height=500.0),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+  let c = tree.unrounded_layout(capped)
+  assert_eq((c.x, c.width, c.height), (10.0, 200.0, 20.0))
+  let f = tree.unrounded_layout(floored)
+  assert_eq((f.x, f.y, f.width), (0.0, 20.0, 400.0))
+  let p = tree.unrounded_layout(plain)
+  assert_eq((p.y, p.width, p.height), (40.0, 300.0, 28.0))
+}

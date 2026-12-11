@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.13 (2026-12-11)
+
+- Perf: flexbox skips the hypothetical cross-size probe of an auto-cross `stretch` item (no cross auto margins, not `visibility: collapse`) in a single-line container with a definite cross size. CSS Flexbox §9.4 sizes that line to the container's inner cross size and stretches the item to it, so the probe (a full ComputeSize layout of the item's subtree) was never read; the item now records the stretched size directly. On a 1001-node column-of-rows tree (100 padded rows × 9 text leaves) this removes three of the five ComputeSize passes each row got per layout; ComputeSize flex passes drop from 502 to 201 per layout and a width change of the root goes from ≈4.7–5.2 ms to ≈3.6–3.9 ms (M1 Max, release). Layout results are unchanged.
+
 ## 0.3.12 (2026-12-11)
 
 - **Fixed-size containers are relayout boundaries for outside changes**: `LayoutTree::compute_child_layout` drops `parent_width` / `parent_height` from the layout-cache key of a Flex or Block container whose style has no parent-relative length (`%` / `calc()` in its sizes, min/max, flex-basis, padding, border, margin, inset or gaps). Such a container lays out the same under any parent size, so a box with a fixed width and height stays a cache hit when only its parent resizes and its subtree is not laid out again (e.g. a window resize). Layout results are unchanged; Grid / Table containers and leaves keep the parent size in their key.

@@ -710,6 +710,9 @@ pub fn flex_determine_hypothetical_cross(
       _ => None
     }
   }
+  let stretch_cross_is_fixed = !constants.is_wrap &&
+    constants.has_definite_cross &&
+    lines.length() == 1
   for line in lines {
     let end = line.start + line.count
     for i = line.start; i < end; i = i + 1 {
@@ -758,6 +761,30 @@ pub fn flex_determine_hypothetical_cross(
         _ => ()
       }
       if item.target_cross > 0.0 || item.hypothetical_cross > 0.0 {
+        continue
+      }
+      // CSS Flexbox §9.4 steps 8 & 11: in a single-line container with a
+      // definite cross size the line is exactly the inner cross size and an
+      // auto-cross `stretch` item is stretched to it, so its hypothetical
+      // cross size is never read; skip the content probe (a full layout of
+      // the item's subtree) and record the stretched size directly.
+      if stretch_cross_is_fixed &&
+        cross_is_auto &&
+        item.align_self == Stretch &&
+        !item.margin_cross_start_auto &&
+        !item.margin_cross_end_auto &&
+        style.visibility != Collapse {
+        let stretched = constants.inner_cross -
+          item.margin_cross_start -
+          item.margin_cross_end
+        let cross0 = flex_clamp_size(
+          Some(if stretched < 0.0 { 0.0 } else { stretched }),
+          min_cross,
+          max_cross,
+        ).unwrap()
+        let cross = if cross0 < pb_cross { pb_cross } else { cross0 }
+        item.hypothetical_cross = cross
+        item.target_cross = cross
         continue
       }
       // Cross sizing keyword (`min-content` / `max-content` / `fit-content` / `stretch`).
