@@ -214,3 +214,80 @@ test "FUZZ Taffy: random flex+grid trees with boundaries, DisplayNone, aspect_ra
     }
   }
 }
+
+///|
+test "EXTREME_STRESS Taffy: 5000-node tree, 50-level deep nesting, 5000-node remove churn" {
+  // 1. 5,000-node Flex+Grid tree
+  let tree = LayoutTree::new()
+  let rows : Array[NodeId] = []
+  let mut first_leaf = NodeId::from_index(0)
+  for r in 0..<100 {
+    let kids : Array[NodeId] = []
+    for c in 0..<49 {
+      let leaf = tree.new_leaf_with_context(
+        { ..LayoutStyle::default(), flex_grow: if c % 2 == 0 { 1.0 } else { 0.0 }, min_width: Length(10.0) },
+        LeafContext::new(text="n-\{r}-\{c}"),
+      )
+      if r == 0 && c == 0 {
+        first_leaf = leaf
+      }
+      kids.push(leaf)
+    }
+    let row = tree.new_with_children(
+      { ..LayoutStyle::flex_row(), width: Length(1200.0), height: Length(32.0), column_gap: 2.0 },
+      kids,
+    )
+    rows.push(row)
+  }
+  let root = tree.new_with_children(
+    { ..LayoutStyle::flex_column(), width: Length(1200.0), height: Length(3600.0), row_gap: 4.0 },
+    rows,
+  )
+  let out = tree.compute_layout_with_measure(
+    root,
+    SizeSpace::definite(width=1200.0, height=3600.0),
+    taffy_fuzz_measure,
+  )
+  assert_true(!out.width.is_nan() && !out.height.is_nan() && out.width >= 0.0 && out.height >= 0.0)
+  let lb = tree.unrounded_layout(first_leaf)
+  assert_true(!lb.width.is_nan() && lb.width > 0.0)
+
+  // 2. 50-level deep Flex nesting
+  let deep_tree = LayoutTree::new()
+  let mut cur = deep_tree.new_leaf_with_context(
+    LayoutStyle::default(),
+    LeafContext::new(text="deep-leaf"),
+  )
+  let deep_leaf = cur
+  for _d in 0..<50 {
+    cur = deep_tree.new_with_children(
+      { ..LayoutStyle::flex_column(), flex_grow: 1.0, padding: Edges::all(1.0) },
+      [cur],
+    )
+  }
+  ignore(
+    deep_tree.compute_layout_with_measure(
+      cur,
+      SizeSpace::definite(width=600.0, height=400.0),
+      taffy_fuzz_measure,
+    ),
+  )
+  let dl = deep_tree.unrounded_layout(deep_leaf)
+  assert_true(!dl.width.is_nan() && !dl.height.is_nan() && dl.width >= 0.0 && dl.height >= 0.0)
+
+  // 3. 5,000-node add + remove churn (verify slot recycling via free list)
+  let churn_tree = LayoutTree::new()
+  let churn_root = churn_tree.new_leaf(LayoutStyle::flex_column())
+  for _f in 0..<50 {
+    let batch : Array[NodeId] = []
+    for _i in 0..<100 {
+      let l = churn_tree.new_leaf(LayoutStyle::fixed(20.0, 20.0))
+      churn_tree.add_child(churn_root, l)
+      batch.push(l)
+    }
+    for l in batch {
+      churn_tree.remove(l)
+    }
+  }
+  assert_true(churn_tree.nodes.length() <= 105)
+}
