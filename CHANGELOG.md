@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.15 (2026-12-11)
+
+- Fix (Milestones 4–6 formal verification via `moon prove`, 55 goals proved, 0 axioms): fix table overlap-skip, 4096 slot-key alias, flex-boundary eligibility, escaping out-of-flow containment, and clipped-baseline relayout-boundary bugs; prove 1/64-px cumulative rounding.
+
 ## 0.3.14 (2026-12-11)
 
 - Fix (regression from 0.3.13): the hypothetical cross-size probe skip for stretched flex items broke incremental relayout above dirty boundaries — skipping the probe meant the item subtree was never visited during the parent's layout pass, so boundary relayouts kept reporting the pre-change size as standing and ancestors retained stale heights (visible as blank gaps / overlapping rows after filter-driven row removals in scrolling AppKit content). The probe is restored unconditionally; the optimization will return only with dirty-aware visitation. Layout results otherwise identical to 0.3.13.
