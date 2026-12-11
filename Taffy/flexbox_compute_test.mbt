@@ -932,7 +932,9 @@ test "B-P1-01c: column flex baseline uses placed y, column-reverse, relative off
 
   let out_rev = tree.compute_layout_with_measure(col_rev, vp, measure)
   assert_eq(tree.unrounded_layout(c0).y, 160.0)
-  assert_eq(out_rev.first_baseline, Some(190.0))
+  // Per CSS Flexbox §8.5, column-reverse's first baseline comes from the
+  // visually startmost item (c1 at y=110 with baseline 40 -> 150.0).
+  assert_eq(out_rev.first_baseline, Some(150.0))
 
   let out_rel = tree.compute_layout_with_measure(col_rel, vp, measure)
   assert_eq(tree.unrounded_layout(c_rel).y, 15.0)

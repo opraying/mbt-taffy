@@ -176,6 +176,12 @@ fn flex_collect_balanced_lines(
   if n == 0 {
     return lines
   }
+  if main_available == MinContent {
+    for i in 0..<n {
+      lines.push(FlexLine::new(start=i, count=1))
+    }
+    return lines
+  }
   let eff_avail : AvailableSpace = if known_main_size_is_definite {
     main_available
   } else {

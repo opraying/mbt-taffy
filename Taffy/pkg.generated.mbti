@@ -40,6 +40,8 @@ pub fn compute_table_row_layout(LayoutTree, NodeId, LayoutInput, (LayoutInput, N
 
 pub fn containing_block_claims_accepts(ContainingBlockClaims, Position) -> Bool
 
+pub fn content_axis_for_box(Double, Double, Double, Double) -> Double
+
 pub fn default_leaf_measure(LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput
 
 pub fn establishes_fixed_containing_block(LayoutStyle) -> Bool
@@ -76,11 +78,15 @@ pub fn flex_determine_used_cross(LayoutTree, ArrayView[FlexItem], ArrayView[Flex
 
 pub fn flex_distribute_main_auto_margins(ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants) -> Unit
 
+pub fn flex_divided_cross_space(FlexAlgoConstants, Double) -> Double
+
 pub fn flex_edges_sum_axes(Edges) -> (Double, Double)
 
 pub fn flex_generate_anonymous_items(LayoutTree, NodeId, FlexAlgoConstants) -> Array[FlexItem]
 
 pub fn flex_handle_align_content_stretch(ArrayView[FlexItem], ArrayView[FlexLine], FlexAlgoConstants) -> Unit
+
+pub fn flex_item_height_is_definite(FlexItem, LayoutStyle, FlexAlgoConstants) -> Bool
 
 pub fn flex_max_outer_cross(ArrayView[FlexItem]) -> Double
 
@@ -137,6 +143,8 @@ pub fn inset_resolve(Dimension, Double?) -> Double?
 pub fn inset_resolve_with_calc(Dimension, Double?, ((Int32, Double) -> Double)?) -> Double?
 
 pub fn inset_to_sticky_edge(Dimension) -> StickyEdge
+
+pub fn layout_oof_root_icb(LayoutTree, NodeId, Double, Double, (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput) -> LayoutOutput
 
 pub fn layout_scope_ancestors(Int32, (Int32) -> Int32?, own_only~ : Bool) -> Array[Int32]
 
@@ -466,6 +474,7 @@ pub(all) struct DetailedGridTracksInfo {
   explicit : Int32
   positive_implicit : Int32
   positions : Array[DetailedGridTrackPos]
+  collapsed_tracks : Array[(Int32, Int32)]
   empty_axis_line : Double?
   line_names : Array[Array[String]]
 }
@@ -490,6 +499,7 @@ pub(all) enum Dimension {
   FitContentPercent(Double)
   FitContentKeyword
   Stretch
+  Content
   Calc(Int32)
 }
 pub fn Dimension::auto() -> Self
@@ -549,6 +559,9 @@ pub(all) struct FlexAlgoConstants {
   known_main_size_is_definite : Bool
   mut min_main : Double?
   mut max_main : Double?
+  mut min_cross : Double?
+  mut max_cross : Double?
+  line_count : Int32
   is_scroll_main : Bool
 }
 
@@ -603,6 +616,10 @@ pub(all) struct FlexItem {
   mut baseline : Double
   mut first_baseline : Double?
   mut overflow_main : LayoutOverflow
+  mut style_min_main : Double?
+  mut style_preferred_main : Double?
+  mut style_cross_size : Double?
+  mut content_flex_fraction : Double
 }
 pub fn FlexItem::margin_main_sum(Self) -> Double
 pub fn FlexItem::new(NodeId, order~ : UInt32) -> Self
@@ -700,6 +717,7 @@ pub(all) enum GridLine {
   GridLineIndex(Int32)
   GridLineSpan(Int32)
   GridLineNamed(String, Int32)
+  GridLineNamedSpan(String, Int32)
 }
 pub fn GridLine::auto() -> Self
 pub fn GridLine::line(Int32) -> Self

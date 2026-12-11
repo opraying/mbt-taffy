@@ -1215,3 +1215,63 @@ test "removing rows shrinks stretched column item and moves siblings up via boun
   assert_eq(h1_after, 30.0 + 26.0 + 14.0)
   assert_eq(g2_y_after, g2_y_before - 52.0)
 }
+
+///|
+test "repro2: boundary relayout shrinks scroll content after row removal" {
+  let tree = @Taffy.LayoutTree::new()
+  let leaf = fn(w : Double, h : Double) {
+    tree.new_leaf(@Taffy.LayoutStyle::fixed(w, h))
+  }
+  let mk_row = fn() {
+    let inner = tree.new_with_children(
+      { ..@Taffy.LayoutStyle::flex_row(), padding: @Taffy.Edges::all(3.0), },
+      [leaf(80.0, 20.0)],
+    )
+    let motion_wrap = tree.new_with_children(
+      @Taffy.LayoutStyle::flex_column(),
+      [inner],
+    )
+    tree.new_with_children(@Taffy.LayoutStyle::flex_column(), [motion_wrap])
+  }
+  let mk_group = fn() {
+    tree.new_with_children(
+      {
+        ..@Taffy.LayoutStyle::flex_column(),
+        padding: { left: 0.0, right: 0.0, top: 0.0, bottom: 14.0, },
+      },
+      [leaf(100.0, 30.0), mk_row(), mk_row(), mk_row()],
+    )
+  }
+  let g1 = mk_group()
+  let content = tree.new_with_children(
+    { ..@Taffy.LayoutStyle::flex_column(), row_gap: 4.0, },
+    [g1],
+  )
+  let scroll = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(364.0),
+      height: @Taffy.Length(600.0),
+      overflow_y: @Taffy.LayoutOverflow::Scroll,
+    },
+    [content],
+  )
+  let root = tree.new_with_children(@Taffy.LayoutStyle::flex_row(), [scroll])
+  let avail = @Taffy.SizeSpace::definite(width=1200.0, height=600.0)
+  ignore(
+    tree.compute_layout_with_measure(root, avail, @Taffy.default_leaf_measure),
+  )
+  let h_before = tree.unrounded_layout(content).height
+  assert_eq(h_before, 30.0 + 26.0 * 3.0 + 14.0)
+  let rows = tree.children(g1)
+  ignore(tree.remove_child(g1, rows[1]))
+  ignore(tree.remove_child(g1, rows[2]))
+  ignore(tree.relayout_boundaries(@Taffy.default_leaf_measure))
+  if tree.dirty(root) {
+    ignore(
+      tree.compute_layout_with_measure(root, avail, @Taffy.default_leaf_measure),
+    )
+  }
+  let h_after = tree.unrounded_layout(content).height
+  assert_eq(h_after, 30.0 + 26.0 + 14.0)
+}

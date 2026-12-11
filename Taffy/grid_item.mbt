@@ -432,6 +432,37 @@ fn grid_item_max_content_contrib(
 }
 
 ///|
+/// Whether the automatic minimum size is content-based (upstream
+/// `use_content_based_minimum`): the item spans an auto-min track and either
+/// spans a single track or no flexible track.
+fn grid_item_use_content_based_minimum(
+  item : GridItemState,
+  is_inline : Bool,
+  axis_tracks : Array[GridTrack],
+  axis_parent : Double?,
+) -> Bool {
+  let (s_idx, e_idx) = item.idx_range(is_inline)
+  let mut spanned_count = 0
+  let mut spans_auto_min = false
+  let mut spans_flex = false
+  let mut i = s_idx
+  while i < e_idx && i < axis_tracks.length() {
+    let trk = axis_tracks[i]
+    if trk.kind is Track {
+      spanned_count = spanned_count + 1
+      if grid_dim_behaves_as_auto(trk.min_fn, axis_parent) {
+        spans_auto_min = true
+      }
+      if trk.is_flexible() {
+        spans_flex = true
+      }
+    }
+    i = i + 1
+  }
+  spans_auto_min && (spanned_count == 1 || !spans_flex)
+}
+
+///|
 /// CSS Grid §6.6 Automatic Minimum Size & minimum contribution of a grid item.
 fn grid_item_minimum_contrib(
   tree : LayoutTree,
@@ -477,22 +508,73 @@ fn grid_item_minimum_contrib(
     item.baseline_shim,
     is_inline,
   )
+  // Queried-axis grid-area estimate (upstream `grid_area_size`): spanned axis
+  // tracks (and internal gutters) estimated by definite max sizing function
+  // in pass 1, or by base size on re-runs. A percentage minimum size against
+  // an indefinite grid area resolves against zero (cyclic percentage).
+  let axis_parent = if is_inline { inner_w } else { inner_h }
+  let axis_estimate : Double? = {
+    let (s_idx, e_idx) = item.idx_range(is_inline)
+    let mut sum = 0.0
+    let mut all_known = e_idx > s_idx
+    let mut i = s_idx
+    while i < e_idx && i < axis_tracks.length() {
+      let trk = axis_tracks[i]
+      let est = if use_base_size {
+        Some(trk.base_size)
+      } else {
+        grid_dim_definite(trk.max_fn, axis_parent)
+      }
+      match est {
+        Some(v) => sum = sum + v
+        None => {
+          all_known = false
+          break
+        }
+      }
+      i = i + 1
+    }
+    if all_known {
+      Some(sum)
+    } else {
+      None
+    }
+  }
+  let area_axis_eff = match area_axis {
+    Some(v) => Some(v)
+    None => axis_estimate
+  }
   // Explicit definite min-size wins directly (plus box-sizing adjustment, floored by pb).
-  let resolved_min = match flex_resolve_dimension(min_dim, area_axis) {
+  let resolved_min = match flex_resolve_dimension(min_dim, area_axis_eff) {
+    Some(v) => Some(v + adj_axis)
+    None =>
+      match min_dim {
+        Percent(_) | Calc(_) => Some(adj_axis)
+        _ => None
+      }
+  }
+  let resolved_size = match flex_resolve_dimension(size_dim, area_axis_eff) {
     Some(v) => Some(v + adj_axis)
     None => None
   }
-  let resolved_size = match flex_resolve_dimension(size_dim, area_axis) {
-    Some(v) => Some(v + adj_axis)
-    None => None
-  }
-  let resolved_max = match flex_resolve_dimension(max_dim, area_axis) {
+  let resolved_max = match flex_resolve_dimension(max_dim, area_axis_eff) {
     Some(v) => Some(v + adj_axis)
     None => None
   }
   let size_is_definite = match size_dim {
     Length(_) => true
-    Percent(_) | Calc(_) => area_axis is Some(_)
+    Percent(_) | Calc(_) => area_axis_eff is Some(_)
+    _ => false
+  }
+  // A sizing-keyword preferred size (other than `stretch`) does not behave
+  // as auto: its minimum contribution is its min-content contribution,
+  // without the fixed-track clamp below (upstream `minimum_contribution`).
+  let is_sizing_kw = match size_dim {
+    MinContent
+    | MaxContent
+    | FitContent(_)
+    | FitContentPercent(_)
+    | FitContentKeyword => true
     _ => false
   }
   let contrib = if size_is_definite {
@@ -502,12 +584,22 @@ fn grid_item_minimum_contrib(
     }
     let clamped = flex_clamp_size(Some(base), resolved_min, resolved_max).unwrap()
     (if clamped < pb_axis { pb_axis } else { clamped }) + margin_sum
+  } else if is_sizing_kw {
+    grid_item_min_content_contrib(
+      tree, item, is_inline, other_tracks, inner_w, inner_h, use_base_size, measure,
+    )
   } else {
     match resolved_min {
       Some(mn) => (if mn < pb_axis { pb_axis } else { mn }) + margin_sum
       None =>
         // Auto minimum size: scroll containers have automatic minimum size 0 (floored by pb).
         if ov_axis.is_scroll_container() {
+          pb_axis + margin_sum
+        } else if !grid_item_use_content_based_minimum(
+            item, is_inline, axis_tracks, axis_parent,
+          ) {
+          // Automatic minimum is zero unless the item spans an auto-min
+          // track and (spans a single track or no flexible track).
           pb_axis + margin_sum
         } else {
           // Non-scroll container: min-content contribution clamped by spanned fixed max & item max-size.
@@ -525,12 +617,27 @@ fn grid_item_minimum_contrib(
             }
             None => ()
           }
-          // Floor by padding + border + margins.
+          // Content-based minimum is clamped by the sum of fixed max track
+          // sizing functions spanned (upstream `spanned_fixed_track_limit`):
+          // `min(mc, max(limit, padding_border))` on the inner size, i.e.
+          // `max(limit, pb + margins)` once margins/shim are added back.
           let floor_v = pb_axis + margin_sum
+          let axis_inner = if is_inline { inner_w } else { inner_h }
+          match
+            grid_spanned_fixed_track_limit(
+              item, is_inline, axis_tracks, axis_inner,
+            ) {
+            Some(limit) => {
+              let clamped_limit = if limit < floor_v { floor_v } else { limit }
+              if out > clamped_limit {
+                out = clamped_limit
+              }
+            }
+            None => ()
+          }
           if out < floor_v {
             out = floor_v
           }
-          ignore(axis_tracks)
           out
         }
     }
@@ -541,6 +648,52 @@ fn grid_item_minimum_contrib(
     item.minimum_h = Some(contrib)
   }
   contrib
+}
+
+///|
+/// Strict definite value (`Length`/`Percent`/`Calc` only, upstream
+/// `definite_value`): `fit-content` does not clamp the content-based minimum.
+fn grid_dim_strict_definite(dim : Dimension, basis : Double?) -> Double? {
+  match dim {
+    Length(v) => Some(if v < 0.0 { 0.0 } else { v })
+    Percent(p) =>
+      match basis {
+        Some(b) => Some(if p * b < 0.0 { 0.0 } else { p * b })
+        None => None
+      }
+    Calc(id) =>
+      match (basis, active_calc_resolver.val) {
+        (Some(b), Some(f)) => {
+          let v = f(id, b)
+          Some(if v < 0.0 { 0.0 } else { v })
+        }
+        (Some(_), None) => Some(0.0)
+        (None, _) => None
+      }
+    _ => None
+  }
+}
+
+///|
+/// Sum of strict-definite max track sizing functions across an item's spanned
+/// range (if ALL spanned tracks have one), for the minimum-contribution clamp.
+fn grid_spanned_fixed_track_limit(
+  item : GridItemState,
+  is_inline : Bool,
+  axis_tracks : Array[GridTrack],
+  axis_inner : Double?,
+) -> Double? {
+  let (s, e) = item.idx_range(is_inline)
+  let mut sum = 0.0
+  let mut i = s
+  while i < e && i < axis_tracks.length() {
+    match grid_dim_strict_definite(axis_tracks[i].max_fn, axis_inner) {
+      Some(lim) => sum = sum + lim
+      None => return None
+    }
+    i = i + 1
+  }
+  Some(sum)
 }
 
 ///|

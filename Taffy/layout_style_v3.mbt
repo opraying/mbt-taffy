@@ -362,6 +362,7 @@ pub fn resolve_dim_with_calc(
         (None, _) => None
       }
     Auto
+    | Content
     | Fr(_)
     | MinContent
     | MaxContent

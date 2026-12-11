@@ -223,6 +223,7 @@ pub fn inset_resolve_with_calc(
         (None, _) => None
       }
     Auto
+    | Content
     | Fr(_)
     | MinContent
     | MaxContent
@@ -336,6 +337,7 @@ pub fn inset_to_sticky_edge(dim : Dimension) -> StickyEdge {
     Length(v) => StickyLength(v)
     Percent(p) => StickyPercent(p)
     Auto
+    | Content
     | Fr(_)
     | MinContent
     | MaxContent

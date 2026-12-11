@@ -627,6 +627,7 @@ pub fn style_content_size_stub(
     match dim {
       Length(_) | Percent(_) | Fr(_) | Calc(_) => None
       Auto
+      | Content
       | MinContent
       | MaxContent
       | FitContent(_)

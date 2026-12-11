@@ -406,9 +406,21 @@ fn grid_resolve_item_baselines(
           ),
           measure,
         )
-        let bl = match out.first_baseline {
+        let bl_raw = match out.first_baseline {
           Some(b) => b
           None => out.height
+        }
+        // Scroll containers clamp their baseline to their border box
+        // (upstream `child_first_baseline`).
+        let bl = if st.overflow_y.is_scroll_container() {
+          let clamped = if bl_raw > out.height { out.height } else { bl_raw }
+          if clamped < 0.0 {
+            0.0
+          } else {
+            clamped
+          }
+        } else {
+          bl_raw
         }
         item.baseline = Some(bl)
         let mt = grid_item_margin_top(st, inner_w, tree.calc_resolver)

@@ -376,13 +376,20 @@ pub fn GridLine::parse(raw : StringView) -> GridLine {
     }
     match parse_signed_int_token(t) {
       Some(n) => return if n == 0 { GridLineAuto } else { GridLineIndex(n) }
-      None => return GridLineNamed(t, 1)
+      None => return GridLineNamed(t, 0)
     }
   }
   if toks.length() == 2 {
     if toks[0] == "span" {
       match parse_signed_int_token(toks[1]) {
         Some(n) if n >= 1 => return GridLineSpan(n)
+        None => return GridLineNamedSpan(toks[1], 1)
+        _ => ()
+      }
+    } else if toks[1] == "span" {
+      match parse_signed_int_token(toks[0]) {
+        Some(n) if n >= 1 => return GridLineSpan(n)
+        None => return GridLineNamedSpan(toks[0], 1)
         _ => ()
       }
     }
@@ -393,6 +400,27 @@ pub fn GridLine::parse(raw : StringView) -> GridLine {
     match parse_signed_int_token(toks[1]) {
       Some(occ) if occ != 0 => return GridLineNamed(toks[0], occ)
       _ => ()
+    }
+  }
+  if toks.length() == 3 {
+    if toks[0] == "span" {
+      match parse_signed_int_token(toks[1]) {
+        Some(n) if n >= 1 => return GridLineNamedSpan(toks[2], n)
+        _ => ()
+      }
+      match parse_signed_int_token(toks[2]) {
+        Some(n) if n >= 1 => return GridLineNamedSpan(toks[1], n)
+        _ => ()
+      }
+    } else if toks[2] == "span" {
+      match parse_signed_int_token(toks[0]) {
+        Some(n) if n >= 1 => return GridLineNamedSpan(toks[1], n)
+        _ => ()
+      }
+      match parse_signed_int_token(toks[1]) {
+        Some(n) if n >= 1 => return GridLineNamedSpan(toks[0], n)
+        _ => ()
+      }
     }
   }
   GridLineAuto
@@ -417,7 +445,8 @@ pub fn parse_grid_line_pair(raw : StringView) -> (GridLine, GridLine) {
     // In CSS Grid, `grid-column: header` (custom-ident) sets BOTH start & end
     // to that ident so `header-start` / `header-end` implicit lines work!
     match s {
-      GridLineNamed(name, 1) => (GridLineNamed(name, 1), GridLineNamed(name, 1))
+      GridLineNamed(name, 0) | GridLineNamed(name, 1) =>
+        (GridLineNamed(name, 0), GridLineNamed(name, 0))
       _ => (s, GridLineAuto)
     }
   } else {

@@ -660,7 +660,9 @@ fn grid_track_sizing_algorithm(
     }
   }
   // §11.8 Stretch auto Tracks (only tracks with `Auto` max sizing function!).
-  if axis_alignment == Stretch {
+  // Upstream resolves `normal` to `stretch` for grid containers
+  // (`grid_align_content`), so the default alignment must stretch too.
+  if axis_alignment == Stretch || axis_alignment == Normal {
     let mut auto_count = 0
     let mut used = 0.0
     for trk in axis_tracks {

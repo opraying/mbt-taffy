@@ -2,7 +2,7 @@
 
 ///|
 /// Maximum explicit/implicit grid tracks per axis (CSS Grid overlarge-grid clamp).
-const MAX_GRID_TRACKS : Int32 = 1000
+const MAX_GRID_TRACKS : Int32 = 10000
 
 ///|
 /// CSS Grid `repeat(...)` count mode (`Count(n)`, `AutoFill`, `AutoFit`).
@@ -330,13 +330,12 @@ fn GridTrack::new(min_fn : Dimension, max_fn : Dimension) -> GridTrack {
 }
 
 ///|
-fn GridTrack::gutter(size : Double) -> GridTrack {
-  let d = Length(if size < 0.0 { 0.0 } else { size })
+fn GridTrack::gutter_dim(dim : Dimension) -> GridTrack {
   {
     kind: Gutter,
     is_collapsed: false,
-    min_fn: d,
-    max_fn: d,
+    min_fn: dim,
+    max_fn: dim,
     offset: 0.0,
     base_size: 0.0,
     growth_limit: 0.0,
@@ -400,6 +399,7 @@ fn grid_dim_definite(dim : Dimension, basis : Double?) -> Double? {
         (None, _) => None
       }
     Auto
+    | Content
     | Fr(_)
     | MinContent
     | MaxContent
@@ -479,6 +479,7 @@ fn grid_dim_behaves_as_auto(dim : Dimension, basis : Double?) -> Bool {
 fn grid_dim_is_intrinsic(dim : Dimension) -> Bool {
   match dim {
     Auto
+    | Content
     | MinContent
     | MaxContent
     | FitContent(_)

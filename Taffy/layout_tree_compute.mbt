@@ -372,6 +372,42 @@ fn leaf_height_is_simple(style : LayoutStyle) -> Bool {
 }
 
 ///|
+/// Whether `SizingMode::ContentSize` and `SizingMode::InherentSize` must
+/// produce identical leaf measurements for `style`: no explicit
+/// size/min/max in any axis (so inherent sizing resolves nothing the
+/// content measurement would not), no intrinsic size, no aspect-ratio
+/// transfer, and no parent-relative padding/border. Flex/grid containers
+/// probe leaves with `ContentSize` and lay them out finally with
+/// `InherentSize`; when this holds the probe answer is reusable verbatim.
+fn leaf_sizing_mode_irrelevant(style : LayoutStyle) -> Bool {
+  // `min_*` of `Length(0)` (the `LayoutStyle::default()` floor) clamps
+  // nothing beyond the padding+border floor both modes already apply.
+  let min_w_ok = match style.min_width {
+    Auto => true
+    Length(v) => v == 0.0
+    _ => false
+  }
+  let min_h_ok = match style.min_height {
+    Auto => true
+    Length(v) => v == 0.0
+    _ => false
+  }
+  style.width == Auto &&
+  style.height == Auto &&
+  min_w_ok &&
+  min_h_ok &&
+  style.max_width == Auto &&
+  style.max_height == Auto &&
+  style.aspect_ratio is None &&
+  style.intrinsic_width is None &&
+  style.intrinsic_height is None &&
+  leaf_width_is_simple(style) &&
+  leaf_height_is_simple(style) &&
+  !inset_edges_depend_on_parent(style.padding_dim) &&
+  !inset_edges_depend_on_parent(style.border_dim)
+}
+
+///|
 /// Yoga-style single-axis leaf measurement reuse:
 /// 1. `hasSameSpec` (within `LEAF_CACHE_EPS`)
 /// 2. `sizeIsExactAndMatchesOldMeasuredSize` (`query_known == Some(k)` with `|k - measured| <= 1e-4`)
@@ -458,10 +494,11 @@ fn LayoutTree::find_leaf_measured_hit(
   }
   let dep_pw = leaf_depends_on_parent_width(style)
   let dep_ph = leaf_depends_on_parent_height(style)
+  let mode_irrelevant = leaf_sizing_mode_irrelevant(style)
   // Tier 1: exact-input deduplication across RunMode / RequestedAxis (and parent size when unused).
   for pair in measured {
     let (asked, out) = pair
-    if asked.sizing_mode == input.sizing_mode &&
+    if (asked.sizing_mode == input.sizing_mode || mode_irrelevant) &&
       asked.collapsible_top == input.collapsible_top &&
       asked.collapsible_bottom == input.collapsible_bottom &&
       opt_f64_eq_nan_safe(asked.known_width, input.known_width) &&
@@ -482,7 +519,7 @@ fn LayoutTree::find_leaf_measured_hit(
   let horiz_text = style.writing_mode.is_horizontal()
   for pair in measured {
     let (asked, out) = pair
-    if asked.sizing_mode != input.sizing_mode ||
+    if (asked.sizing_mode != input.sizing_mode && !mode_irrelevant) ||
       asked.collapsible_top != input.collapsible_top ||
       asked.collapsible_bottom != input.collapsible_bottom {
       continue
@@ -588,6 +625,37 @@ fn compute_oof_layout_stub(
 }
 
 ///|
+/// Synthesized first baseline of a flex container: bottom margin edge of its
+/// first in-flow item, relative to the container's border box. `None` when
+/// the container has no in-flow item.
+fn synthesized_first_baseline(
+  tree : LayoutTree,
+  node : NodeId,
+  outer_width : Double,
+) -> Double? {
+  let n = tree.child_count(node)
+  let mut i = 0
+  while i < n {
+    let child = tree.get_child_id(node, i)
+    let cs = tree.style(child)
+    if cs.display == DisplayNone ||
+      cs.position.is_out_of_flow() ||
+      cs.css_float != FloatNone {
+      i = i + 1
+      continue
+    }
+    let cbox = tree.unrounded_layout(child)
+    let mb = if cs.margin_auto.bottom {
+      0.0
+    } else {
+      resolve_style_margin(cs, Some(outer_width), tree.calc_resolver).bottom
+    }
+    return Some(cbox.y + cbox.height + mb)
+  }
+  None
+}
+
+///|
 /// Central child layout dispatch (taffy `View::compute_child_layout` + cache).
 /// Supports all CSS display modes (Flex, Grid, Block, Table).
 pub fn LayoutTree::compute_child_layout(
@@ -649,6 +717,25 @@ pub fn LayoutTree::compute_child_layout(
   let output = dispatch_full_container(
     self, node, style, has_children, eff_inputs, measure,
   )
+  // A flex container whose items report no baseline synthesizes its first
+  // baseline from the bottom margin edge of its first in-flow item (CSS
+  // Flexbox §8.5: the container's baseline is generated from its first item,
+  // synthesizing that item's baseline from its bottom margin edge). Block
+  // containers deliberately keep taffy's `None` here (their parent flex
+  // falls back to the block's own height). Skipped when containment
+  // suppresses the baseline (handled just below).
+  let output = if output.first_baseline is None &&
+    !style.contain.suppresses_baseline() &&
+    inputs.run_mode == PerformLayout &&
+    has_children &&
+    style.display == Flex {
+    match synthesized_first_baseline(self, node, output.width) {
+      Some(b) => { ..output, first_baseline: Some(b), }
+      None => output
+    }
+  } else {
+    output
+  }
   let output = if style.contain.suppresses_baseline() {
     { ..output, first_baseline: None, }
   } else {
@@ -684,6 +771,7 @@ pub fn LayoutTree::compute_child_layout(
       } else {
         None
       }
+      let (stub_gx, stub_gy) = style_scrollbar_gutter(style)
       self.set_unrounded_layout(node, {
         order: 0U,
         z_index: style.z_index,
@@ -691,16 +779,18 @@ pub fn LayoutTree::compute_child_layout(
         y: 0.0,
         width: output.width,
         height: output.height,
-        content_width: if output.content_width > 0.0 {
-          output.content_width
-        } else {
-          output.width
-        },
-        content_height: if output.content_height > 0.0 {
-          output.content_height
-        } else {
-          output.height
-        },
+        content_width: content_axis_for_box(
+          output.content_width,
+          output.width,
+          style.border.horizontal(),
+          stub_gx,
+        ),
+        content_height: content_axis_for_box(
+          output.content_height,
+          output.height,
+          style.border.vertical(),
+          stub_gy,
+        ),
         clip: stub_clip,
       })
     }
@@ -811,6 +901,7 @@ fn LayoutTree::relayout_boundaries_inner(
             let prev_box = self.unrounded_layout(node)
             let prev_overflow = self.overflow(node)
             let style = self.style(node)
+            let (rel_gx, rel_gy) = style_scrollbar_gutter(style)
             let after = self.compute_child_layout(node, input, measure)
             let stands = after == before ||
               (clips_both_axes(style) && same_clipped(after, before))
@@ -825,16 +916,18 @@ fn LayoutTree::relayout_boundaries_inner(
                 y: prev_box.y,
                 width: after.width,
                 height: after.height,
-                content_width: if after.content_width > 0.0 {
-                  after.content_width
-                } else {
-                  after.width
-                },
-                content_height: if after.content_height > 0.0 {
-                  after.content_height
-                } else {
-                  after.height
-                },
+                content_width: content_axis_for_box(
+                  after.content_width,
+                  after.width,
+                  style.border.horizontal(),
+                  rel_gx,
+                ),
+                content_height: content_axis_for_box(
+                  after.content_height,
+                  after.height,
+                  style.border.vertical(),
+                  rel_gy,
+                ),
                 clip: prev_box.clip,
               })
               match self.get_tag(node) {
@@ -887,11 +980,144 @@ pub fn LayoutTree::compute_layout_with_measure(
   if !self.dirty_boundaries.is_empty() {
     ignore(self.relayout_boundaries_inner(Some(root), measure))
   }
-  let inputs = LayoutInput::perform_layout(available)
+  let root_style = self.style(root)
+  let icb_w = flex_available_definite(available.width)
+  let icb_h = flex_available_definite(available.height)
+  let is_rtl_root = root_style.writing_direction.is_rtl()
+  // Taffy `compute_root_layout`: an out-of-flow root with a definite ICB in
+  // both axes is laid out by the OOF routine against the ICB.
+  if root_style.position.is_out_of_flow() {
+    match (icb_w, icb_h) {
+      (Some(w), Some(h)) =>
+        return layout_oof_root_icb(self, root, w, h, measure)
+      _ => ()
+    }
+  }
+  // The available space passed to the root excludes the root's margins.
+  let root_margin = resolve_style_margin(root_style, icb_w, self.calc_resolver)
+  let root_avail_w : Double? = match icb_w {
+    Some(v) => {
+      let r = v - root_margin.horizontal()
+      Some(if r > 0.0 { r } else { 0.0 })
+    }
+    None => None
+  }
+  let root_avail_h : Double? = match icb_h {
+    Some(v) => {
+      let r = v - root_margin.vertical()
+      Some(if r > 0.0 { r } else { 0.0 })
+    }
+    None => None
+  }
+  let root_available : SizeSpace = {
+    width: match available.width {
+      Definite(_) =>
+        match root_avail_w {
+          Some(v) => Definite(v)
+          None => available.width
+        }
+      other => other
+    },
+    height: match available.height {
+      Definite(_) =>
+        match root_avail_h {
+          Some(v) => Definite(v)
+          None => available.height
+        }
+      other => other
+    },
+  }
+  // Block roots stretch to the (margin-excluded) available width unless a
+  // definite style/min-max size wins (taffy `compute_in_flow_root_layout`).
+  let mut root_known_w : Double? = None
+  let mut root_known_h : Double? = None
+  if root_style.display == Block {
+    let prev_calc = active_calc_resolver.val
+    active_calc_resolver.val = self.calc_resolver
+    let (adj_w, adj_h) = resolve_box_sizing_adjustment(
+      root_style,
+      icb_w,
+      self.calc_resolver,
+    )
+    let (pb_w, pb_h) = resolve_padding_border_axes(
+      root_style,
+      icb_w,
+      self.calc_resolver,
+    )
+    let (styled_w, styled_h) = style_sized_axes(root_style, icb_w, icb_h)
+    let (min_ar_w, min_ar_h) = size_apply_aspect_ratio(
+      flex_resolve_dimension(root_style.min_width, icb_w),
+      flex_resolve_dimension(root_style.min_height, icb_h),
+      root_style.aspect_ratio,
+    )
+    let (max_ar_w, max_ar_h) = size_apply_aspect_ratio(
+      flex_resolve_dimension(root_style.max_width, icb_w),
+      flex_resolve_dimension(root_style.max_height, icb_h),
+      root_style.aspect_ratio,
+    )
+    active_calc_resolver.val = prev_calc
+    let min_w = match min_ar_w {
+      Some(v) => Some(v + adj_w)
+      None => None
+    }
+    let min_h = match min_ar_h {
+      Some(v) => Some(v + adj_h)
+      None => None
+    }
+    let max_w = match max_ar_w {
+      Some(v) => Some(v + adj_w)
+      None => None
+    }
+    let max_h = match max_ar_h {
+      Some(v) => Some(v + adj_h)
+      None => None
+    }
+    let mm_w : Double? = match (min_w, max_w) {
+      (Some(mi), Some(ma)) => if ma <= mi { Some(mi) } else { None }
+      _ => None
+    }
+    let mm_h : Double? = match (min_h, max_h) {
+      (Some(mi), Some(ma)) => if ma <= mi { Some(mi) } else { None }
+      _ => None
+    }
+    let kw0 : Double? = match mm_w {
+      Some(_) => mm_w
+      None =>
+        match styled_w {
+          Some(_) => styled_w
+          None => root_avail_w
+        }
+    }
+    let kh0 : Double? = match mm_h {
+      Some(_) => mm_h
+      None => styled_h
+    }
+    root_known_w = match kw0 {
+      Some(v) => Some(if v > pb_w { v } else { pb_w })
+      None => None
+    }
+    root_known_h = match kh0 {
+      Some(v) => Some(if v > pb_h { v } else { pb_h })
+      None => None
+    }
+  }
+  let inputs : LayoutInput = {
+    run_mode: PerformLayout,
+    sizing_mode: InherentSize,
+    axis: Both,
+    available: root_available,
+    known_width: root_known_w,
+    known_height: root_known_h,
+    parent_width: icb_w,
+    parent_height: icb_h,
+    collapsible_top: false,
+    collapsible_bottom: false,
+  }
   let output = self.compute_child_layout(root, inputs, measure)
   // If available is definite and container stub returned zeros, still seed
   // root unrounded from available so mount paths have a box.
-  match (available.width, available.height, output.width, output.height) {
+  let output = match
+    (available.width, available.height, output.width, output.height) {
     (Definite(w), Definite(h), 0.0, 0.0) =>
       // Do not reseed DisplayNone / hidden roots (taffy compute_hidden_layout).
       if self.child_count(root) > 0 {
@@ -924,6 +1150,60 @@ pub fn LayoutTree::compute_layout_with_measure(
       }
     _ => output
   }
+  // Taffy `compute_in_flow_root_layout`: the root's margin box is placed at
+  // the ICB origin (RTL: margin-right edge at the ICB end); a relative root
+  // is then offset by its insets resolved against the ICB.
+  if root_style.display != DisplayNone &&
+    (output.width > 0.0 || output.height > 0.0) {
+    let cur = self.unrounded_layout(root)
+    if cur.width > 0.0 || cur.height > 0.0 {
+      let mut loc_x = if is_rtl_root {
+        match icb_w {
+          Some(v) => v - output.width - root_margin.right
+          None => root_margin.left
+        }
+      } else {
+        root_margin.left
+      }
+      let mut loc_y = root_margin.top
+      if root_style.position == Relative {
+        let inset = root_style.inset
+        let left = inset_resolve(inset.left, icb_w)
+        let right = inset_resolve(inset.right, icb_w)
+        let top = inset_resolve(inset.top, icb_h)
+        let bottom = inset_resolve(inset.bottom, icb_h)
+        loc_x += if is_rtl_root {
+          match right {
+            Some(r) => 0.0 - r
+            None =>
+              match left {
+                Some(l) => l
+                None => 0.0
+              }
+          }
+        } else {
+          match left {
+            Some(l) => l
+            None =>
+              match right {
+                Some(r) => 0.0 - r
+                None => 0.0
+              }
+          }
+        }
+        loc_y += match top {
+          Some(t) => t
+          None =>
+            match bottom {
+              Some(b) => 0.0 - b
+              None => 0.0
+            }
+        }
+      }
+      self.set_unrounded_layout(root, { ..cur, x: loc_x, y: loc_y, })
+    }
+  }
+  output
 }
 
 ///|

@@ -102,6 +102,8 @@ pub fn flex_apply_base_sizes(
     } else {
       size_w2
     }
+    item.style_preferred_main = main_from_size
+    item.style_cross_size = styled_cross_from_size
     // CSS Flexbox §9.2 / taffy `determine_flex_base_size`: in a single-line
     // container with a definite cross size, a stretched item whose cross size is
     // `auto` is measured at the stretched cross size (clamped by its own
@@ -114,8 +116,7 @@ pub fn flex_apply_base_sizes(
           constants.has_definite_cross &&
           (item.align_self == Stretch || item.align_self == Normal) &&
           !item.margin_cross_start_auto &&
-          !item.margin_cross_end_auto &&
-          style.aspect_ratio is None {
+          !item.margin_cross_end_auto {
           let cross_pct = Some(constants.inner_cross)
           let mut s = constants.inner_cross -
             item.margin_cross_start -
@@ -171,7 +172,12 @@ pub fn flex_apply_base_sizes(
         match resolved_basis {
           Some(v) => (v, true)
           None =>
-            match main_from_size {
+            // Upstream flexbox.rs:1111: the main-size fallback applies only
+            // when `flex_basis` is `auto`. `content` (and an unresolved
+            // percentage/calc basis in an indefinite container) must fall
+            // through to content measurement and stay indefinite.
+            match
+              (if style.flex_basis == Auto { main_from_size } else { None }) {
               Some(v) => (v, true)
               None =>
                 // CSS Flexbox §9.2 Case B: aspect-ratio + definite cross size transfers to flex base size.
@@ -195,19 +201,106 @@ pub fn flex_apply_base_sizes(
                     } else {
                       available.width
                     }
+                    // Upstream case E: measure into MaxContent (or the
+                    // container's MinContent constraint), mapping definite
+                    // available space to MaxContent.
                     let avail_main : AvailableSpace = match kw_res {
                       Some(Measure(avs)) => avs
                       _ =>
-                        if constants.is_scroll_main {
-                          MaxContent
-                        } else if constants.has_definite_main {
-                          Definite(constants.inner_main)
-                        } else {
-                          offered_main
+                        match offered_main {
+                          MinContent => MinContent
+                          _ => MaxContent
                         }
                     }
+                    let cross_basis_b = if constants.has_definite_cross {
+                      Some(constants.inner_cross)
+                    } else {
+                      None
+                    }
+                    let raw_min_w_b = match
+                      flex_resolve_dimension(
+                        style.min_width,
+                        if constants.is_row {
+                          percent_main
+                        } else {
+                          cross_basis_b
+                        },
+                      ) {
+                      Some(v) => Some(v + adj_w)
+                      None => None
+                    }
+                    let raw_min_h_b = match
+                      flex_resolve_dimension(
+                        style.min_height,
+                        if constants.is_row {
+                          cross_basis_b
+                        } else {
+                          percent_main
+                        },
+                      ) {
+                      Some(v) => Some(v + adj_h)
+                      None => None
+                    }
+                    let raw_max_w_b = match
+                      flex_resolve_dimension(
+                        style.max_width,
+                        if constants.is_row {
+                          percent_main
+                        } else {
+                          cross_basis_b
+                        },
+                      ) {
+                      Some(v) => Some(v + adj_w)
+                      None => None
+                    }
+                    let raw_max_h_b = match
+                      flex_resolve_dimension(
+                        style.max_height,
+                        if constants.is_row {
+                          cross_basis_b
+                        } else {
+                          percent_main
+                        },
+                      ) {
+                      Some(v) => Some(v + adj_h)
+                      None => None
+                    }
+                    let (tmin_w_b, tmin_h_b) = if style.aspect_ratio is Some(_) {
+                      size_apply_aspect_ratio(
+                        raw_min_w_b,
+                        raw_min_h_b,
+                        style.aspect_ratio,
+                      )
+                    } else {
+                      (raw_min_w_b, raw_min_h_b)
+                    }
+                    let (tmax_w_b, tmax_h_b) = if style.aspect_ratio is Some(_) {
+                      size_apply_aspect_ratio(
+                        raw_max_w_b,
+                        raw_max_h_b,
+                        style.aspect_ratio,
+                      )
+                    } else {
+                      (raw_max_w_b, raw_max_h_b)
+                    }
+                    let (tmin_c_b, tmax_c_b) = if constants.is_row {
+                      (tmin_h_b, tmax_h_b)
+                    } else {
+                      (tmin_w_b, tmax_w_b)
+                    }
                     let avail_cross : AvailableSpace = if constants.has_definite_cross {
-                      Definite(constants.inner_cross)
+                      let av3 = flex_divided_cross_space(
+                          constants,
+                          constants.inner_cross,
+                        ) -
+                        item.margin_cross_start -
+                        item.margin_cross_end
+                      let clamped_av3 = flex_clamp_size(
+                        Some(if av3 < 0.0 { 0.0 } else { av3 }),
+                        tmin_c_b,
+                        tmax_c_b,
+                      ).unwrap()
+                      Definite(clamped_av3)
                     } else {
                       offered_cross
                     }
@@ -237,10 +330,14 @@ pub fn flex_apply_base_sizes(
                         },
                         parent_width=flex_child_parent_width(constants),
                         parent_height=flex_child_parent_height(constants),
+                        sizing_mode=ContentSize,
                       ),
                       measure,
                     )
-                    item.first_baseline = measured.first_baseline
+                    match measured.first_baseline {
+                      Some(b0) => item.first_baseline = Some(b0)
+                      None => ()
+                    }
                     let mut m = if constants.is_row {
                       measured.width
                     } else {
@@ -271,8 +368,14 @@ pub fn flex_apply_base_sizes(
     item.flex_basis_is_definite = definite
     match styled_cross_from_size {
       Some(v) => {
-        item.hypothetical_cross = v
-        item.target_cross = v
+        let pb_cross = if constants.is_row {
+          cpad.vertical() + cbdr.vertical()
+        } else {
+          cpad.horizontal() + cbdr.horizontal()
+        }
+        let floored = if v < pb_cross { pb_cross } else { v }
+        item.hypothetical_cross = floored
+        item.target_cross = floored
       }
       None => ()
     }
@@ -378,7 +481,21 @@ pub fn flex_apply_base_sizes(
           pb_main
         } else {
           let avail_cross : AvailableSpace = if constants.has_definite_cross {
-            Definite(constants.inner_cross)
+            let av2 = flex_divided_cross_space(constants, constants.inner_cross) -
+              item.margin_cross_start -
+              item.margin_cross_end
+            let (tmin_c2, tmax_c2) = if constants.is_row {
+              (tr_min_h, tr_max_h)
+            } else {
+              (tr_min_w, tr_max_w)
+            }
+            Definite(
+              flex_clamp_size(
+                Some(if av2 < 0.0 { 0.0 } else { av2 }),
+                tmin_c2,
+                tmax_c2,
+              ).unwrap(),
+            )
           } else {
             MaxContent
           }
@@ -400,12 +517,7 @@ pub fn flex_apply_base_sizes(
               known_height=if constants.is_row { cross_from_size } else { None },
               parent_width=flex_child_parent_width(constants),
               parent_height=flex_child_parent_height(constants),
-              sizing_mode=if main_from_size is Some(_) ||
-                cross_from_size is Some(_) {
-                ContentSize
-              } else {
-                InherentSize
-              },
+              sizing_mode=ContentSize,
             ),
             measure,
           )
@@ -428,11 +540,18 @@ pub fn flex_apply_base_sizes(
             min_content
           }
         }
-      other =>
-        match flex_resolve_dimension(other, percent_main) {
-          Some(v) => v + adj_main
+      other => {
+        let resolved_style_min = match
+          flex_resolve_dimension(other, percent_main) {
+          Some(v) => Some(v + adj_main)
+          None => None
+        }
+        item.style_min_main = resolved_style_min
+        match resolved_style_min {
+          Some(v) => v
           None => 0.0
         }
+      }
     }
     // taffy `maybe_clamp`: max first, then min, so min wins when min > max.
     let mut hypo = basis
@@ -733,6 +852,50 @@ pub fn flex_determine_hypothetical_cross(
         Some(v) => Some(v + adj_cross)
         None => None
       }
+      // Transferred min/max cross sizes (through aspect-ratio) clamp the
+      // hypothetical cross size and its available space.
+      let (min_cross_t, max_cross_t) = {
+        let main_basis_h = if constants.is_row {
+          flex_child_parent_width(constants)
+        } else {
+          flex_child_parent_height(constants)
+        }
+        let (main_min_dim, main_max_dim) = if constants.is_row {
+          (style.min_width, style.max_width)
+        } else {
+          (style.min_height, style.max_height)
+        }
+        let adj_main_h = if constants.is_row { adj_w } else { adj_h }
+        let raw_main_min = match
+          flex_resolve_dimension(main_min_dim, main_basis_h) {
+          Some(v) => Some(v + adj_main_h)
+          None => None
+        }
+        let raw_main_max = match
+          flex_resolve_dimension(main_max_dim, main_basis_h) {
+          Some(v) => Some(v + adj_main_h)
+          None => None
+        }
+        if style.aspect_ratio is Some(_) {
+          let (tmn_w, tmn_h) = if constants.is_row {
+            size_apply_aspect_ratio(raw_main_min, min_cross, style.aspect_ratio)
+          } else {
+            size_apply_aspect_ratio(min_cross, raw_main_min, style.aspect_ratio)
+          }
+          let (tmx_w, tmx_h) = if constants.is_row {
+            size_apply_aspect_ratio(raw_main_max, max_cross, style.aspect_ratio)
+          } else {
+            size_apply_aspect_ratio(max_cross, raw_main_max, style.aspect_ratio)
+          }
+          if constants.is_row {
+            (tmn_h, tmx_h)
+          } else {
+            (tmn_w, tmx_w)
+          }
+        } else {
+          (min_cross, max_cross)
+        }
+      }
       let cross_dim_style = if constants.is_row {
         style.height
       } else {
@@ -749,7 +912,7 @@ pub fn flex_determine_hypothetical_cross(
           } else {
             item.target_main * ratio
           }
-          let cross0 = flex_clamp_size(Some(derived), min_cross, max_cross).unwrap()
+          let cross0 = flex_clamp_size(Some(derived), min_cross_t, max_cross_t).unwrap()
           let cross = if cross0 < pb_cross { pb_cross } else { cross0 }
           item.hypothetical_cross = cross
           item.target_cross = cross
@@ -757,13 +920,12 @@ pub fn flex_determine_hypothetical_cross(
         }
         _ => ()
       }
-      if item.target_cross > 0.0 || item.hypothetical_cross > 0.0 {
-        continue
-      }
       // Cross sizing keyword (`min-content` / `max-content` / `fit-content` / `stretch`).
       let cross_stretch : Double? = match container_cross {
         Some(v) => {
-          let s = v - item.margin_cross_start - item.margin_cross_end
+          let s = flex_divided_cross_space(constants, v) -
+            item.margin_cross_start -
+            item.margin_cross_end
           Some(if s > 0.0 { s } else { 0.0 })
         }
         None => None
@@ -781,15 +943,57 @@ pub fn flex_determine_hypothetical_cross(
         }
         _ => ()
       }
+      if item.target_cross > 0.0 || item.hypothetical_cross > 0.0 {
+        continue
+      }
+      let stretched_cross = item.align_self == Stretch &&
+        !item.margin_cross_start_auto &&
+        !item.margin_cross_end_auto &&
+        cross_is_auto
+      let item_style_h = tree.style(item.node)
+      let cross_indefinite_avail = item.style_cross_size is None &&
+        tree.child_count(item.node) > 0 &&
+        !stretched_cross &&
+        (
+          constants.is_row ||
+          (
+            item_style_h.display == Flex &&
+            (
+              !item_style_h.flex_direction.is_row() ||
+              !item_style_h.flex_wrap.is_wrap()
+            )
+          )
+        )
       let avail_cross : AvailableSpace = match kw_cross {
         Some(Measure(avs)) => avs
         _ =>
-          match container_cross {
-            Some(v) => {
-              let limited = flex_clamp_size(Some(v), min_cross, max_cross)
-              Definite(limited.unwrap())
+          if cross_indefinite_avail {
+            // Propagate an outer min-content constraint (e.g. a grid
+            // min-content track measuring this container) instead of
+            // measuring children at max-content.
+            match offered_cross {
+              MinContent => MinContent
+              _ => MaxContent
             }
-            None => MaxContent
+          } else {
+            match container_cross {
+              Some(v) => {
+                let avail_v = flex_divided_cross_space(constants, v) -
+                  item.margin_cross_start -
+                  item.margin_cross_end
+                let limited = flex_clamp_size(
+                  Some(if avail_v < 0.0 { 0.0 } else { avail_v }),
+                  min_cross_t,
+                  max_cross_t,
+                )
+                Definite(limited.unwrap())
+              }
+              // No definite container cross size: propagate the outer
+              // constraint (MinContent/MaxContent) like upstream
+              // `determine_hypothetical_cross_size` instead of forcing
+              // MaxContent.
+              None => offered_cross
+            }
           }
       }
       let available : SizeSpace = if constants.is_row {
@@ -813,11 +1017,14 @@ pub fn flex_determine_hypothetical_cross(
           },
           known_height=if constants.is_row {
             None
-          } else {
+          } else if constants.has_definite_main || item.flex_basis_is_definite {
             Some(item.target_main)
+          } else {
+            None
           },
           parent_width=flex_child_parent_width(constants),
           parent_height=flex_child_parent_height(constants),
+          sizing_mode=ContentSize,
         ),
         measure,
       )
@@ -825,12 +1032,11 @@ pub fn flex_determine_hypothetical_cross(
         item.first_baseline = measured.first_baseline
       }
       let raw = if constants.is_row { measured.height } else { measured.width }
-      let capped = match (kw_cross, container_cross) {
-        (Some(Measure(_)), _) => raw
-        (None, Some(v)) => if raw > v { v } else { raw }
-        _ => raw
-      }
-      let cross0 = flex_clamp_size(Some(capped), min_cross, max_cross).unwrap()
+      // No cap at the container cross size: fixed/content-derived cross
+      // sizes overflow (upstream `determine_hypothetical_cross_size` only
+      // clamps by the item's transferred min/max cross sizes).
+      let capped = raw
+      let cross0 = flex_clamp_size(Some(capped), min_cross_t, max_cross_t).unwrap()
       let cross = if cross0 < pb_cross { pb_cross } else { cross0 }
       item.hypothetical_cross = cross
       item.target_cross = cross
@@ -871,21 +1077,53 @@ pub fn flex_calculate_children_base_lines(
         width: Definite(item.target_main),
         height: MaxContent,
       }
-      let measured = tree.compute_child_layout(
-        item.node,
-        LayoutInput::compute_size_axis(
+      // taffy measures baselines under PerformLayout so percentage/styled
+      // sizes on the item itself do not short-circuit baseline generation.
+      let measure_input = {
+        ..LayoutInput::compute_size_axis(
           available,
           Both,
           known_width=Some(item.target_main),
+          known_height=if item.target_cross > 0.0 &&
+            flex_item_height_is_definite(item, tree.style(item.node), constants) {
+            Some(item.target_cross)
+          } else {
+            None
+          },
           parent_width=flex_child_parent_width(constants),
           parent_height=flex_child_parent_height(constants),
+          sizing_mode=ContentSize,
         ),
+        run_mode: PerformLayout,
+      }
+      let measured = tree.compute_child_layout(
+        item.node,
+        measure_input,
         measure,
       )
-      item.first_baseline = measured.first_baseline
-      let base = match measured.first_baseline {
+      match measured.first_baseline {
+        Some(b0) => item.first_baseline = Some(b0)
+        None => ()
+      }
+      // taffy `child_first_baseline`: scroll containers clamp the baseline to
+      // their border box (synthesizing from the bottom edge when none reported).
+      let raw_base = match item.first_baseline {
         Some(b) => b
         None => measured.height
+      }
+      let base = if tree.style(item.node).overflow_y.is_scroll_container() {
+        let clamped = if raw_base > measured.height {
+          measured.height
+        } else {
+          raw_base
+        }
+        if clamped < 0.0 {
+          0.0
+        } else {
+          clamped
+        }
+      } else {
+        raw_base
       }
       item.baseline = base + item.margin_cross_start
     }

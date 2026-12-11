@@ -22,6 +22,10 @@ pub(all) struct DetailedGridTracksInfo {
   explicit : Int32
   positive_implicit : Int32
   positions : Array[DetailedGridTrackPos]
+  /// Sorted disjoint ranges `[start, end)` of collapsed tracks (indices
+  /// into `positions`) whose adjacent gutters overlap when resolving
+  /// absolute grid-area edges (upstream `absolute_track_edge`).
+  collapsed_tracks : Array[(Int32, Int32)]
   empty_axis_line : Double?
   line_names : Array[Array[String]]
 }
@@ -54,9 +58,23 @@ fn detailed_tracks_from_grid_tracks(
   line_names : Array[Array[String]],
 ) -> DetailedGridTracksInfo {
   let positions : Array[DetailedGridTrackPos] = []
+  let collapsed_tracks : Array[(Int32, Int32)] = []
   let mut i = 1
   while i < tracks.length() {
     let t = tracks[i]
+    if t.is_collapsed {
+      let idx = positions.length()
+      let should_extend = match collapsed_tracks.last() {
+        Some((_, re)) => re == idx
+        None => false
+      }
+      if should_extend {
+        let (rs, _) = collapsed_tracks[collapsed_tracks.length() - 1]
+        collapsed_tracks[collapsed_tracks.length() - 1] = (rs, idx + 1)
+      } else {
+        collapsed_tracks.push((idx, idx + 1))
+      }
+    }
     positions.push({ start: t.offset, end: t.offset + t.base_size, })
     i = i + 2
   }
@@ -70,75 +88,66 @@ fn detailed_tracks_from_grid_tracks(
     explicit: counts.explicit,
     positive_implicit: counts.positive_implicit,
     positions,
+    collapsed_tracks,
     empty_axis_line,
     line_names,
   }
 }
 
 ///|
-fn DetailedGridTracksInfo::resolve_named_line(
+/// Collapsed run containing track `t`, if any (upstream
+/// `absolute_track_edge` run lookup).
+fn DetailedGridTracksInfo::collapsed_run_of(
   self : DetailedGridTracksInfo,
-  name : String,
-  occurrence : Int32,
-) -> Int32? {
-  if self.line_names.is_empty() {
-    return None
+  t : Int32,
+) -> (Int32, Int32)? {
+  for (rs, re) in self.collapsed_tracks {
+    if t >= rs && t < re {
+      return Some((rs, re))
+    }
   }
-  if occurrence > 0 {
-    let mut seen : Int32 = 0
-    for i in 0..<self.line_names.length() {
-      for nm in self.line_names[i] {
-        if nm == name {
-          seen = seen + 1
-          if seen == occurrence {
-            return Some(self.negative_implicit + i)
-          }
-          break
-        }
-      }
-    }
-    None
+  None
+}
+
+///|
+/// Absolute start edge for the track following a line (track index `l`,
+/// must be in range), excluding gutters overlapped by collapsed runs:
+/// within a collapsed run the edge is the start (or, when reversed, the
+/// end) of the first track after the run.
+fn DetailedGridTracksInfo::abs_start_edge(
+  self : DetailedGridTracksInfo,
+  l : Int32,
+  reversed : Bool,
+) -> Double {
+  let target = match self.collapsed_run_of(l) {
+    Some((_, re)) => if re < self.positions.length() { re } else { l }
+    None => l
+  }
+  if reversed {
+    self.positions[target].end
   } else {
-    let target = 0 - occurrence
-    let mut seen : Int32 = 0
-    let mut i = self.line_names.length() - 1
-    while i >= 0 {
-      for nm in self.line_names[i] {
-        if nm == name {
-          seen = seen + 1
-          if seen == target {
-            return Some(self.negative_implicit + i)
-          }
-          break
-        }
-      }
-      i = i - 1
-    }
-    None
+    self.positions[target].start
   }
 }
 
 ///|
-fn DetailedGridTracksInfo::resolve_line_index(
+/// Absolute end edge for the track preceding a line (track index `t`,
+/// must be in range), excluding overlapped collapsed gutters: within a
+/// collapsed run the edge is the end (or, when reversed, the start) of
+/// the last track before the run.
+fn DetailedGridTracksInfo::abs_end_edge(
   self : DetailedGridTracksInfo,
-  line : GridLine,
-  total_tracks : Int32,
-) -> Int32? {
-  let idx : Int32? = match line {
-    GridLineAuto | GridLineSpan(_) => None
-    GridLineIndex(n) =>
-      if n > 0 {
-        Some(self.negative_implicit + (n - 1))
-      } else if n < 0 {
-        Some(self.negative_implicit + self.explicit + 1 + n)
-      } else {
-        None
-      }
-    GridLineNamed(name, occ) => self.resolve_named_line(name, occ)
+  t : Int32,
+  reversed : Bool,
+) -> Double {
+  let target = match self.collapsed_run_of(t) {
+    Some((rs, _)) => if rs > 0 { rs - 1 } else { t }
+    None => t
   }
-  match idx {
-    Some(v) => if v >= 0 && v <= total_tracks { Some(v) } else { None }
-    None => None
+  if reversed {
+    self.positions[target].start
+  } else {
+    self.positions[target].end
   }
 }
 
@@ -150,27 +159,52 @@ fn DetailedGridTracksInfo::resolve_absolute_axis(
   pad_start : Double,
   pad_end : Double,
   reversed : Bool,
+  areas : Array[GridTemplateArea],
+  is_col : Bool,
 ) -> (Double, Double) {
   let total_tracks = self.positions.length()
-  let mut s_idx = self.resolve_line_index(start_line, total_tracks)
-  let mut e_idx = self.resolve_line_index(end_line, total_tracks)
-  match (s_idx, end_line) {
-    (Some(s), GridLineSpan(n)) => {
-      let cand = s + n
-      if cand >= 0 && cand <= total_tracks {
-        e_idx = Some(cand)
+  // Upstream `resolve_absolute_grid_axis`: resolve both lines to OriginZero,
+  // absolutize the pair (sort swapped lines, equal lines span 1, spans
+  // resolve against the definite edge), then filter lines outside the final
+  // implicit grid to `auto`.
+  let (s_ozp, e_ozp) = grid_resolve_pair_to_oz(
+    start_line,
+    end_line,
+    self.explicit,
+    self.line_names,
+    areas,
+    is_col,
+  )
+  let (s_oz, e_oz) : (Int32?, Int32?) = match (s_ozp, e_ozp) {
+    (OzLine(a), OzLine(b)) =>
+      if a == b {
+        (Some(a), Some(a + 1))
+      } else if a < b {
+        (Some(a), Some(b))
+      } else {
+        (Some(b), Some(a))
       }
-    }
-    _ => ()
+    (OzLine(a), OzSpan(sp)) => (Some(a), Some(a + sp))
+    (OzLine(a), OzAuto) => (Some(a), None)
+    (OzSpan(sp), OzLine(b)) => (Some(b - sp), Some(b))
+    (OzAuto, OzLine(b)) => (None, Some(b))
+    _ => (None, None)
   }
-  match (start_line, e_idx) {
-    (GridLineSpan(n), Some(e)) => {
-      let cand = e - n
-      if cand >= 0 && cand <= total_tracks {
-        s_idx = Some(cand)
-      }
+  let min_line = -self.negative_implicit
+  let max_line = self.explicit + self.positive_implicit
+  let filt = fn(v : Int32?) -> Int32? {
+    match v {
+      Some(x) => if x >= min_line && x <= max_line { Some(x) } else { None }
+      None => None
     }
-    _ => ()
+  }
+  let s_idx = match filt(s_oz) {
+    Some(x) => Some(x + self.negative_implicit)
+    None => None
+  }
+  let e_idx = match filt(e_oz) {
+    Some(x) => Some(x + self.negative_implicit)
+    None => None
   }
   if total_tracks == 0 {
     let line_pos = match self.empty_axis_line {
@@ -191,7 +225,7 @@ fn DetailedGridTracksInfo::resolve_absolute_axis(
     let left = match s_idx {
       Some(l) =>
         if l < total_tracks {
-          self.positions[l].start
+          self.abs_start_edge(l, false)
         } else {
           self.positions[total_tracks - 1].end
         }
@@ -200,7 +234,7 @@ fn DetailedGridTracksInfo::resolve_absolute_axis(
     let right = match e_idx {
       Some(l) =>
         if l > 0 {
-          self.positions[l - 1].end
+          self.abs_end_edge(l - 1, false)
         } else {
           self.positions[0].start
         }
@@ -216,7 +250,7 @@ fn DetailedGridTracksInfo::resolve_absolute_axis(
     let phys_right = match s_idx {
       Some(l) =>
         if l < total_tracks {
-          self.positions[l].end
+          self.abs_start_edge(l, true)
         } else {
           self.positions[total_tracks - 1].start
         }
@@ -225,7 +259,7 @@ fn DetailedGridTracksInfo::resolve_absolute_axis(
     let phys_left = match e_idx {
       Some(l) =>
         if l > 0 {
-          self.positions[l - 1].start
+          self.abs_end_edge(l - 1, true)
         } else {
           self.positions[0].end
         }
@@ -282,10 +316,22 @@ pub fn DetailedGridInfo::resolve_absolute_grid_area(
     None => ()
   }
   let (left, right) = self.columns.resolve_absolute_axis(
-    cs, ce, pad_left, pad_right, is_rtl,
+    cs,
+    ce,
+    pad_left,
+    pad_right,
+    is_rtl,
+    self.areas,
+    true,
   )
   let (top, bottom) = self.rows.resolve_absolute_axis(
-    rs, re, pad_top, pad_bottom, false,
+    rs,
+    re,
+    pad_top,
+    pad_bottom,
+    false,
+    self.areas,
+    false,
   )
   (left, right, top, bottom)
 }

@@ -26,7 +26,7 @@ pub fn Dimension::is_sizing_keyword(self : Dimension) -> Bool {
     | FitContentPercent(_)
     | FitContentKeyword
     | Stretch => true
-    Auto | Length(_) | Percent(_) | Fr(_) | Calc(_) => false
+    Auto | Content | Length(_) | Percent(_) | Fr(_) | Calc(_) => false
   }
 }
 
@@ -57,7 +57,7 @@ pub fn resolve_sizing_keyword(
         Some(s) => Some(Exact(s))
         None => None
       }
-    Auto | Length(_) | Percent(_) | Fr(_) | Calc(_) => None
+    Auto | Content | Length(_) | Percent(_) | Fr(_) | Calc(_) => None
   }
 }
 
@@ -95,6 +95,26 @@ pub fn style_content_box_inset(
   let top = style.padding.top + style.border.top
   let bottom = style.padding.bottom + style.border.bottom + gy
   (left, right, top, bottom)
+}
+
+///|
+/// Scrollable content extent for one axis of a stored box: preserve an exact
+/// `0.0` content size when a classic scrollbar gutter consumes the whole
+/// client size (so `content == 0` is a real measurement, not the unset
+/// sentinel), otherwise fall back to the border-box `size` when unset.
+pub fn content_axis_for_box(
+  content : Double,
+  size : Double,
+  border_sum : Double,
+  gutter : Double,
+) -> Double {
+  if content > 0.0 {
+    content
+  } else if gutter > 0.0 && size - border_sum - gutter <= 0.0 {
+    0.0
+  } else {
+    size
+  }
 }
 
 ///|

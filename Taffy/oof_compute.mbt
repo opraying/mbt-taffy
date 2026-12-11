@@ -184,17 +184,26 @@ fn oof_axis_position(
   rm_e : Double,
   auto_s : Bool,
   auto_e : Bool,
+  cb_size : Double,
+  is_scroll_axis : Bool,
 ) -> Double {
+  let start_edge : AxisStaticEdge = if reversed { End } else { Start }
   match (inset_start, inset_end) {
     (None, None) => {
       let mbox = size + rm_s + rm_e
-      oof_align_in_line(
-        static_pos.area_start,
-        static_pos.area_end,
-        mbox,
-        static_pos.edge,
-      ) +
-      rm_s
+      // Taffy `OofAxis::position` both-auto branch: a `safe` alignment that
+      // overflows the IMCB falls back to start-edge alignment within the IMCB.
+      if (static_pos.safe || align.is_safe()) && mbox > imcb_e - imcb_s {
+        oof_align_in_line(imcb_s, imcb_e, mbox, start_edge) + rm_s
+      } else {
+        oof_align_in_line(
+          static_pos.area_start,
+          static_pos.area_end,
+          mbox,
+          static_pos.edge,
+        ) +
+        rm_s
+      }
     }
     (Some(_), None) => imcb_s + rm_s
     (None, Some(_)) => imcb_e - size - rm_e
@@ -203,14 +212,65 @@ fn oof_axis_position(
         return imcb_s + rm_s
       }
       let mbox = size + rm_s + rm_e
-      let eff_align = if align.is_safe() && mbox > imcb_e - imcb_s {
-        AlignItems::Start
-      } else {
-        align
+      let imcb_size = imcb_e - imcb_s
+      if align.is_safe() && mbox > imcb_size {
+        return oof_align_in_line(imcb_s, imcb_e, mbox, start_edge) + rm_s
       }
-      let edge = oof_alignment_physical_edge(eff_align, reversed)
-      oof_align_in_line(imcb_s, imcb_e, mbox, edge) + rm_s
+      let edge = oof_alignment_physical_edge(align, reversed)
+      if align.is_safe() || align.keyword() == Normal || mbox <= imcb_size {
+        oof_align_in_line(imcb_s, imcb_e, mbox, edge) + rm_s
+      } else {
+        // Default overflow alignment (CSS Align §overflow-position for abspos):
+        // clamp within the overflow limit rect (IMCB ∪ CB, extended to infinity
+        // in the scroll direction of a scroll container).
+        let limit_s = if imcb_s < 0.0 { imcb_s } else { 0.0 }
+        let limit_e = if imcb_e > cb_size { imcb_e } else { cb_size }
+        if is_scroll_axis || mbox <= limit_e - limit_s {
+          let start = oof_align_in_line(imcb_s, imcb_e, mbox, edge)
+          let hi = if is_scroll_axis && !reversed {
+            start
+          } else if start > limit_e - mbox {
+            limit_e - mbox
+          } else {
+            start
+          }
+          let bounded = if is_scroll_axis && reversed {
+            hi
+          } else if hi < limit_s {
+            limit_s
+          } else {
+            hi
+          }
+          bounded + rm_s
+        } else {
+          oof_align_in_line(limit_s, limit_e, mbox, start_edge) + rm_s
+        }
+      }
     }
+  }
+}
+
+///|
+/// Resolve `self-start`/`self-end` against the item's own writing direction
+/// relative to the containing block's (taffy `AlignSelf::resolve_self_relative`):
+/// in the inline axis a direction mismatch flips the keyword; in the block
+/// axis `self-start`→`start` and `self-end`→`end`. `safe` is preserved.
+fn oof_resolve_self_relative(
+  align : AlignItems,
+  item_rtl : Bool,
+  cb_rtl : Bool,
+  is_inline : Bool,
+) -> AlignItems {
+  let flip = is_inline && item_rtl != cb_rtl
+  let base : AlignItems = match align.keyword() {
+    SelfStart => if flip { AlignItems::End } else { AlignItems::Start }
+    SelfEnd => if flip { AlignItems::Start } else { AlignItems::End }
+    _ => return align
+  }
+  if align.is_safe() {
+    base.safe()
+  } else {
+    base
   }
 }
 
@@ -280,7 +340,14 @@ pub fn compute_oof_layout_full(
     }
     return output
   }
-  compute_oof_layout_with_style(tree, node, tree.style(node), output, measure)
+  compute_oof_layout_with_style(
+    tree,
+    node,
+    tree.style(node),
+    output,
+    None,
+    measure,
+  )
 }
 
 ///|
@@ -290,6 +357,7 @@ fn compute_oof_layout_with_style(
   node : NodeId,
   style : LayoutStyle,
   output : LayoutOutput,
+  area_override : (Double, Double, Double, Double)?,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
   let is_root = match tree.parent(node) {
@@ -299,21 +367,53 @@ fn compute_oof_layout_with_style(
   let claims = layout_style_containing_block_claims(style, is_root)
   let is_rtl = style.writing_direction.is_rtl()
   let (gx, gy) = style_scrollbar_gutter(style)
-  let area_w0 = output.width - style.border.horizontal() - gx
-  let area_h0 = output.height - style.border.vertical() - gy
-  let area_w = if area_w0 > 0.0 { area_w0 } else { 0.0 }
-  let area_h = if area_h0 > 0.0 { area_h0 } else { 0.0 }
-  let offset_x = style.border.left + (if is_rtl { gx } else { 0.0 })
-  let offset_y = style.border.top
+  let (area_w, area_h, offset_x, offset_y) = match area_override {
+    Some((aw, ah, ox, oy)) => (aw, ah, ox, oy)
+    None => {
+      let area_w0 = output.width - style.border.horizontal() - gx
+      let area_h0 = output.height - style.border.vertical() - gy
+      // RTL classic scrollbar gutter sits at the padding box's left edge, but
+      // cannot exceed the padding box itself: when `gx` exceeds the client
+      // width the positioning area collapses onto the padding box's right
+      // edge (Chrome `block_overflow_scrollbars_overridden_by_*_rtl`).
+      let padding_box_w = output.width - style.border.horizontal()
+      let gx_eff = if is_rtl {
+        let cap = if padding_box_w > 0.0 { padding_box_w } else { 0.0 }
+        if gx < cap {
+          gx
+        } else {
+          cap
+        }
+      } else {
+        0.0
+      }
+      (
+        if area_w0 > 0.0 {
+          area_w0
+        } else {
+          0.0
+        },
+        if area_h0 > 0.0 {
+          area_h0
+        } else {
+          0.0
+        },
+        style.border.left + gx_eff,
+        style.border.top,
+      )
+    }
+  }
   let cb_is_sc = style.overflow_x.is_scroll_container() ||
     style.overflow_y.is_scroll_container()
+  // Taffy `perform_oof_layout`: the OOF overflow container uses zero padding
+  // (end padding extension applies only to in-flow contributions).
   let ov_c : ScrollableOverflowContainer = {
     parent_is_scroll_container: cb_is_sc,
     parent_width: area_w,
     parent_height: area_h,
     reversed_x: is_rtl,
     reversed_y: false,
-    padding: style.padding,
+    padding: { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0, },
   }
   let mut ov_acc : OverflowRect = {
     left: output.overflow_left,
@@ -327,14 +427,21 @@ fn compute_oof_layout_with_style(
   for cand in output.oof_candidates {
     if containing_block_claims_accepts(claims, cand.position) {
       any_claimed = true
-      hoisted.push(cand.node)
+      // Root-ICB self pass: the root is not its own hoisted child.
+      if !(area_override is Some(_) && cand.node == node) {
+        hoisted.push(cand.node)
+      }
       let cs = tree.style(cand.node)
       let inset = cs.inset
       let mut cb_w = area_w
       let mut cb_h = area_h
       let mut cb_ox = offset_x
       let mut cb_oy = offset_y
-      if cand.position == Absolute && tree.parent(cand.node) == Some(node) {
+      // Upstream `perform_oof_layout` passes `Some(node_id)` as grid owner for
+      // every claimed candidate, so a hoisted descendant whose containing
+      // block is this grid container (not only a direct child) also resolves
+      // its grid-placement against this grid.
+      if cand.position == Absolute {
         match tree.detailed(node) {
           DetailedGrid(grid_info) => {
             let has_grid_placement = cs.grid_column_start != GridLineAuto ||
@@ -380,10 +487,74 @@ fn compute_oof_layout_with_style(
       let right = inset_resolve(inset.right, Some(cb_w))
       let top = inset_resolve(inset.top, Some(cb_h))
       let bottom = inset_resolve(inset.bottom, Some(cb_h))
+      // Block emitters record only the static point at one content edge;
+      // upstream `block.rs` instead spans the static parent's content box
+      // and tags the segment with the physical self-alignment edge (and its
+      // `safe` flag). Reconstruct that span here so `safe`/`unsafe`
+      // alignment is evaluated against the outer containing block's IMCB
+      // (Chrome `block_absolute_safe_static_outer_cb_tentative`). Non-point
+      // areas (flex/grid emitters) are already upstream-shaped and pass
+      // through unchanged.
+      let mut sp_x_full : AxisStaticPosition = cand.static_x_pos
+      if sp_x_full.area_start == sp_x_full.area_end {
+        match tree.parent(cand.node) {
+          Some(par) => {
+            let par_style = tree.style(par)
+            let block_like = match par_style.display {
+              Block
+              | FlowRoot
+              | TableCell
+              | TableCaption
+              | TableHeaderGroup
+              | TableRowGroup
+              | TableFooterGroup => true
+              _ => false
+            }
+            if block_like &&
+              !inset_edges_depend_on_parent(par_style.padding_dim) &&
+              !inset_edges_depend_on_parent(par_style.border_dim) {
+              let par_outer_w = if par == node {
+                output.width
+              } else {
+                tree.unrounded_layout(par).width
+              }
+              if par_outer_w > 0.0 {
+                let (cbi_l, cbi_r, _, _) = style_content_box_inset(par_style)
+                let cw0 = par_outer_w - cbi_l - cbi_r
+                let cw = if cw0 > 0.0 { cw0 } else { 0.0 }
+                let par_rtl = par_style.writing_direction.is_rtl()
+                let pt = sp_x_full.area_start
+                let (span_s, span_e) = if par_rtl {
+                  (pt - cw, pt)
+                } else {
+                  (pt, pt + cw)
+                }
+                let justify_raw_p = match cs.justify_self {
+                  Some(jj) => jj
+                  None => par_style.justify_items
+                }
+                let justify_p = oof_resolve_self_relative(
+                  justify_raw_p,
+                  cs.writing_direction.is_rtl(),
+                  par_rtl,
+                  true,
+                )
+                sp_x_full = {
+                  area_start: span_s,
+                  area_end: span_e,
+                  edge: oof_alignment_physical_edge(justify_p, par_rtl),
+                  safe: sp_x_full.safe || justify_raw_p.is_safe(),
+                }
+              }
+            }
+          }
+          None => ()
+        }
+      }
       let sp_x : AxisStaticPosition = {
-        ..cand.static_x_pos,
-        area_start: cand.static_x_pos.area_start - cb_ox,
-        area_end: cand.static_x_pos.area_end - cb_ox,
+        ..sp_x_full,
+        area_start: sp_x_full.area_start - cb_ox,
+        area_end: sp_x_full.area_end - cb_ox,
       }
       let sp_y : AxisStaticPosition = {
         ..cand.static_y_pos,
@@ -412,14 +583,19 @@ fn compute_oof_layout_with_style(
         cs.intrinsic_width is Some(_) ||
         cs.intrinsic_height is Some(_)
       let is_table = cs.item_is_table || cs.display == Table
-      let j_self = match cs.justify_self {
+      let j_self_raw = match cs.justify_self {
         Some(a) => a
         None => Normal
       }
-      let a_self = match cs.align_self {
+      let a_self_raw = match cs.align_self {
         Some(a) => a
         None => Normal
       }
+      let item_rtl = cs.writing_direction.is_rtl()
+      let j_self = oof_resolve_self_relative(j_self_raw, item_rtl, is_rtl, true)
+      let a_self = oof_resolve_self_relative(
+        a_self_raw, item_rtl, is_rtl, false,
+      )
       // Style size + intrinsic + aspect_ratio + ContentBox adjustment + min/max clamp.
       let sw0 = match inset_resolve(cs.width, Some(cb_w)) {
         Some(v) => Some(v)
@@ -484,6 +660,11 @@ fn compute_oof_layout_with_style(
       }
       let mut known_w = flex_clamp_size(sw2, min_w, max_w)
       let mut known_h = flex_clamp_size(sh2, min_h, max_h)
+      // Taffy `height_is_definite`: a height from style/intrinsic/stretch is
+      // definite; a height measured from content (fit-content measure or a
+      // sizing keyword measured in the block axis) is not.
+      let mut height_is_definite = known_h is Some(_)
+      let mut keyword_h_measured = false
       let avail_w = match flex_clamp_size(Some(sf_w), min_w, max_w) {
         Some(v) => v
         None => sf_w
@@ -527,6 +708,10 @@ fn compute_oof_layout_with_style(
             false,
             measure,
           )
+          if known_h is Some(_) && cs.height != Stretch {
+            keyword_h_measured = true
+            height_is_definite = false
+          }
         }
         let (kw_ar, kh_ar) = size_apply_aspect_ratio(
           known_w,
@@ -580,6 +765,9 @@ fn compute_oof_layout_with_style(
           known_w = flex_clamp_size(kw_ar, min_w, max_w)
           known_h = flex_clamp_size(kh_ar, min_h, max_h)
         }
+      }
+      if known_h is Some(_) && !keyword_h_measured {
+        height_is_definite = true
       }
       // Measure fit-content for any remaining Auto axis.
       let (w0, h0) = match (known_w, known_h) {
@@ -665,6 +853,8 @@ fn compute_oof_layout_with_style(
           rm_r,
           ma.left,
           ma.right,
+          cb_w,
+          style.overflow_x.is_scroll_container(),
         ) +
         cb_ox
       let y = oof_axis_position(
@@ -680,17 +870,25 @@ fn compute_oof_layout_with_style(
           rm_b,
           ma.top,
           ma.bottom,
+          cb_h,
+          style.overflow_y.is_scroll_container(),
         ) +
         cb_oy
       let x = oof_float_avoid_x(x0, w, cand.avoid_left, cand.avoid_right)
-      // Final PerformLayout pass on the OOF subtree.
+      // Final PerformLayout pass on the OOF subtree. An indefinite (measured)
+      // height is passed without a known height so percentage heights of
+      // children resolve as `auto` (taffy `known_dimensions_are_definite`).
       let child_out = tree.compute_child_layout(
         cand.node,
         {
           ..LayoutInput::perform_layout_known(
             SizeSpace::definite(width=avail_w, height=avail_h),
             Some(w),
-            Some(h),
+            if height_is_definite {
+              Some(h)
+            } else {
+              None
+            },
           ),
           parent_width: Some(cb_w),
           parent_height: Some(cb_h),
@@ -704,19 +902,26 @@ fn compute_oof_layout_with_style(
         None
       }
       let prev_box = tree.unrounded_layout(cand.node)
+      let (cs_gx, cs_gy) = style_scrollbar_gutter(cs)
       let cw = if prev_box.content_width > 0.0 {
         prev_box.content_width
-      } else if child_out.content_width > 0.0 {
-        child_out.content_width
       } else {
-        w
+        content_axis_for_box(
+          child_out.content_width,
+          w,
+          cs.border.horizontal(),
+          cs_gx,
+        )
       }
       let ch = if prev_box.content_height > 0.0 {
         prev_box.content_height
-      } else if child_out.content_height > 0.0 {
-        child_out.content_height
       } else {
-        h
+        content_axis_for_box(
+          child_out.content_height,
+          h,
+          cs.border.vertical(),
+          cs_gy,
+        )
       }
       tree.set_unrounded_layout(cand.node, {
         order: 0U,
@@ -761,13 +966,29 @@ fn compute_oof_layout_with_style(
       unclaimed.push(cand)
     }
   }
+  if area_override is Some(_) {
+    // Root-ICB passes: union with hoisted children recorded by the root's own
+    // layout (absolute descendants claimed against the root box).
+    let existing = tree.hoisted(node)
+    for h in existing {
+      let mut seen = false
+      for n2 in hoisted {
+        if n2 == h {
+          seen = true
+        }
+      }
+      if !seen {
+        hoisted.push(h)
+      }
+    }
+  }
   tree.set_hoisted(node, hoisted)
   if any_claimed {
     let (fov, scw, sch) = finalize_scrollable_overflow(
       ov_acc, area_w, area_h, is_rtl, false, cb_is_sc,
     )
     let cur = tree.unrounded_layout(node)
-    if cur.width > 0.0 || cur.height > 0.0 {
+    if area_override is None && (cur.width > 0.0 || cur.height > 0.0) {
       tree.set_unrounded_layout(node, {
         ..cur,
         content_width: scw,
@@ -780,4 +1001,74 @@ fn compute_oof_layout_with_style(
   } else {
     output.with_oof(unclaimed)
   }
+}
+
+///|
+/// Lay out an out-of-flow root against a definite initial containing block
+/// (taffy `compute_root_layout` OOF-root branch): the root is its own
+/// candidate with its margin box at the ICB origin, sized/positioned by the
+/// regular OOF routine against the full ICB area. Candidates surfaced from
+/// the root's subtree (e.g. `fixed` descendants) are then laid out against
+/// the ICB with the root's location as the area offset.
+pub fn layout_oof_root_icb(
+  tree : LayoutTree,
+  root : NodeId,
+  area_w : Double,
+  area_h : Double,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> LayoutOutput {
+  let style = tree.style(root)
+  let is_rtl = style.writing_direction.is_rtl()
+  let sx = if is_rtl { area_w } else { 0.0 }
+  let cand : OofCandidate = {
+    node: root,
+    position: style.position,
+    static_x: sx,
+    static_y: 0.0,
+    static_x_pos: AxisStaticPosition::new(
+      area_start=sx,
+      area_end=sx,
+      edge=if is_rtl { End } else { Start },
+    ),
+    static_y_pos: AxisStaticPosition::new(
+      area_start=0.0,
+      area_end=0.0,
+      edge=Start,
+    ),
+    avoid_left: None,
+    avoid_right: None,
+  }
+  let fake = LayoutOutput::new(width=area_w, height=area_h).with_oof([cand])
+  let out = compute_oof_layout_with_style(
+    tree,
+    root,
+    style,
+    fake,
+    Some((area_w, area_h, 0.0, 0.0)),
+    measure,
+  )
+  if !out.oof_candidates.is_empty() {
+    let root_box = tree.unrounded_layout(root)
+    let (gx, gy) = style_scrollbar_gutter(style)
+    let sw = if area_w - gx > 0.0 { area_w - gx } else { 0.0 }
+    let sh = if area_h - gy > 0.0 { area_h - gy } else { 0.0 }
+    let fake2 = LayoutOutput::new(width=sw, height=sh).with_oof(
+      out.oof_candidates,
+    )
+    ignore(
+      compute_oof_layout_with_style(
+        tree,
+        root,
+        style,
+        fake2,
+        Some((sw, sh, 0.0 - root_box.x, 0.0 - root_box.y)),
+        measure,
+      ),
+    )
+  }
+  let root_box = tree.unrounded_layout(root)
+  LayoutOutput::new(width=root_box.width, height=root_box.height).with_content_size(
+    content_width=root_box.content_width,
+    content_height=root_box.content_height,
+  )
 }

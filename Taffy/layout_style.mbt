@@ -52,6 +52,8 @@ pub(all) enum Dimension {
   FitContentKeyword
   /// CSS `stretch` sizing keyword.
   Stretch
+  /// CSS `content` keyword (`flex-basis: content` — size based on item's content, ignoring width/height).
+  Content
   /// CSS `calc(...)` expression identified by an integer handle resolved via `LayoutTree::set_calc_resolver`.
   Calc(Int32)
 }
@@ -136,6 +138,7 @@ pub fn Dimension::is_fixed_length(self : Dimension) -> Bool {
     | FitContentPercent(_)
     | FitContentKeyword
     | Stretch
+    | Content
     | Calc(_) => false
   }
 }
@@ -497,8 +500,10 @@ pub(all) enum GridLine {
   GridLineIndex(Int32)
   /// `span N` (`N >= 1`).
   GridLineSpan(Int32)
-  /// Named grid line `<ident>` with 1-based occurrence (`1` default, `-1` last).
+  /// Named grid line `<ident>` with 1-based occurrence (`0` = bare custom-ident, `1` = explicit 1st, `-1` = last).
   GridLineNamed(String, Int32)
+  /// Named grid line span `span N <ident>` (`N >= 1`).
+  GridLineNamedSpan(String, Int32)
 }
 
 ///|

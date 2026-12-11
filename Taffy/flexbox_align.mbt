@@ -24,6 +24,7 @@ pub fn flex_sum_axis_gaps(gap : Double, num_items : Int32) -> Double {
 pub fn flex_resolve_dimension(dim : Dimension, parent : Double?) -> Double? {
   match dim {
     Auto
+    | Content
     | Fr(_)
     | MinContent
     | MaxContent
@@ -88,6 +89,28 @@ pub fn flex_edges_sum_axes(e : Edges) -> (Double, Double) {
 }
 
 ///|
+/// taffy `AlgoConstants::divided_cross_space`: with a requested line count,
+/// definite cross space is divided between lines (after cross gaps).
+pub fn flex_divided_cross_space(
+  constants : FlexAlgoConstants,
+  value : Double,
+) -> Double {
+  if constants.line_count > 1 {
+    let inner = (
+        value - (constants.line_count - 1).to_double() * constants.gap_cross
+      ) /
+      constants.line_count.to_double()
+    if inner < 0.0 {
+      0.0
+    } else {
+      inner
+    }
+  } else {
+    value
+  }
+}
+
+///|
 /// `flex_determine_line_cross_sizes` layout helper.
 pub fn flex_determine_line_cross_sizes(
   items : ArrayView[FlexItem],
@@ -131,6 +154,30 @@ pub fn flex_determine_line_cross_sizes(
     }
     line.cross_size = max_cross
   }
+  // taffy `calculate_cross_size`: a single-line container's line cross size
+  // is clamped by the container's own min/max cross size (inner bounds).
+  if !constants.is_wrap && lines.length() == 1 {
+    let line = lines[0]
+    match constants.max_cross {
+      Some(hi) => {
+        let hi_inner = hi - constants.content_box_cross
+        let cap = if hi_inner < 0.0 { 0.0 } else { hi_inner }
+        if line.cross_size > cap {
+          line.cross_size = cap
+        }
+      }
+      None => ()
+    }
+    match constants.min_cross {
+      Some(lo) => {
+        let lo_inner = lo - constants.content_box_cross
+        if lo_inner > line.cross_size {
+          line.cross_size = lo_inner
+        }
+      }
+      None => ()
+    }
+  }
 }
 
 ///|
@@ -173,10 +220,33 @@ fn flex_apply_used_cross_style(
     } else {
       None
     }
-    let (adj_w, adj_h) = style_box_sizing_adjustment(style)
-    let adj_cross = if constants.is_row { adj_h } else { adj_w }
-    let (pb_w, pb_h) = style_padding_border_axes(style)
-    let pb_cross = if constants.is_row { pb_h } else { pb_w }
+    let percent_w_pb = if constants.is_row {
+      if constants.has_definite_main {
+        Some(constants.inner_main)
+      } else {
+        None
+      }
+    } else if constants.has_definite_cross {
+      Some(constants.inner_cross)
+    } else {
+      None
+    }
+    let cpad_u = resolve_style_padding(
+      style,
+      percent_w_pb,
+      active_calc_resolver.val,
+    )
+    let cbdr_u = resolve_style_border(
+      style,
+      percent_w_pb,
+      active_calc_resolver.val,
+    )
+    let pb_cross = if constants.is_row {
+      cpad_u.vertical() + cbdr_u.vertical()
+    } else {
+      cpad_u.horizontal() + cbdr_u.horizontal()
+    }
+    let adj_cross = if style.box_sizing == ContentBox { pb_cross } else { 0.0 }
     let (min_dim, max_dim) = if constants.is_row {
       (style.min_height, style.max_height)
     } else {
@@ -229,8 +299,15 @@ pub fn flex_align_items_cross(
   constants : FlexAlgoConstants,
 ) -> Unit {
   let cross_rtl = !constants.is_row && constants.is_rtl
-  let flip_flex = (constants.is_wrap_reverse && !cross_rtl) ||
-    (!constants.is_wrap_reverse && cross_rtl)
+  // In logical (pre-mirror) coordinates, flex-start/flex-end cross offsets
+  // depend only on wrap-reverse: the RTL column mirror in final placement
+  // already maps logical start to the physical right edge.
+  let flip_flex = constants.is_wrap_reverse
+  let baseline_col_flip = if cross_rtl && constants.is_wrap {
+    !constants.is_wrap_reverse
+  } else {
+    constants.is_wrap_reverse
+  }
   for line in lines {
     let end = line.start + line.count
     let mut max_baseline = 0.0
@@ -273,9 +350,12 @@ pub fn flex_align_items_cross(
           item.align_self.keyword()
         }
         let align_off = match effective_align {
-          Start | SelfStart => if cross_rtl { free } else { 0.0 }
-          End | SelfEnd => if cross_rtl { 0.0 } else { free }
-          FlexStart | Stretch | Normal => if flip_flex { free } else { 0.0 }
+          // Writing-mode-relative keywords: the RTL column mirror in final
+          // placement already maps logical start to the physical right edge.
+          Start | SelfStart => 0.0
+          End | SelfEnd => free
+          FlexStart => if flip_flex { free } else { 0.0 }
+          Stretch | Normal => if flip_flex { free } else { 0.0 }
           FlexEnd => if flip_flex { 0.0 } else { free }
           Center => free / 2.0
           Baseline =>
@@ -285,7 +365,7 @@ pub fn flex_align_items_cross(
               } else {
                 max_baseline - item.baseline
               }
-            } else if flip_flex {
+            } else if baseline_col_flip {
               free
             } else {
               0.0

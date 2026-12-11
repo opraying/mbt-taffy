@@ -43,6 +43,10 @@ pub(all) struct FlexItem {
   mut baseline : Double
   mut first_baseline : Double?
   mut overflow_main : LayoutOverflow
+  mut style_min_main : Double?
+  mut style_preferred_main : Double?
+  mut style_cross_size : Double?
+  mut content_flex_fraction : Double
 }
 
 ///|
@@ -80,6 +84,10 @@ pub fn FlexItem::new(node : NodeId, order~ : UInt32) -> FlexItem {
     baseline: 0.0,
     first_baseline: None,
     overflow_main: Visible,
+    style_min_main: None,
+    style_preferred_main: None,
+    style_cross_size: None,
+    content_flex_fraction: 0.0,
   }
 }
 
@@ -116,6 +124,9 @@ pub(all) struct FlexAlgoConstants {
   known_main_size_is_definite : Bool
   mut min_main : Double?
   mut max_main : Double?
+  mut min_cross : Double?
+  mut max_cross : Double?
+  line_count : Int32
   is_scroll_main : Bool
 }
 
@@ -227,6 +238,24 @@ pub fn flex_algo_constants(
     known_main_size_is_definite,
     min_main,
     max_main,
+    min_cross: if is_row {
+      flex_resolve_dimension(style.min_height, known_height)
+    } else {
+      flex_resolve_dimension(style.min_width, known_width)
+    },
+    max_cross: if is_row {
+      flex_resolve_dimension(style.max_height, known_height)
+    } else {
+      flex_resolve_dimension(style.max_width, known_width)
+    },
+    line_count: if style.flex_wrap.is_wrap() {
+      match style.flex_line_count {
+        Some(c) => if c < 1 { 1 } else { c }
+        None => 1
+      }
+    } else {
+      1
+    },
     is_scroll_main,
   }
 }
@@ -418,7 +447,7 @@ pub fn compute_flexbox_layout(
   } else {
     (cbi_h, cbi_w)
   }
-  let constants = if cb_main != base_c.content_box_main ||
+  let mut constants = if cb_main != base_c.content_box_main ||
     cb_cross != base_c.content_box_cross {
     let eff_iw = match known_w {
       Some(w) => Some(if w > cbi_w { w - cbi_w } else { 0.0 })
@@ -469,6 +498,16 @@ pub fn compute_flexbox_layout(
       Some(v) => Some(v + adj_w)
       None => None
     }
+    constants.min_cross = match
+      flex_resolve_dimension(style.min_height, parent_h) {
+      Some(v) => Some(v + adj_h)
+      None => None
+    }
+    constants.max_cross = match
+      flex_resolve_dimension(style.max_height, parent_h) {
+      Some(v) => Some(v + adj_h)
+      None => None
+    }
   } else {
     constants.min_main = match
       flex_resolve_dimension(style.min_height, parent_h) {
@@ -478,6 +517,16 @@ pub fn compute_flexbox_layout(
     constants.max_main = match
       flex_resolve_dimension(style.max_height, parent_h) {
       Some(v) => Some(v + adj_h)
+      None => None
+    }
+    constants.min_cross = match
+      flex_resolve_dimension(style.min_width, parent_w) {
+      Some(v) => Some(v + adj_w)
+      None => None
+    }
+    constants.max_cross = match
+      flex_resolve_dimension(style.max_width, parent_w) {
+      Some(v) => Some(v + adj_w)
       None => None
     }
   }
@@ -549,15 +598,83 @@ pub fn compute_flexbox_layout(
       constants.gap_main,
     )
   }
+  // taffy `determine_container_main_size` runs before flexible-length
+  // resolution: an auto main size clamped by the container's min/max main
+  // size (or a percentage main gap re-resolved against the determined size)
+  // is definite for growing/shrinking purposes.
+  let mut determined_main_inner : Double? = None
+  let provisional_inner_main : Double? = match known_w {
+    _ if constants.has_definite_main => Some(constants.inner_main)
+    _ => {
+      let cbi_main = if constants.is_row { cbi_w } else { cbi_h }
+      let pb_m = if constants.is_row { pb_w } else { pb_h }
+      let use_intrinsic_p = match main_avail {
+        MaxContent => true
+        MinContent => !constants.is_wrap
+        Definite(_) => false
+      }
+      let mut longest_line = 0.0
+      if use_intrinsic_p {
+        longest_line = flex_intrinsic_main_size(
+          tree, items, lines, constants, main_avail, measure,
+        )
+      } else if lines.length() > 1 {
+        for line in lines {
+          let end_l = line.start + line.count
+          let mut lsum = flex_sum_axis_gaps(constants.gap_main, line.count)
+          for i = line.start; i < end_l; i = i + 1 {
+            lsum = lsum + items[i].hypothetical_outer_main
+          }
+          if lsum > longest_line {
+            longest_line = lsum
+          }
+        }
+      } else {
+        longest_line = flex_sum_outer_main_intrinsic(items, constants.gap_main)
+        // `flex_sum_outer_main_intrinsic` uses target_main; at this point
+        // target_main == hypothetical_main, so it matches the hypo sum.
+      }
+      let mut raw_outer = longest_line + cbi_main
+      if lines.length() > 1 && !style.flex_wrap.is_balanced() {
+        match main_avail {
+          Definite(av) => if av > raw_outer { raw_outer = av }
+          _ => ()
+        }
+      }
+      let clamped0 = flex_clamp_size(
+        Some(raw_outer),
+        constants.min_main,
+        constants.max_main,
+      ).unwrap()
+      let clamped_outer = if clamped0 < pb_m { pb_m } else { clamped0 }
+      let prov_inner = if clamped_outer > cbi_main {
+        clamped_outer - cbi_main
+      } else {
+        0.0
+      }
+      let new_gap_main = if constants.is_row {
+        resolve_style_column_gap(style, Some(prov_inner), tree.calc_resolver)
+      } else {
+        resolve_style_row_gap(style, Some(prov_inner), tree.calc_resolver)
+      }
+      if use_intrinsic_p {
+        determined_main_inner = Some(prov_inner)
+      }
+      if new_gap_main != constants.gap_main {
+        constants = { ..constants, gap_main: new_gap_main, }
+        Some(prov_inner)
+      } else if clamped_outer != raw_outer || use_intrinsic_p {
+        Some(prov_inner)
+      } else {
+        None
+      }
+    }
+  }
   for line in lines {
     flex_resolve_flexible_lengths(
       items,
       line,
-      if constants.has_definite_main {
-        Some(constants.inner_main)
-      } else {
-        None
-      },
+      provisional_inner_main,
       constants.gap_main,
       allow_shrink=!constants.is_scroll_main,
     )
@@ -671,9 +788,21 @@ pub fn compute_flexbox_layout(
   let main_outer = match known_main {
     Some(v) => v
     None => {
-      // Longest line main length for multi-line wrap/balanced, else single-line sum.
+      let use_intrinsic = match main_avail {
+        MaxContent => true
+        MinContent => !constants.is_wrap
+        Definite(_) => false
+      }
       let mut longest_line = 0.0
-      if lines.length() > 1 {
+      if use_intrinsic {
+        match determined_main_inner {
+          Some(d) if collapsed_items.is_empty() => longest_line = d
+          _ =>
+            longest_line = flex_intrinsic_main_size(
+              tree, items, lines, constants, main_avail, measure,
+            )
+        }
+      } else if lines.length() > 1 {
         for line in lines {
           let end = line.start + line.count
           let mut lsum = flex_sum_axis_gaps(constants.gap_main, line.count)
@@ -694,7 +823,7 @@ pub fn compute_flexbox_layout(
         longest_line = flex_sum_outer_main_intrinsic(items, constants.gap_main)
       }
       let mut raw_main = longest_line + cbi_main
-      if lines.length() > 1 {
+      if lines.length() > 1 && !style.flex_wrap.is_balanced() {
         match main_avail {
           Definite(av) => if av > raw_main { raw_main = av }
           _ => ()
@@ -812,6 +941,14 @@ pub fn compute_flexbox_layout(
   let mut scroll_ch = client_h
   let mut bubbled_oof : Array[OofCandidate] = empty_oof_candidates
   if inputs.run_mode == PerformLayout {
+    if items.length() < child_count {
+      for ci in 0..<child_count {
+        let child = tree.get_child_id(node, ci)
+        if tree.style(child).display == DisplayNone {
+          let _ = compute_hidden_layout(tree, child, measure)
+        }
+      }
+    }
     flex_distribute_main_auto_margins(items, lines, constants)
     let ov_c : ScrollableOverflowContainer = {
       parent_is_scroll_container: is_sc,
@@ -822,8 +959,8 @@ pub fn compute_flexbox_layout(
       padding: style.padding,
     }
     let (ov_acc, bubbled) = flex_place_items_full(
-      tree, items, lines, constants, cbi_l, cbi_t, pb_inset_l, pb_inset_t, ov_c,
-      measure,
+      tree, items, lines, constants, cbi_l, cbi_t, cbi_r, pb_inset_l, pb_inset_t,
+      ov_c, measure,
     )
     bubbled_oof = bubbled
     // Zero-main boxes for visibility: collapse items.
@@ -896,4 +1033,260 @@ pub fn compute_flexbox_layout(
     scroll_ch,
     oof,
   )
+}
+
+///|
+/// taffy `determine_container_main_size` intrinsic branch: content
+/// contributions + flex fractions (§9.9.1), returning inner main size.
+fn flex_intrinsic_main_size(
+  tree : LayoutTree,
+  items : ArrayView[FlexItem],
+  lines : ArrayView[FlexLine],
+  constants : FlexAlgoConstants,
+  main_avail : AvailableSpace,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> Double {
+  let mut intrinsic_main = 0.0
+  for line in lines {
+    let end_l = line.start + line.count
+    for i = line.start; i < end_l; i = i + 1 {
+      let item = items[i]
+      let margin_sum = item.margin_main_sum()
+      let clamping_basis : Double? = if constants.is_row {
+        match item.style_preferred_main {
+          Some(pref0) =>
+            Some(if item.flex_basis > pref0 { item.flex_basis } else { pref0 })
+          None => Some(item.flex_basis)
+        }
+      } else {
+        Some(item.flex_basis)
+      }
+      let flex_basis_min : Double? = if item.flex_shrink == 0.0 {
+        clamping_basis
+      } else {
+        None
+      }
+      let flex_basis_max : Double? = if item.flex_grow == 0.0 {
+        clamping_basis
+      } else {
+        None
+      }
+      let mut min_main_size = item.resolved_minimum_main
+      match item.style_min_main {
+        Some(sm) => if sm > min_main_size { min_main_size = sm }
+        None => ()
+      }
+      match flex_basis_min {
+        Some(fb) => if fb > min_main_size { min_main_size = fb }
+        None => ()
+      }
+      let mut max_main_size = item.max_main
+      match flex_basis_max {
+        Some(fb) =>
+          match max_main_size {
+            Some(mx) => if fb < mx { max_main_size = Some(fb) }
+            None => max_main_size = Some(fb)
+          }
+        None => ()
+      }
+      let max_le_min = match max_main_size {
+        Some(mx) => mx <= min_main_size
+        None => false
+      }
+      let max_le_pref = match (max_main_size, item.style_preferred_main) {
+        (Some(mx), Some(pref0)) => mx <= pref0
+        _ => false
+      }
+      let (pb_w_i, pb_h_i) = style_padding_border_axes(tree.style(item.node))
+      let pb_main_i = if constants.is_row { pb_w_i } else { pb_h_i }
+      let is_scroll_item = {
+        let st_i = tree.style(item.node)
+        st_i.overflow_x.is_scroll_container() ||
+        st_i.overflow_y.is_scroll_container()
+      }
+      let content_contribution : Double = if (max_le_min || max_le_pref) &&
+        item.style_preferred_main is Some(_) {
+        let pref0 = item.style_preferred_main.unwrap()
+        flex_clamp_size(Some(pref0), Some(min_main_size), max_main_size).unwrap() +
+        margin_sum
+      } else if max_le_min {
+        min_main_size + margin_sum
+      } else if is_scroll_item {
+        item.flex_basis + margin_sum
+      } else {
+        match item.style_preferred_main {
+          Some(pref0) => {
+            let inner_pref = if pref0 > pb_main_i { pref0 } else { pb_main_i }
+            let base_c = if constants.is_row {
+              inner_pref
+            } else if inner_pref > item.flex_basis {
+              inner_pref
+            } else {
+              item.flex_basis
+            }
+            flex_clamp_size(
+              Some(base_c + margin_sum),
+              item.style_min_main,
+              item.max_main,
+            ).unwrap()
+          }
+          None => {
+            let avail_cross2 : AvailableSpace = if constants.has_definite_cross {
+              Definite(
+                flex_divided_cross_space(constants, constants.inner_cross),
+              )
+            } else {
+              MaxContent
+            }
+            let known_cross2 : Double? = match item.style_cross_size {
+              Some(v) => Some(v)
+              None =>
+                if item.align_self == Stretch &&
+                  !item.margin_cross_start_auto &&
+                  !item.margin_cross_end_auto &&
+                  constants.has_definite_cross {
+                  let s2 = flex_divided_cross_space(
+                      constants,
+                      constants.inner_cross,
+                    ) -
+                    item.margin_cross_start -
+                    item.margin_cross_end
+                  Some(if s2 > 0.0 { s2 } else { 0.0 })
+                } else {
+                  None
+                }
+            }
+            let child_avail2 : SizeSpace = if constants.is_row {
+              { width: main_avail, height: avail_cross2, }
+            } else {
+              { width: avail_cross2, height: main_avail, }
+            }
+            let measured2 = tree.compute_child_layout(
+              item.node,
+              LayoutInput::compute_size_axis(
+                child_avail2,
+                if constants.is_row {
+                  Horizontal
+                } else {
+                  Vertical
+                },
+                known_width=if constants.is_row { None } else { known_cross2 },
+                known_height=if constants.is_row { known_cross2 } else { None },
+                parent_width=flex_child_parent_width(constants),
+                parent_height=flex_child_parent_height(constants),
+                sizing_mode=ContentSize,
+              ),
+              measure,
+            )
+            let mut inner_sz = if constants.is_row {
+              measured2.width
+            } else {
+              measured2.height
+            }
+            match (tree.style(item.node).aspect_ratio, known_cross2) {
+              (Some(ratio2), Some(c2)) if ratio2 > 0.0 => {
+                let transferred2 = if constants.is_row {
+                  c2 * ratio2
+                } else {
+                  c2 / ratio2
+                }
+                if transferred2 > inner_sz {
+                  inner_sz = transferred2
+                }
+              }
+              _ => ()
+            }
+            let base2 = if constants.is_row {
+              inner_sz
+            } else if inner_sz > item.flex_basis {
+              inner_sz
+            } else {
+              item.flex_basis
+            }
+            flex_clamp_size(
+              Some(base2 + margin_sum),
+              item.style_min_main,
+              item.max_main,
+            ).unwrap()
+          }
+        }
+      }
+      let diff = content_contribution - margin_sum - item.flex_basis
+      item.content_flex_fraction = if diff > 0.0 {
+        let denom = if item.flex_grow > 1.0 { item.flex_grow } else { 1.0 }
+        diff / denom
+      } else if diff < 0.0 {
+        let shrink1 = if item.flex_shrink > 1.0 {
+          item.flex_shrink
+        } else {
+          1.0
+        }
+        let denom2 = shrink1 * item.inner_flex_basis
+        if denom2 == 0.0 {
+          0.0
+        } else {
+          diff / denom2
+        }
+      } else {
+        0.0
+      }
+    }
+    let mut largest_item_size = 0.0
+    let mut line_sum = 0.0
+    for i = line.start; i < end_l; i = i + 1 {
+      let item = items[i]
+      let frac = item.content_flex_fraction
+      let grow1 = if item.flex_grow > 1.0 { item.flex_grow } else { 1.0 }
+      let flex_contrib = if frac > 0.0 {
+        if item.flex_grow == 0.0 {
+          0.0
+        } else {
+          grow1 * frac
+        }
+      } else if frac < 0.0 {
+        let shrink1 = if item.flex_shrink > 1.0 {
+          item.flex_shrink
+        } else {
+          1.0
+        }
+        let ss = shrink1 * item.inner_flex_basis
+        if ss == 0.0 {
+          0.0
+        } else {
+          ss * frac
+        }
+      } else {
+        0.0
+      }
+      let size_i = flex_clamp_size(
+          Some(item.flex_basis + flex_contrib),
+          Some(item.resolved_minimum_main),
+          item.max_main,
+        ).unwrap() +
+        item.margin_main_sum()
+      line_sum = line_sum + size_i
+      if constants.is_wrap && constants.is_row {
+        let unclamped_contrib = if frac > 0.0 {
+          grow1 * frac
+        } else {
+          flex_contrib
+        }
+        let unclamped_size = item.flex_basis +
+          unclamped_contrib +
+          item.margin_main_sum()
+        if unclamped_size > largest_item_size {
+          largest_item_size = unclamped_size
+        }
+      }
+    }
+    let gap_sum_l = flex_sum_axis_gaps(constants.gap_main, line.count)
+    let mut line_main = line_sum + gap_sum_l
+    if largest_item_size > line_main {
+      line_main = largest_item_size
+    }
+    if line_main > intrinsic_main {
+      intrinsic_main = line_main
+    }
+  }
+  intrinsic_main
 }

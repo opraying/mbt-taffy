@@ -176,28 +176,28 @@ fn grid_initialize_tracks(
   counts : GridTrackCounts,
   template : Array[GridTrackSize],
   auto_tracks : Array[GridTrackSize],
-  gap : Double,
+  gap : Dimension,
   auto_rep_count : Int32,
   track_has_items : (Int32) -> Bool,
 ) -> Array[GridTrack] {
   let tracks : Array[GridTrack] = []
-  tracks.push(GridTrack::gutter(gap))
+  tracks.push(GridTrack::gutter_dim(gap))
   let auto_len = auto_tracks.length()
   fn push_track_def(
     arr : Array[GridTrack],
     ts : GridTrackSize,
-    g : Double,
+    g : Dimension,
   ) -> Unit {
     let (lo, hi) = grid_track_min_max_fns(ts)
     arr.push(GridTrack::new(lo, hi))
-    arr.push(GridTrack::gutter(g))
+    arr.push(GridTrack::gutter_dim(g))
   }
   // 1. Negative implicit tracks (cycled backwards from line 0).
   if counts.negative_implicit > 0 {
     if auto_len == 0 {
       for _ in 0..<counts.negative_implicit {
         tracks.push(GridTrack::new(Auto, Auto))
-        tracks.push(GridTrack::gutter(gap))
+        tracks.push(GridTrack::gutter_dim(gap))
       }
     } else {
       let rem = counts.negative_implicit % auto_len
@@ -261,7 +261,7 @@ fn grid_initialize_tracks(
             for j in 0..<want {
               let (lo, hi) = grid_track_min_max_fns(sub[j % sub_len])
               let trk = GridTrack::new(lo, hi)
-              let gut = GridTrack::gutter(gap)
+              let gut = GridTrack::gutter_dim(gap)
               if !track_has_items(cur_idx) {
                 trk.collapse()
                 gut.collapse()
@@ -298,7 +298,7 @@ fn grid_initialize_tracks(
     if auto_len == 0 {
       for _ in 0..<pos_count {
         tracks.push(GridTrack::new(Auto, Auto))
-        tracks.push(GridTrack::gutter(gap))
+        tracks.push(GridTrack::gutter_dim(gap))
       }
     } else {
       for j in 0..<pos_count {

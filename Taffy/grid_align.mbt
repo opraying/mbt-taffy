@@ -130,12 +130,21 @@ fn grid_align_interleaved_tracks(
     }
   }
   let free_space = content_box_size - used
+  // Upstream `align_tracks`: `apply_alignment_fallback` first (Normal->Stretch,
+  // single-track/overflow distributed fallbacks, safe->Start on overflow), then
+  // `keyword.reversed()` for RTL (Start<->End, FlexStart<->FlexEnd, Stretch->End;
+  // Normal/Center/Space* unchanged). Reversing before the fallback (or not at all
+  // for Normal) loses the End offset for default `normal` RTL grids.
   let eff_align : AlignContent = if is_rtl {
-    match alignment {
+    match flex_apply_alignment_fallback(free_space, num_tracks, alignment) {
       Start | Stretch => End
       End => Start
       FlexStart => FlexEnd
       FlexEnd => FlexStart
+      SafeStart => SafeEnd
+      SafeEnd => SafeStart
+      SafeFlexStart => SafeFlexEnd
+      SafeFlexEnd => SafeFlexStart
       other => other
     }
   } else {
@@ -355,12 +364,17 @@ fn grid_align_and_position_item_full(
           }
       }
   }
+  // A height measured from the item's contents via a sizing keyword is not
+  // definite: percentages inside the item must not resolve against it
+  // (upstream `height_is_definite = false` in `align_and_position_item`).
+  let mut height_is_definite = true
   let mut h_opt : Double? = match inherent_h {
     Some(_) => inherent_h
     None =>
       match kw_h {
         Some(Exact(v)) => Some(v)
         Some(Measure(avs)) => {
+          height_is_definite = false
           let out = tree.compute_child_layout(
             item.node,
             LayoutInput::compute_size_axis(
@@ -407,14 +421,14 @@ fn grid_align_and_position_item_full(
       },
     ),
   }
-  let child_in = if w_opt is Some(_) && h_opt is Some(_) {
-    LayoutInput::perform_layout_known(child_avail, w_opt, h_opt)
-  } else {
-    LayoutInput::perform_layout_known(child_avail, w_opt, h_opt).with_parent_size(
-      Some(area_w),
-      Some(area_h),
-    )
-  }
+  let child_known_h = if height_is_definite { h_opt } else { None }
+  // The grid area is the item's containing block: percentage padding,
+  // margin and size on the item resolve against the area size even when
+  // the item's own size is already known (upstream always passes the
+  // grid-area size as `parent_size` here).
+  let child_in = LayoutInput::perform_layout_known(
+    child_avail, w_opt, child_known_h,
+  ).with_parent_size(Some(area_w), Some(area_h))
   let child_out = tree.compute_child_layout(item.node, child_in, measure)
   let final_w = match w_opt {
     Some(v) => v
@@ -451,20 +465,23 @@ fn grid_align_and_position_item_full(
       SelfEnd => if item_rtl != is_rtl { AlignItems::Start } else { End }
       other => other
     }
-    let j_dir = if is_rtl {
-      match j_base {
-        Start | FlexStart | Stretch | Normal | Baseline => AlignItems::End
-        End | FlexEnd => Start
-        Center => Center
-        other => other
-      }
+    // `safe` overflow falls back to logical Start (upstream
+    // `resolve_self_alignment_safety`), which is the physical right edge in
+    // RTL. Resolve it here, before converting to physical keywords for
+    // `grid_align_item_within_area` (whose own safe fallback is LTR Start).
+    let j_logical = if j_safe && final_w + ml + mr > area_w {
+      AlignItems::Start
     } else {
       j_base
     }
-    if j_safe {
-      j_dir.safe()
+    if is_rtl {
+      match j_logical {
+        Start | FlexStart | Stretch | Normal | Baseline => AlignItems::End
+        End | FlexEnd => Start
+        other => other
+      }
     } else {
-      j_dir
+      j_logical
     }
   }
   let eff_align : AlignItems = if ma.top || ma.bottom {
@@ -479,16 +496,28 @@ fn grid_align_and_position_item_full(
     area_top, area_h, eff_align, final_h, mt, mb,
   )
   let (rdx, rdy) = if style.position.is_relative() {
-    oof_relative_offset(style.inset, Some(area_w), Some(area_h))
+    // Relative inset precedence follows the container writing direction:
+    // `right` wins over `left` in RTL (`resolve_relative_inset`).
+    flex_relative_offset(style.inset, Some(area_w), Some(area_h), is_rtl)
   } else {
     (0.0, 0.0)
   }
   let x = x0 + rdx
   let y = y0 + rdy
   item.y_position = y0
-  item.baseline = match child_out.first_baseline {
-    Some(_) => child_out.first_baseline
-    None => Some(final_h)
+  item.baseline = {
+    let raw_base = match child_out.first_baseline {
+      Some(b) => b
+      None => final_h
+    }
+    // Scroll containers clamp their first baseline to their border box
+    // (upstream `child_first_baseline`).
+    if style.overflow_y.is_scroll_container() {
+      let clamped = if raw_base > final_h { final_h } else { raw_base }
+      Some(if clamped < 0.0 { 0.0 } else { clamped })
+    } else {
+      Some(raw_base)
+    }
   }
   // Translate bubbled OOF candidates from child-local to grid-container coordinates.
   if child_out.oof_candidates.length() > 0 {
@@ -508,7 +537,12 @@ fn grid_align_and_position_item_full(
     None
   }
   let bdr = resolve_style_border(style, Some(area_w), tree.calc_resolver)
-  let child_cw = if child_out.content_width > 0.0 {
+  // A scroll container's reported content size of zero is legitimate
+  // (scrollbar gutter can exceed the box); only fall back for non-scroll
+  // items whose leaf measure reports no content size.
+  let item_is_scroll = style.overflow_x.is_scroll_container() ||
+    style.overflow_y.is_scroll_container()
+  let child_cw = if child_out.content_width > 0.0 || item_is_scroll {
     child_out.content_width
   } else {
     let cw0 = final_w - bdr.horizontal()
@@ -518,7 +552,7 @@ fn grid_align_and_position_item_full(
       0.0
     }
   }
-  let child_ch = if child_out.content_height > 0.0 {
+  let child_ch = if child_out.content_height > 0.0 || item_is_scroll {
     child_out.content_height
   } else {
     let ch0 = final_h - bdr.vertical()

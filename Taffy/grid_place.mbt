@@ -52,9 +52,250 @@ fn OzAxisPair::resolve_definite(self : OzAxisPair) -> (Int32, Int32) {
 }
 
 ///|
+/// Clamp an OriginZero line into the limited grid (upstream
+/// `OriginZeroLine::clamped`).
+fn grid_clamp_oz_line(v : Int32) -> Int32 {
+  if v > MAX_GRID_TRACKS {
+    MAX_GRID_TRACKS
+  } else if v < -MAX_GRID_TRACKS {
+    -MAX_GRID_TRACKS
+  } else {
+    v
+  }
+}
+
+///|
+/// Split a line name of the form `<area>-start` / `<area>-end` into the area
+/// name and the edge (upstream `split_area_edge_name`).
+fn grid_split_area_edge_name(name : String) -> (String, Bool)? {
+  if name.has_suffix("-start") {
+    Some((name.clamped_view(end=name.length() - 6).to_owned(), false))
+  } else if name.has_suffix("-end") {
+    Some((name.clamped_view(end=name.length() - 4).to_owned(), true))
+  } else {
+    None
+  }
+}
+
+///|
+/// The first edge line of the named area `name` in this axis (upstream
+/// `area_line`): the minimum of the `grid-template-areas` edge and the first
+/// explicit line named `<name>-start` / `<name>-end`.
+fn grid_area_edge_candidate(
+  name : String,
+  is_end : Bool,
+  line_names : Array[Array[String]],
+  areas : Array[GridTemplateArea],
+  is_col : Bool,
+) -> Int32? {
+  let target = name + (if is_end { "-end" } else { "-start" })
+  let mut best : Int32? = None
+  for ln in 0..<line_names.length() {
+    for nm in line_names[ln] {
+      if nm == target {
+        match best {
+          Some(b) => if ln < b { best = Some(ln) }
+          None => best = Some(ln)
+        }
+      }
+    }
+  }
+  for area in areas {
+    if area.name == name {
+      let cand = if is_col {
+        if is_end {
+          area.column_end
+        } else {
+          area.column_start
+        }
+      } else if is_end {
+        area.row_end
+      } else {
+        area.row_start
+      }
+      match best {
+        Some(b) => if cand < b { best = Some(cand) }
+        None => best = Some(cand)
+      }
+    }
+  }
+  best
+}
+
+///|
+/// Explicit lines named `name`, in OriginZero coordinates, ascending.
+fn grid_explicit_named_lines(
+  name : String,
+  explicit_tracks : Int32,
+  line_names : Array[Array[String]],
+) -> Array[Int32] {
+  let max_line = if line_names.length() > explicit_tracks + 1 {
+    line_names.length() - 1
+  } else {
+    explicit_tracks
+  }
+  let matches : Array[Int32] = []
+  for ln in 0..<=max_line {
+    if ln < line_names.length() {
+      for nm in line_names[ln] {
+        if nm == name {
+          matches.push(ln)
+          break
+        }
+      }
+    }
+  }
+  matches
+}
+
+///|
+/// Upstream `lines_named`: explicit lines named `name`, merged with the
+/// area edge line when `name` is a `<area>-start` / `<area>-end` name. A
+/// template-area name itself (without suffix) only matches literal lines.
+fn grid_lines_named(
+  name : String,
+  explicit_tracks : Int32,
+  line_names : Array[Array[String]],
+  areas : Array[GridTemplateArea],
+  is_col : Bool,
+) -> Array[Int32] {
+  let mut result = grid_explicit_named_lines(name, explicit_tracks, line_names)
+  match grid_split_area_edge_name(name) {
+    Some((base, is_end)) =>
+      match grid_area_edge_candidate(base, is_end, line_names, areas, is_col) {
+        Some(v) => {
+          let mut present = false
+          for x in result {
+            if x == v {
+              present = true
+            }
+          }
+          if !present {
+            let merged : Array[Int32] = []
+            let mut inserted = false
+            for x in result {
+              if !inserted && v < x {
+                merged.push(v)
+                inserted = true
+              }
+              merged.push(x)
+            }
+            if !inserted {
+              merged.push(v)
+            }
+            result = merged
+          }
+        }
+        None => ()
+      }
+    None => ()
+  }
+  result
+}
+
+///|
+/// Upstream `nth_line_forwards`: the `n`th line in `lines` not before
+/// `first_line`; if there are not enough, implicit lines after the explicit
+/// grid are assumed to also be in `lines` (CSS Grid §8.3).
+fn grid_nth_line_forwards(
+  lines : Array[Int32],
+  first_line : Int32,
+  n_in : Int32,
+  explicit_tracks : Int32,
+) -> Int32 {
+  let n = if n_in < 1 { 1 } else { n_in }
+  let first = if first_line < 0 { 0 } else { first_line }
+  let mut eligible_len = 0
+  let mut found : Int32? = None
+  for ln in lines {
+    if ln >= first {
+      eligible_len = eligible_len + 1
+      if eligible_len == n {
+        found = Some(ln)
+      }
+    }
+  }
+  match found {
+    Some(v) => grid_clamp_oz_line(v)
+    None => {
+      let base = if first > explicit_tracks + 1 {
+        first
+      } else {
+        explicit_tracks + 1
+      }
+      grid_clamp_oz_line(base + (n - eligible_len) - 1)
+    }
+  }
+}
+
+///|
+/// Upstream `nth_line_backwards`: the `n`th line in `lines` not after
+/// `last_line`; if there are not enough, implicit lines before the explicit
+/// grid are assumed to also be in `lines` (CSS Grid §8.3).
+fn grid_nth_line_backwards(
+  lines : Array[Int32],
+  last_line : Int32,
+  n_in : Int32,
+  explicit_tracks : Int32,
+) -> Int32 {
+  let n = if n_in < 1 { 1 } else { n_in }
+  let last = if last_line > explicit_tracks {
+    explicit_tracks
+  } else {
+    last_line
+  }
+  let eligible : Array[Int32] = []
+  for ln in lines {
+    if ln <= last {
+      eligible.push(ln)
+    }
+  }
+  if eligible.length() >= n {
+    grid_clamp_oz_line(eligible[eligible.length() - n])
+  } else {
+    let base = if last < -1 { last } else { -1 }
+    grid_clamp_oz_line(base - (n - eligible.length()) + 1)
+  }
+}
+
+///|
+/// Upstream `find_named_line`: a bare custom-ident (`occ == 0`) first matches
+/// the named-area edge (`<name>-start` for a start line, `<name>-end` for an
+/// end line); otherwise the `occ`th literal named line (from the end for
+/// negative occurrences), continuing into the implicit grid when there are
+/// not enough matching lines.
+fn grid_find_named_line(
+  name : String,
+  occ : Int32,
+  is_end : Bool,
+  explicit_tracks : Int32,
+  line_names : Array[Array[String]],
+  areas : Array[GridTemplateArea],
+  is_col : Bool,
+) -> OzPlacement {
+  if occ == 0 {
+    match grid_area_edge_candidate(name, is_end, line_names, areas, is_col) {
+      Some(v) => return OzLine(grid_clamp_oz_line(v))
+      None => ()
+    }
+  }
+  let lines = grid_lines_named(name, explicit_tracks, line_names, areas, is_col)
+  if occ >= 0 {
+    OzLine(grid_nth_line_forwards(lines, 0, occ, explicit_tracks))
+  } else {
+    OzLine(
+      grid_nth_line_backwards(lines, explicit_tracks, -occ, explicit_tracks),
+    )
+  }
+}
+
+///|
 /// Resolve a single `GridLine` into an `OzPlacement` against `explicit_tracks`
 /// (OriginZero: line `1` -> `0`, line `-1` -> `explicit_tracks`, line `-2` -> `explicit_tracks - 1`,
 /// which may be negative when `-k` goes before the start of the explicit grid!).
+/// A `GridLineNamedSpan` resolves to a placeholder span 1 here; the joint
+/// pair resolution below turns it into a definite line against a definite
+/// opposing edge (upstream `resolve_line_names`).
 fn grid_resolve_line_to_oz(
   line : GridLine,
   explicit_tracks : Int32,
@@ -66,75 +307,78 @@ fn grid_resolve_line_to_oz(
   match line {
     GridLineAuto => OzAuto
     GridLineSpan(n) => OzSpan(if n < 1 { 1 } else { n })
+    GridLineNamedSpan(_, _) => OzSpan(1)
     GridLineIndex(idx) =>
       if idx > 0 {
-        OzLine(idx - 1)
+        let v = idx - 1
+        OzLine(if v > MAX_GRID_TRACKS { MAX_GRID_TRACKS } else { v })
       } else if idx < 0 {
-        OzLine(explicit_tracks + 1 + idx)
+        let v = explicit_tracks + 1 + idx
+        OzLine(if v < -MAX_GRID_TRACKS { -MAX_GRID_TRACKS } else { v })
       } else {
         OzAuto
       }
-    GridLineNamed(name, occ) => {
-      let max_line = if line_names.length() > explicit_tracks + 1 {
-        line_names.length() - 1
-      } else {
-        explicit_tracks
-      }
-      let matches : Array[Int32] = []
-      for ln in 0..<=max_line {
-        let mut hit = false
-        if ln < line_names.length() {
-          for nm in line_names[ln] {
-            if nm == name {
-              hit = true
-            }
-          }
-        }
-        if !hit {
-          for area in areas {
-            let a_start = if is_col {
-              area.column_start
-            } else {
-              area.row_start
-            }
-            let a_end = if is_col { area.column_end } else { area.row_end }
-            if name == area.name + "-start" && ln == a_start {
-              hit = true
-            } else if name == area.name + "-end" && ln == a_end {
-              hit = true
-            } else if name == area.name {
-              if (!is_end && ln == a_start) || (is_end && ln == a_end) {
-                hit = true
-              }
-            }
-          }
-        }
-        if hit {
-          matches.push(ln)
-        }
-      }
-      if matches.length() == 0 {
-        OzAuto
-      } else if occ > 0 {
-        let k = occ - 1
-        if k < matches.length() {
-          OzLine(matches[k])
-        } else {
-          // Overflow past last named line creates implicit line beyond explicit grid.
-          OzLine(explicit_tracks + (k - matches.length() + 1))
-        }
-      } else if occ < 0 {
-        let k = matches.length() + occ
-        if k >= 0 && k < matches.length() {
-          OzLine(matches[k])
-        } else {
-          OzLine(k)
-        }
-      } else {
-        OzLine(matches[0])
-      }
-    }
+    GridLineNamed(name, occ) =>
+      grid_find_named_line(
+        name, occ, is_end, explicit_tracks, line_names, areas, is_col,
+      )
   }
+}
+
+///|
+/// Jointly resolve a start/end placement pair (upstream
+/// `NamedLineResolverAxis::resolve_line_names`): a named span against a
+/// definite opposing line counts matching named lines forwards from the
+/// start line or backwards from the end line, continuing into the implicit
+/// grid when there are not enough matching lines. An unresolved named span
+/// becomes span 1.
+fn grid_resolve_pair_to_oz(
+  start_line : GridLine,
+  end_line : GridLine,
+  explicit_tracks : Int32,
+  line_names : Array[Array[String]],
+  areas : Array[GridTemplateArea],
+  is_col : Bool,
+) -> (OzPlacement, OzPlacement) {
+  let mut s = grid_resolve_line_to_oz(
+    start_line, explicit_tracks, line_names, areas, is_col, false,
+  )
+  let mut e = grid_resolve_line_to_oz(
+    end_line, explicit_tracks, line_names, areas, is_col, true,
+  )
+  match start_line {
+    GridLineNamedSpan(name, count) =>
+      match e {
+        OzLine(ev) =>
+          s = OzLine(
+            grid_nth_line_backwards(
+              grid_lines_named(name, explicit_tracks, line_names, areas, is_col),
+              ev - 1,
+              count,
+              explicit_tracks,
+            ),
+          )
+        _ => ()
+      }
+    _ => ()
+  }
+  match end_line {
+    GridLineNamedSpan(name, count) =>
+      match s {
+        OzLine(sv) =>
+          e = OzLine(
+            grid_nth_line_forwards(
+              grid_lines_named(name, explicit_tracks, line_names, areas, is_col),
+              sv + 1,
+              count,
+              explicit_tracks,
+            ),
+          )
+        _ => ()
+      }
+    _ => ()
+  }
+  (s, e)
 }
 
 ///|
@@ -202,12 +446,11 @@ fn grid_resolve_child_oz_axis(
   } else {
     container_style.grid_template_row_names
   }
-  let mut s = grid_resolve_line_to_oz(
-    start_line, explicit_tracks, line_names, areas, is_col, false,
+  let (s0, e0) = grid_resolve_pair_to_oz(
+    start_line, end_line, explicit_tracks, line_names, areas, is_col,
   )
-  let mut e = grid_resolve_line_to_oz(
-    end_line, explicit_tracks, line_names, areas, is_col, true,
-  )
+  let mut s = s0
+  let mut e = e0
   // Support legacy colspan/rowspan when neither start nor end specifies a span.
   let legacy_span = if is_col {
     child_style.colspan
@@ -613,6 +856,32 @@ fn grid_estimate_track_counts(
 }
 
 ///|
+/// Clamp an OriginZero `[start, end)` span into the limited grid
+/// `[-MAX_GRID_TRACKS, MAX_GRID_TRACKS]` (CSS Grid §8.4 overlarge grids,
+/// Chrome behaviour): spans that would extend past the limit are shifted
+/// back so the end (or start) lands on the limit, preserving the span.
+fn grid_clamp_oz_span(s : Int32, e : Int32) -> (Int32, Int32) {
+  let mut span = e - s
+  if span < 1 {
+    span = 1
+  }
+  if span > 2 * MAX_GRID_TRACKS {
+    span = 2 * MAX_GRID_TRACKS
+  }
+  let mut end = e
+  let mut start = s
+  if end > MAX_GRID_TRACKS {
+    end = MAX_GRID_TRACKS
+    start = end - span
+  }
+  if start < -MAX_GRID_TRACKS {
+    start = -MAX_GRID_TRACKS
+    end = start + span
+  }
+  (start, end)
+}
+
+///|
 /// Full CSS Grid §8.5 Grid Item Placement Algorithm (`Row`, `Column`, `RowDense`, `ColumnDense`).
 /// Returns `(placed_oz_rects, final_col_counts, final_row_counts, matrix)` where each rect is
 /// `(col_start, col_end, row_start, row_end)` in OriginZero coordinates matching `placements` order.
@@ -893,5 +1162,68 @@ fn grid_place_items_oz(
       }
     }
   }
-  (result, mat.cols, mat.rows, mat)
+  // Clamp placements into the limited grid (overlarge grids): definite
+  // lines past `MAX_GRID_TRACKS` resolve to the last in-limit tracks
+  // instead of creating implicit tracks beyond the limit.
+  let mut clamped_cols = mat.cols
+  let mut clamped_rows = mat.rows
+  let mut col_clamped_any = false
+  let mut row_clamped_any = false
+  for i in 0..<result.length() {
+    let (cs, ce, rs, re) = result[i]
+    let (ncs, nce) = grid_clamp_oz_span(cs, ce)
+    let (nrs, nre) = grid_clamp_oz_span(rs, re)
+    if ncs != cs || nce != ce {
+      col_clamped_any = true
+    }
+    if nrs != rs || nre != re {
+      row_clamped_any = true
+    }
+    result[i] = (ncs, nce, nrs, nre)
+  }
+  if col_clamped_any {
+    let mut neg_c = 0
+    let mut max_end_c = explicit_cols
+    for i in 0..<result.length() {
+      let (cs, ce, _, _) = result[i]
+      if -cs > neg_c {
+        neg_c = -cs
+      }
+      if ce > max_end_c {
+        max_end_c = ce
+      }
+    }
+    clamped_cols = {
+      negative_implicit: neg_c,
+      explicit: explicit_cols,
+      positive_implicit: if max_end_c > explicit_cols {
+        max_end_c - explicit_cols
+      } else {
+        0
+      },
+    }
+  }
+  if row_clamped_any {
+    let mut neg_r = 0
+    let mut max_end_r = explicit_rows
+    for i in 0..<result.length() {
+      let (_, _, rs, re) = result[i]
+      if -rs > neg_r {
+        neg_r = -rs
+      }
+      if re > max_end_r {
+        max_end_r = re
+      }
+    }
+    clamped_rows = {
+      negative_implicit: neg_r,
+      explicit: explicit_rows,
+      positive_implicit: if max_end_r > explicit_rows {
+        max_end_r - explicit_rows
+      } else {
+        0
+      },
+    }
+  }
+  (result, clamped_cols, clamped_rows, mat)
 }

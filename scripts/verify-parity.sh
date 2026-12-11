@@ -50,10 +50,20 @@ if [[ -z "${VERSION}" ]]; then
   exit 1
 fi
 
-TAFFY_SRC="${TAFFY_SRC_DIR:-${HOME}/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/taffy-0.16.0}"
+TAFFY_SRC="${TAFFY_SRC_DIR:-}"
+if [[ -z "${TAFFY_SRC}" ]]; then
+  for cand in \
+    "${HOME}/.cargo/registry/src"/index.crates.io-*/taffy-0.16.* \
+    "${HOME}/.cargo/registry/src"/*/taffy-0.16.*; do
+    if [[ -d "${cand}/src" ]]; then
+      TAFFY_SRC="${cand}"
+      break
+    fi
+  done
+fi
 if [[ "${RUN_STAGE1}" == "1" ]]; then
-  if [[ ! -d "${TAFFY_SRC}/src" ]]; then
-    echo "error: local Rust taffy-0.16.0 source not found at ${TAFFY_SRC}" >&2
+  if [[ -z "${TAFFY_SRC}" || ! -d "${TAFFY_SRC}/src" ]]; then
+    echo "error: local Rust taffy-0.16.x source not found (set TAFFY_SRC_DIR)" >&2
     exit 1
   fi
   if ! command -v cargo >/dev/null 2>&1; then
@@ -2575,6 +2585,7 @@ if run_s2:
             "name": c["name"],
             "vw": c["vw"],
             "vh": c["vh"],
+            "dir": c["root"].get("direction", "ltr"),
             "html": html_body,
             "check_scroll": c["check_scroll"],
             "sticky_scroll_y": c["root"].get("sticky_scroll_y"),
@@ -2599,7 +2610,7 @@ const page = await browser.newPage({{ viewport: {{ width: 800, height: 600 }} }}
 const results = {{}};
 for (const sc of scenes) {{
   await page.setViewportSize({{ width: Math.round(sc.vw), height: Math.round(sc.vh) }});
-  await page.setContent(`<!doctype html><html><head><style>
+  await page.setContent(`<!doctype html><html dir="${{sc.dir || 'ltr'}}"><head><style>
     * {{ margin:0; padding:0; border-color:transparent; }}
     html, body {{ width:100%; height:100%; margin:0; padding:0; overflow:visible; }}
     ::-webkit-scrollbar {{ width:0; height:0; display:none; }}
@@ -2632,8 +2643,8 @@ for (const sc of scenes) {{
       // For sticky inside scrolled root, getBoundingClientRect() already includes scrollTop offset;
       // add root.scrollTop back so coordinates match layout-local coordinates (y + sticky_offset)!
       const scrollAdjY = (hasSticky && parent === root) ? root.scrollTop : 0;
-      const x = parent ? (r.left - pr.left) : 0;
-      const y = parent ? (r.top - pr.top + scrollAdjY) : 0;
+      const x = parent ? (r.left - pr.left) : r.left;
+      const y = parent ? (r.top - pr.top + scrollAdjY) : r.top;
       out[id] = [x, y, r.width, r.height, el.scrollWidth, el.scrollHeight];
     }}
     return out;
@@ -2700,3 +2711,7 @@ console.log(JSON.stringify(results));
 
 print("verify-parity: ok")
 PYEOF
+
+if [[ "${RUN_STAGE2}" == "1" ]]; then
+  ./scripts/verify-browser-mutations.sh
+fi
