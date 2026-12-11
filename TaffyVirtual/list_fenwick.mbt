@@ -48,7 +48,7 @@ pub fn Fenwick::length(self : Fenwick) -> Int32 {
 ///|
 /// Sum of elements in `[0, i)` (0-based exclusive end).
 pub fn Fenwick::prefix(self : Fenwick, i : Int32) -> Double {
-  let mut idx = if i < 0 { 0 } else if i > self.len { self.len } else { i }
+  let mut idx = @TaffyKernel.fenwick_clamp_index(i, self.len)
   let mut sum = 0.0
   while idx > 0 {
     sum = sum + self.tree[idx]

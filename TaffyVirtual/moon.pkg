@@ -4,6 +4,7 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/double",
   "opraying/taffy/Taffy",
+  "opraying/taffy/TaffyKernel",
 }
 
 supported_targets = "native+js"

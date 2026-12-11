@@ -60,13 +60,19 @@ fn ListState::row_count(self : ListState) -> UInt32 {
   if self.columns == 0U {
     0U
   } else {
-    (self.count + self.columns - 1U) / self.columns
+    @TaffyKernel.list_row_count(
+      self.count.reinterpret_as_int(),
+      self.columns.reinterpret_as_int(),
+    ).reinterpret_as_uint()
   }
 }
 
 ///|
 fn ListState::row_of(self : ListState, i : UInt32) -> UInt32 {
-  i / self.columns
+  @TaffyKernel.list_row_of(
+    i.reinterpret_as_int(),
+    self.columns.reinterpret_as_int(),
+  ).reinterpret_as_uint()
 }
 
 ///|
@@ -259,5 +265,8 @@ pub fn ListState::row_extent(self : ListState, i : UInt32) -> Double {
 ///|
 /// `ListState::column_of` layout helper.
 pub fn ListState::column_of(self : ListState, i : UInt32) -> UInt32 {
-  i % self.columns
+  @TaffyKernel.list_col_of(
+    i.reinterpret_as_int(),
+    self.columns.reinterpret_as_int(),
+  ).reinterpret_as_uint()
 }

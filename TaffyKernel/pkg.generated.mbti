@@ -1,0 +1,40 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/taffy/TaffyKernel"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn fenwick_clamp_index(Int32, Int32) -> Int32
+
+pub fn fenwick_lower_bound_int(ReadOnlyArray[Int32], ReadOnlyArray[Int32], Int32) -> Int32
+
+pub fn list_col_of(Int32, Int32) -> Int32
+
+pub fn list_row_col_invariants_check(Int32, Int32, Int32, Int32) -> Bool
+
+pub fn list_row_count(Int32, Int32) -> Int32
+
+pub fn list_row_of(Int32, Int32) -> Int32
+
+pub fn list_window_item_bounds(Int32, Int32, Int32, Int32) -> IntRange
+
+pub fn overlay_side_is_horizontal_code(Int32) -> Bool
+
+pub fn overlay_side_laws_check(Int32) -> Bool
+
+pub fn overlay_side_opposite_code(Int32) -> Int32
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct IntRange {
+  first : Int32
+  last : Int32
+}
+
+// Type aliases
+
+// Traits
