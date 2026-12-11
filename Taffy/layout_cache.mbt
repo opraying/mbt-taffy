@@ -32,15 +32,6 @@ let cache_empty_u64 : FixedArray[UInt64] = FixedArray::make(0, 0UL)
 let cache_empty_f64 : FixedArray[Double] = FixedArray::make(0, 0.0)
 
 ///|
-const CACHE_MODE_INHERENT : UInt32 = 1U
-
-///|
-const CACHE_MODE_COLLAPSE_TOP : UInt32 = 2U
-
-///|
-const CACHE_MODE_COLLAPSE_BOTTOM : UInt32 = 4U
-
-///|
 fn f64_to_nonneg_f32_bits(v : Double) -> UInt32 {
   if v.is_nan() {
     return 0U
@@ -111,17 +102,11 @@ fn cache_parent_key(input : LayoutInput) -> UInt64 {
 ///|
 /// Compute the bit-packed 3-bit `CacheMode` word for a `LayoutInput` (`SizingMode` + collapsible flags).
 pub fn cache_mode_bits(input : LayoutInput) -> UInt32 {
-  let mut bits = 0U
-  if input.sizing_mode == InherentSize {
-    bits = bits | CACHE_MODE_INHERENT
-  }
-  if input.collapsible_top {
-    bits = bits | CACHE_MODE_COLLAPSE_TOP
-  }
-  if input.collapsible_bottom {
-    bits = bits | CACHE_MODE_COLLAPSE_BOTTOM
-  }
-  bits
+  @TaffyKernel.cache_pack_mode(
+    input.sizing_mode == InherentSize,
+    input.collapsible_top,
+    input.collapsible_bottom,
+  ).reinterpret_as_uint()
 }
 
 ///|
@@ -277,14 +262,16 @@ pub fn LayoutCache::get(
       let mut i = 1
       while i < CACHE_MEASURE_SLOTS {
         let bit = 1U << i
-        if (valid & bit) != 0U && ((self.measure_modes >> (i * 3)) & 7U) == mode {
-          let ko = (i - 1) * 2
+        if (valid & bit) != 0U &&
+          ((self.measure_modes >> @TaffyKernel.cache_mode_shift(i)) & 7U) ==
+          mode {
+          let ko = @TaffyKernel.cache_overflow_key_offset(i)
           let e_parent = self.overflow_keys[ko + 1]
           if self.overflow_keys[ko] == kd_key &&
             (e_parent & CACHE_NON_SIGN_MASK) == q_parent_dims &&
             cache_axis_valid_for(e_parent, parent_key) {
             self.recently_used = self.recently_used | bit
-            let vo = (i - 1) * 3
+            let vo = @TaffyKernel.cache_overflow_val_offset(i)
             let bl : Double? = if (self.measure_has_baseline & bit) != 0U {
               Some(self.overflow_vals[vo + 2])
             } else {
@@ -362,12 +349,13 @@ pub fn LayoutCache::store(
         let mut i = 1
         while i < CACHE_MEASURE_SLOTS {
           let bit = 1U << i
-          let ko = (i - 1) * 2
+          let ko = @TaffyKernel.cache_overflow_key_offset(i)
           if (valid & bit) != 0U &&
-            ((self.measure_modes >> (i * 3)) & 7U) == mode &&
+            ((self.measure_modes >> @TaffyKernel.cache_mode_shift(i)) & 7U) ==
+            mode &&
             self.overflow_keys[ko] == kd_key &&
             self.overflow_keys[ko + 1] == parent_key {
-            let vo = (i - 1) * 3
+            let vo = @TaffyKernel.cache_overflow_val_offset(i)
             self.overflow_vals[vo] = output.width
             self.overflow_vals[vo + 1] = output.height
             match output.first_baseline {
@@ -389,14 +377,13 @@ pub fn LayoutCache::store(
       while (self.recently_used & (1U << self.next_measure_entry)) != 0U {
         let bit = 1U << self.next_measure_entry
         self.recently_used = self.recently_used & bit.lnot()
-        self.next_measure_entry = self.next_measure_entry + 1
-        if self.next_measure_entry >= CACHE_MEASURE_SLOTS {
-          self.next_measure_entry = 0
-        }
+        self.next_measure_entry = @TaffyKernel.cache_clock_advance(
+          self.next_measure_entry,
+        )
       }
       let idx = self.next_measure_entry
       let bit = 1U << idx
-      let shift = idx * 3
+      let shift = @TaffyKernel.cache_mode_shift(idx)
       self.measure_modes = (self.measure_modes & (7U << shift).lnot()) |
         ((mode & 7U) << shift)
       if idx == 0 {
@@ -414,8 +401,8 @@ pub fn LayoutCache::store(
         }
       } else {
         self.ensure_overflow_slots()
-        let ko = (idx - 1) * 2
-        let vo = (idx - 1) * 3
+        let ko = @TaffyKernel.cache_overflow_key_offset(idx)
+        let vo = @TaffyKernel.cache_overflow_val_offset(idx)
         self.overflow_keys[ko] = kd_key
         self.overflow_keys[ko + 1] = parent_key
         self.overflow_vals[vo] = output.width
@@ -431,10 +418,7 @@ pub fn LayoutCache::store(
       }
       self.measure_valid_mask = self.measure_valid_mask | bit
       self.recently_used = self.recently_used | bit
-      self.next_measure_entry = idx + 1
-      if self.next_measure_entry >= CACHE_MEASURE_SLOTS {
-        self.next_measure_entry = 0
-      }
+      self.next_measure_entry = @TaffyKernel.cache_clock_advance(idx)
     }
     PerformHiddenLayout => ()
   }

@@ -6,7 +6,25 @@ import {
 }
 
 // Values
+pub const CACHE_MEASURE_SLOT_COUNT : Int32 = 8
+
 pub const GRID_MAX_TRACKS : Int32 = 10000
+
+pub fn cache_axis_compatible(Int32, Int32) -> Bool
+
+pub fn cache_axis_preorder_check(Int32, Int32, Int32) -> Bool
+
+pub fn cache_clock_advance(Int32) -> Int32
+
+pub fn cache_mode_shift(Int32) -> Int32
+
+pub fn cache_overflow_key_offset(Int32) -> Int32
+
+pub fn cache_overflow_val_offset(Int32) -> Int32
+
+pub fn cache_pack_mode(Bool, Bool, Bool) -> Int32
+
+pub fn cache_pack_mode_injective_check(Bool, Bool, Bool, Bool, Bool, Bool) -> Bool
 
 pub fn fenwick_clamp_index(Int32, Int32) -> Int32
 
@@ -45,6 +63,8 @@ pub fn overlay_side_is_horizontal_code(Int32) -> Bool
 pub fn overlay_side_laws_check(Int32) -> Bool
 
 pub fn overlay_side_opposite_code(Int32) -> Int32
+
+pub fn sorted_binary_search(ReadOnlyArray[Int32], Int32) -> Bool
 
 // Errors
 
