@@ -35,17 +35,19 @@ fn OzAxisPair::indefinite_span(self : OzAxisPair) -> Int32 {
 /// Resolve a definite `OzAxisPair` (at least one `OzLine`) into OriginZero `[start, end)`.
 fn OzAxisPair::resolve_definite(self : OzAxisPair) -> (Int32, Int32) {
   match (self.start, self.end) {
-    (OzLine(s), OzLine(e)) =>
-      if s == e {
-        (s, s + 1)
-      } else if s < e {
-        (s, e)
-      } else {
-        (e, s)
-      }
-    (OzLine(s), OzSpan(sp)) => (s, s + (if sp < 1 { 1 } else { sp }))
+    (OzLine(s), OzLine(e)) => {
+      let r = @TaffyKernel.grid_resolve_line_pair(s, e)
+      (r.first, r.last)
+    }
+    (OzLine(s), OzSpan(sp)) => {
+      let r = @TaffyKernel.grid_resolve_line_span_forward(s, sp)
+      (r.first, r.last)
+    }
     (OzLine(s), OzAuto) => (s, s + 1)
-    (OzSpan(sp), OzLine(e)) => (e - (if sp < 1 { 1 } else { sp }), e)
+    (OzSpan(sp), OzLine(e)) => {
+      let r = @TaffyKernel.grid_resolve_line_span_backward(sp, e)
+      (r.first, r.last)
+    }
     (OzAuto, OzLine(e)) => (e - 1, e)
     _ => (0, 1)
   }
@@ -55,13 +57,7 @@ fn OzAxisPair::resolve_definite(self : OzAxisPair) -> (Int32, Int32) {
 /// Clamp an OriginZero line into the limited grid (upstream
 /// `OriginZeroLine::clamped`).
 fn grid_clamp_oz_line(v : Int32) -> Int32 {
-  if v > MAX_GRID_TRACKS {
-    MAX_GRID_TRACKS
-  } else if v < -MAX_GRID_TRACKS {
-    -MAX_GRID_TRACKS
-  } else {
-    v
-  }
+  @TaffyKernel.grid_clamp_oz_line(v)
 }
 
 ///|

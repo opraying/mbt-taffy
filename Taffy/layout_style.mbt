@@ -525,7 +525,7 @@ pub fn GridLine::line(index : Int32) -> GridLine {
 ///|
 /// `GridLine::span` layout helper.
 pub fn GridLine::span(count : Int32) -> GridLine {
-  GridLineSpan(if count < 1 { 1 } else { count })
+  GridLineSpan(@TaffyKernel.grid_normalize_span(count))
 }
 
 ///|

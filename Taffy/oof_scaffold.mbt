@@ -195,11 +195,14 @@ pub fn containing_block_claims_accepts(
   claims : ContainingBlockClaims,
   position : Position,
 ) -> Bool {
-  match position {
-    Absolute => claims.absolute
-    Fixed => claims.fixed
-    Static | Relative | Sticky => false
+  let pos_code = match position {
+    Static => 0
+    Relative => 1
+    Sticky => 2
+    Absolute => 3
+    Fixed => 4
   }
+  @TaffyKernel.oof_cb_claims_accepts(claims.absolute, claims.fixed, pos_code)
 }
 
 ///|

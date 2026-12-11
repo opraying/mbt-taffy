@@ -3,6 +3,7 @@
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/math",
+  "opraying/taffy/TaffyKernel",
 }
 
 import {
