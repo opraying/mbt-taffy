@@ -422,6 +422,8 @@ pub fn compute_grid_layout_with_measure(
     padding: pad,
   }
   let mut ov_rect = OverflowRect::zero()
+  let mut oof_list : Array[OofCandidate] = empty_oof_candidates
+  let no_direct_oof = items.length() == child_n
   for item in items {
     let cs_idx = item.col_idx_start
     let ce_idx = item.col_idx_end
@@ -466,73 +468,82 @@ pub fn compute_grid_layout_with_measure(
       measure,
     )
     ov_rect = ov_rect.union(contrib)
-  }
-  // Collect OOF candidates (direct OOF children + bubbled from items).
-  let mut oof_list : Array[OofCandidate] = empty_oof_candidates
-  let mut item_cursor = 0
-  for ci in 0..<child_n {
-    let child = tree.get_child_id(node, ci)
-    let cs = tree.style(child)
-    if cs.display == DisplayNone {
-      continue
-    }
-    if cs.position.is_out_of_flow() {
-      let sp_x_edge : AxisStaticEdge = match
-        (match cs.justify_self {
-          Some(j) => j
-          None => style.justify_items
-        }) {
-        Center => Center
-        FlexEnd => if is_rtl { Start } else { End }
-        _ => if is_rtl { End } else { Start }
-      }
-      let sp_y_edge : AxisStaticEdge = match
-        (match cs.align_self {
-          Some(a) => a
-          None => style.align_items
-        }) {
-        Center => Center
-        FlexEnd => End
-        _ => Start
-      }
+    if no_direct_oof && !item.oof_candidates.is_empty() {
       if oof_list.is_empty() {
         oof_list = []
       }
-      let cs_margin = resolve_style_margin(
-        cs,
-        Some(content_w),
-        tree.calc_resolver,
-      )
-      oof_list.push({
-        node: child,
-        position: cs.position,
-        static_x: cbi_l +
-        (if cs.margin_auto.left { 0.0 } else { cs_margin.left }),
-        static_y: cbi_t + (if cs.margin_auto.top { 0.0 } else { cs_margin.top }),
-        static_x_pos: AxisStaticPosition::new(
-          area_start=cbi_l,
-          area_end=width - cbi_r,
-          edge=sp_x_edge,
-        ),
-        static_y_pos: AxisStaticPosition::new(
-          area_start=cbi_t,
-          area_end=height - cbi_b,
-          edge=sp_y_edge,
-        ),
-        avoid_left: None,
-        avoid_right: None,
-      })
-    } else if item_cursor < items.length() && items[item_cursor].node == child {
-      let item_oofs = items[item_cursor].oof_candidates
-      if !item_oofs.is_empty() {
+      for c in item.oof_candidates {
+        oof_list.push(c)
+      }
+    }
+  }
+  // Collect OOF candidates (direct OOF children + bubbled from items).
+  if !no_direct_oof {
+    let mut item_cursor = 0
+    for ci in 0..<child_n {
+      let child = tree.get_child_id(node, ci)
+      let cs = tree.style(child)
+      if cs.display == DisplayNone {
+        continue
+      }
+      if cs.position.is_out_of_flow() {
+        let sp_x_edge : AxisStaticEdge = match
+          (match cs.justify_self {
+            Some(j) => j
+            None => style.justify_items
+          }) {
+          Center => Center
+          FlexEnd => if is_rtl { Start } else { End }
+          _ => if is_rtl { End } else { Start }
+        }
+        let sp_y_edge : AxisStaticEdge = match
+          (match cs.align_self {
+            Some(a) => a
+            None => style.align_items
+          }) {
+          Center => Center
+          FlexEnd => End
+          _ => Start
+        }
         if oof_list.is_empty() {
           oof_list = []
         }
-        for c in item_oofs {
-          oof_list.push(c)
+        let cs_margin = resolve_style_margin(
+          cs,
+          Some(content_w),
+          tree.calc_resolver,
+        )
+        oof_list.push({
+          node: child,
+          position: cs.position,
+          static_x: cbi_l +
+          (if cs.margin_auto.left { 0.0 } else { cs_margin.left }),
+          static_y: cbi_t + (if cs.margin_auto.top { 0.0 } else { cs_margin.top }),
+          static_x_pos: AxisStaticPosition::new(
+            area_start=cbi_l,
+            area_end=width - cbi_r,
+            edge=sp_x_edge,
+          ),
+          static_y_pos: AxisStaticPosition::new(
+            area_start=cbi_t,
+            area_end=height - cbi_b,
+            edge=sp_y_edge,
+          ),
+          avoid_left: None,
+          avoid_right: None,
+        })
+      } else if item_cursor < items.length() && items[item_cursor].node == child {
+        let item_oofs = items[item_cursor].oof_candidates
+        if !item_oofs.is_empty() {
+          if oof_list.is_empty() {
+            oof_list = []
+          }
+          for c in item_oofs {
+            oof_list.push(c)
+          }
         }
+        item_cursor = item_cursor + 1
       }
-      item_cursor = item_cursor + 1
     }
   }
   let (final_ov, scroll_cw, scroll_ch) = finalize_scrollable_overflow(

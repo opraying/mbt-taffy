@@ -142,16 +142,6 @@ fn grid_track_sizing_algorithm(
           }
         }
         // Growth limit planned increase.
-        let mc_opt : Double? = if trk.has_intrinsic_sizing() {
-          Some(
-            grid_item_min_content_contrib(
-              tree, item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
-              measure,
-            ),
-          )
-        } else {
-          None
-        }
         let planned : Double? = if grid_dim_is_fit_content(trk.max_fn) {
           let max_c = grid_item_max_content_contrib(
             tree, item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
@@ -162,9 +152,14 @@ fn grid_track_sizing_algorithm(
           } else {
             max_c
           }
-          match mc_opt {
-            Some(mc) if !ov_sc => Some(if mc > lim_max { mc } else { lim_max })
-            _ => Some(lim_max)
+          if !ov_sc && trk.has_intrinsic_sizing() {
+            let mc = grid_item_min_content_contrib(
+              tree, item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
+              measure,
+            )
+            Some(if mc > lim_max { mc } else { lim_max })
+          } else {
+            Some(lim_max)
           }
         } else if grid_dim_is_max_content_alike(trk.max_fn) ||
           (grid_dim_uses_percentage(trk.max_fn) && axis_inner is None) {
@@ -174,8 +169,14 @@ fn grid_track_sizing_algorithm(
               measure,
             ),
           )
-        } else if grid_dim_is_intrinsic(trk.max_fn) {
-          mc_opt
+        } else if grid_dim_is_intrinsic(trk.max_fn) &&
+          trk.has_intrinsic_sizing() {
+          Some(
+            grid_item_min_content_contrib(
+              tree, item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
+              measure,
+            ),
+          )
         } else {
           None
         }
