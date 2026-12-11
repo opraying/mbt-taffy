@@ -226,3 +226,31 @@ test "B-P1-02: text pixel-grid ceiling prevents glyph truncation without inflati
   let spacer_box = rounded_map.get(spacer).unwrap()
   assert_eq(spacer_box.width, 11.0)
 }
+
+///|
+test "Taffy cumulative rounding matches formally proved TaffyKernel 1/64-px model" {
+  // Exact dyadic ratios (1.0, 2.0, 4.0) avoid IEEE-754 decimal representation noise
+  // so q / (64 * ratio) round-trips to q with zero rounding error.
+  for ratio in [1.0, 2.0, 4.0] {
+    for q in -160..<=160 {
+      let v = q.to_double() / (64.0 * ratio)
+      let got = @Taffy.snap_pixel(v, ratio)
+      let proved = @TaffyKernel.snap_pixel64(q).to_double()
+      assert_eq(got, proved)
+    }
+    for a in [-97, -33, -32, 0, 17, 31, 32, 64, 129] {
+      for b in [-64, 0, 32, 85, 192] {
+        let va = a.to_double() / (64.0 * ratio)
+        let vb = b.to_double() / (64.0 * ratio)
+        assert_eq(
+          @Taffy.span(va, vb, ratio),
+          @TaffyKernel.span64(a, b).to_double() / ratio,
+        )
+        assert_eq(
+          @Taffy.same_snap(va, 0.0, vb, 0.0, ratio),
+          @TaffyKernel.frac64_int(a) == @TaffyKernel.frac64_int(b),
+        )
+      }
+    }
+  }
+}

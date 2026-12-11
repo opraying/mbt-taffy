@@ -12,6 +12,7 @@ import {
 
 import {
   "moonbitlang/core/bench",
+  "opraying/taffy/TaffyKernel",
 } for "test"
 
 supported_targets = "native+js"

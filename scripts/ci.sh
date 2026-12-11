@@ -27,6 +27,9 @@ echo "==> 5. package tests (release: native + js)"
 echo "==> 5b. Chrome golden conformance ratchet (6,840 fixtures: native + js)"
 ./scripts/verify-conformance.sh
 
+echo "==> 5c. formal verification (moon prove: TaffyKernel)"
+./scripts/verify-prove.sh TaffyKernel
+
 echo "==> 6. .moonignore packaging check"
 ./scripts/taffy-build.sh publish-check
 

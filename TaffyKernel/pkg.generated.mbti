@@ -26,9 +26,15 @@ pub fn cache_pack_mode(Bool, Bool, Bool) -> Int32
 
 pub fn cache_pack_mode_injective_check(Bool, Bool, Bool, Bool, Bool, Bool) -> Bool
 
+pub fn ceil_div64(Int32) -> Int32
+
 pub fn fenwick_clamp_index(Int32, Int32) -> Int32
 
 pub fn fenwick_lower_bound_int(ReadOnlyArray[Int32], ReadOnlyArray[Int32], Int32) -> Int32
+
+pub fn floor_div64(Int32) -> Int32
+
+pub fn frac64_int(Int32) -> Int32
 
 pub fn grid_clamp_oz_line(Int32) -> Int32
 
@@ -64,7 +70,19 @@ pub fn overlay_side_laws_check(Int32) -> Bool
 
 pub fn overlay_side_opposite_code(Int32) -> Int32
 
+pub fn rounding_idempotence_and_shift_check(Int32, Int32) -> Bool
+
+pub fn rounding_zero_seam_and_monotone_check(Int32, Int32, Int32) -> Bool
+
+pub fn same_snap_soundness_check(Int32, Int32, Int32) -> Bool
+
+pub fn snap_pixel64(Int32) -> Int32
+
 pub fn sorted_binary_search(ReadOnlyArray[Int32], Int32) -> Bool
+
+pub fn span64(Int32, Int32) -> Int32
+
+pub fn text_span64(Int32, Int32) -> Int32
 
 // Errors
 
