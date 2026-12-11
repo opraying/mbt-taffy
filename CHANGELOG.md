@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.16 (2026-12-12)
+
+- Fix (incremental relayout soundness): `flex_calculate_children_base_lines_for_mode` now probes leaf baseline items with `RunMode::ComputeSize` and snapshots/restores subtree `unrounded_layout` + `last` (clearing probe cache slots) when probing container items under a `ComputeSize` parent pass, preventing baseline-aligned row children from being overwritten to `(0, 0)` when an outer resize hits the row's `PerformLayout` cache.
+
 ## 0.3.15 (2026-12-11)
 
 - Fix (Milestones 4–6 formal verification via `moon prove`, 55 goals proved, 0 axioms): fix table overlap-skip, 4096 slot-key alias, flex-boundary eligibility, escaping out-of-flow containment, and clipped-baseline relayout-boundary bugs; prove 1/64-px cumulative rounding.

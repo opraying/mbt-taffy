@@ -718,3 +718,94 @@ test "FV-M6: flex item that can grow / percent-clamp / aspect-transfer is not a 
     assert_true(tree.dirty(root))
   }
 }
+
+///|
+test "baseline probe under ComputeSize does not clobber cached PerformLayout child positions" {
+  fn build_baseline_tree() -> (
+    @Taffy.LayoutTree,
+    @Taffy.NodeId,
+    @Taffy.NodeId,
+    @Taffy.NodeId,
+    @Taffy.NodeId,
+  ) {
+    let tree = @Taffy.LayoutTree::new()
+    let leaf1 = tree.new_leaf({
+      ..@Taffy.LayoutStyle::css_default(),
+      width: @Taffy.Length(40.0),
+      height: @Taffy.Length(20.0),
+    })
+    let inner_leaf = tree.new_leaf({
+      ..@Taffy.LayoutStyle::css_default(),
+      width: @Taffy.Length(60.0),
+      height: @Taffy.Length(24.0),
+    })
+    let nested = tree.new_with_children(
+      { ..@Taffy.LayoutStyle::flex_row(), padding: @Taffy.Edges::all(4.0), },
+      [inner_leaf],
+    )
+    let leaf2 = tree.new_leaf({
+      ..@Taffy.LayoutStyle::css_default(),
+      width: @Taffy.Length(30.0),
+      height: @Taffy.Length(18.0),
+    })
+    // Fixed-width align-items:baseline row acts as an outside-resize cache hit
+    // when its outer column changes width, while the outer column still probes
+    // it under ComputeSize during flex cross/main resolution.
+    let row = tree.new_with_children(
+      {
+        ..@Taffy.LayoutStyle::flex_row(),
+        width: @Taffy.Length(260.0),
+        align_items: @Taffy.AlignItems::Baseline,
+        column_gap: 10.0,
+      },
+      [leaf1, nested, leaf2],
+    )
+    let root = tree.new_with_children(
+      { ..@Taffy.LayoutStyle::flex_column(), width: @Taffy.Percent(1.0), },
+      [row],
+    )
+    (tree, root, leaf1, nested, leaf2)
+  }
+
+  let (inc, inc_root, inc_l1, inc_nested, inc_l2) = build_baseline_tree()
+  ignore(
+    inc.compute_layout_with_measure(
+      inc_root,
+      @Taffy.SizeSpace::definite(width=1280.0, height=800.0),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+  // Resize outer viewport: outer column probes row with ComputeSize, then PerformLayout
+  // hits row's cached PerformLayout slot. None of leaf1/nested/leaf2 may collapse to (0,0).
+  ignore(
+    inc.compute_layout_with_measure(
+      inc_root,
+      @Taffy.SizeSpace::definite(width=960.0, height=700.0),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+
+  let (fresh, f_root, f_l1, f_nested, f_l2) = build_baseline_tree()
+  ignore(
+    fresh.compute_layout_with_measure(
+      f_root,
+      @Taffy.SizeSpace::definite(width=960.0, height=700.0),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+
+  assert_eq(inc.unrounded_layout(inc_l1).x, fresh.unrounded_layout(f_l1).x)
+  assert_eq(inc.unrounded_layout(inc_l1).y, fresh.unrounded_layout(f_l1).y)
+  assert_eq(
+    inc.unrounded_layout(inc_nested).x,
+    fresh.unrounded_layout(f_nested).x,
+  )
+  assert_eq(
+    inc.unrounded_layout(inc_nested).y,
+    fresh.unrounded_layout(f_nested).y,
+  )
+  assert_eq(inc.unrounded_layout(inc_l2).x, fresh.unrounded_layout(f_l2).x)
+  assert_eq(inc.unrounded_layout(inc_l2).y, fresh.unrounded_layout(f_l2).y)
+  assert_true(inc.unrounded_layout(inc_nested).x > 40.0)
+  assert_true(inc.unrounded_layout(inc_l2).x > 100.0)
+}

@@ -755,7 +755,14 @@ pub fn compute_flexbox_layout(
       lines.push(strut_line)
     }
   }
-  flex_calculate_children_base_lines(tree, items, lines, constants, measure)
+  flex_calculate_children_base_lines_for_mode(
+    tree,
+    items,
+    lines,
+    constants,
+    inputs.run_mode == PerformLayout,
+    measure,
+  )
   flex_determine_line_cross_sizes(items, lines, constants)
   let known_main = if constants.is_row { known_w } else { known_h }
   let known_cross = if constants.is_row { known_h } else { known_w }

@@ -1045,13 +1045,25 @@ pub fn flex_determine_hypothetical_cross(
 }
 
 ///|
-/// Compute baselines for row flex items participating in baseline alignment,
-/// falling back to `measured.height` when a child reports `first_baseline: None`.
-pub fn flex_calculate_children_base_lines(
+fn collect_subtree_layout_state(
+  tree : LayoutTree,
+  node : NodeId,
+  out : Array[(NodeId, LayoutBox, (LayoutInput, LayoutOutput)?)],
+) -> Unit {
+  out.push((node, tree.unrounded_layout(node), tree.get_last(node)))
+  let count = tree.child_count(node)
+  for i = 0; i < count; i = i + 1 {
+    collect_subtree_layout_state(tree, tree.get_child_id(node, i), out)
+  }
+}
+
+///|
+fn flex_calculate_children_base_lines_for_mode(
   tree : LayoutTree,
   items : ArrayView[FlexItem],
   lines : ArrayView[FlexLine],
   constants : FlexAlgoConstants,
+  parent_is_perform_layout : Bool,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Unit {
   if !constants.is_row {
@@ -1077,8 +1089,12 @@ pub fn flex_calculate_children_base_lines(
         width: Definite(item.target_main),
         height: MaxContent,
       }
-      // taffy measures baselines under PerformLayout so percentage/styled
-      // sizes on the item itself do not short-circuit baseline generation.
+      let is_leaf = tree.child_count(item.node) == 0
+      // taffy measures container baselines under PerformLayout so percentage/styled
+      // sizes on the item itself do not short-circuit baseline generation. For leaves,
+      // ComputeSize gives identical output without overwriting `unrounded_layout`; for
+      // containers when the parent is probing (`!parent_is_perform_layout`), snapshot
+      // and restore subtree layout state so baseline items aren't left at `(0, 0)`.
       let measure_input = {
         ..LayoutInput::compute_size_axis(
           available,
@@ -1094,13 +1110,29 @@ pub fn flex_calculate_children_base_lines(
           parent_height=flex_child_parent_height(constants),
           sizing_mode=ContentSize,
         ),
-        run_mode: PerformLayout,
+        run_mode: if is_leaf {
+          ComputeSize
+        } else {
+          PerformLayout
+        },
+      }
+      let saved : Array[(NodeId, LayoutBox, (LayoutInput, LayoutOutput)?)] = []
+      if !is_leaf && !parent_is_perform_layout {
+        collect_subtree_layout_state(tree, item.node, saved)
       }
       let measured = tree.compute_child_layout(
         item.node,
         measure_input,
         measure,
       )
+      if !saved.is_empty() {
+        for entry in saved {
+          let (nid, prev_box, prev_last) = entry
+          tree.set_unrounded_layout(nid, prev_box)
+          tree.set_last(nid, prev_last)
+          tree.cache_clear(nid)
+        }
+      }
       match measured.first_baseline {
         Some(b0) => item.first_baseline = Some(b0)
         None => ()
@@ -1128,6 +1160,21 @@ pub fn flex_calculate_children_base_lines(
       item.baseline = base + item.margin_cross_start
     }
   }
+}
+
+///|
+/// Compute baselines for row flex items participating in baseline alignment,
+/// falling back to `measured.height` when a child reports `first_baseline: None`.
+pub fn flex_calculate_children_base_lines(
+  tree : LayoutTree,
+  items : ArrayView[FlexItem],
+  lines : ArrayView[FlexLine],
+  constants : FlexAlgoConstants,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> Unit {
+  flex_calculate_children_base_lines_for_mode(
+    tree, items, lines, constants, true, measure,
+  )
 }
 
 ///|
