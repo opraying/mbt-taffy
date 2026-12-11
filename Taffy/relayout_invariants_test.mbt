@@ -516,3 +516,145 @@ test "WPT Ahem text wrapping and cross-item baseline alignment" {
   assert_near_inv(la.width, 30.0)
   assert_near_inv(lb.width, 40.0)
 }
+
+///|
+test "FV-M5: fixed descendant mutating inside a relayout boundary must dirty outer fixed CB" {
+  let tree = @Taffy.LayoutTree::new()
+  // Fixed child inside a fixed-size non-shrinking flex item (relayout boundary,
+  // NOT a fixed containing block since transform/filter/contain are unset).
+  let fixed_child = tree.new_leaf({
+    ..@Taffy.LayoutStyle::css_default(),
+    position: @Taffy.Fixed,
+    width: @Taffy.Length(50.0),
+    height: @Taffy.Length(30.0),
+    inset: {
+      top: @Taffy.Length(10.0),
+      left: @Taffy.Length(20.0),
+      right: @Taffy.Auto,
+      bottom: @Taffy.Auto,
+    },
+  })
+  let boundary = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      position: @Taffy.Relative,
+      width: @Taffy.Length(100.0),
+      height: @Taffy.Length(100.0),
+      flex_shrink: 0.0,
+    },
+    [fixed_child],
+  )
+  let root = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      width: @Taffy.Length(400.0),
+      height: @Taffy.Length(300.0),
+    },
+    [boundary],
+  )
+  let vp = @Taffy.SizeSpace::definite(width=400.0, height=300.0)
+  ignore(
+    tree.compute_layout_with_measure(root, vp, @Taffy.default_leaf_measure),
+  )
+  assert_near_inv(tree.unrounded_layout(fixed_child).width, 50.0)
+  assert_near_inv(tree.unrounded_layout(fixed_child).x, 20.0)
+  // Mutate the fixed descendant's width and left inset — boundary itself still
+  // measures 100x100, so boundary relayout MUST NOT swallow the escaping Fixed OOF!
+  tree.set_style(fixed_child, {
+    ..tree.style(fixed_child),
+    width: @Taffy.Length(180.0),
+    inset: {
+      top: @Taffy.Length(10.0),
+      left: @Taffy.Length(60.0),
+      right: @Taffy.Auto,
+      bottom: @Taffy.Auto,
+    },
+  })
+  ignore(
+    tree.compute_layout_with_measure(root, vp, @Taffy.default_leaf_measure),
+  )
+  assert_near_inv(tree.unrounded_layout(fixed_child).width, 180.0)
+  assert_near_inv(tree.unrounded_layout(fixed_child).x, 60.0)
+}
+
+///|
+test "FV-M5b: overflow:clip relayout boundary changing inner baseline must dirty baseline-aligned ancestor" {
+  let tree = @Taffy.LayoutTree::new()
+  // Child inside an overflow:clip boundary (Clip is NOT a scroll container so
+  // its first_baseline comes from its inner child, not its bottom edge).
+  let inner = tree.new_leaf_with_context(
+    {
+      ..@Taffy.LayoutStyle::css_default(),
+      width: @Taffy.Length(60.0),
+      height: @Taffy.Length(20.0),
+      margin: { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0, },
+    },
+    @Taffy.LeafContext::new(text="HH"),
+  )
+  let clip_boundary = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      position: @Taffy.Relative,
+      width: @Taffy.Length(80.0),
+      height: @Taffy.Length(80.0),
+      flex_shrink: 0.0,
+      overflow_x: @Taffy.Clip,
+      overflow_y: @Taffy.Clip,
+    },
+    [inner],
+  )
+  // Wrap clip_boundary in a non-baseline column so clip_boundary qualifies as a
+  // relayout boundary, then place that column inside an outer baseline-aligned row!
+  let mid_col = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(80.0),
+      height: @Taffy.Length(80.0),
+    },
+    [clip_boundary],
+  )
+  let sibling = tree.new_leaf_with_context(
+    {
+      ..@Taffy.LayoutStyle::css_default(),
+      width: @Taffy.Length(40.0),
+      height: @Taffy.Length(40.0),
+    },
+    @Taffy.LeafContext::new(text="HH"),
+  )
+  let root = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      align_items: @Taffy.Baseline,
+      width: @Taffy.Length(200.0),
+      height: @Taffy.Length(200.0),
+    },
+    [mid_col, sibling],
+  )
+  let vp = @Taffy.SizeSpace::definite(width=200.0, height=200.0)
+  let measure = fn(
+    _input : @Taffy.LayoutInput,
+    node : @Taffy.NodeId,
+    _ctx : @Taffy.LeafContext?,
+    _style : @Taffy.LayoutStyle,
+  ) -> @Taffy.LayoutOutput {
+    if node == sibling {
+      @Taffy.LayoutOutput::with_baseline(width=40.0, height=40.0, Some(30.0))
+    } else {
+      @Taffy.LayoutOutput::with_baseline(width=60.0, height=20.0, Some(10.0))
+    }
+  }
+  ignore(tree.compute_layout_with_measure(root, vp, measure))
+  // Initially: mid_col baseline = 10, sibling baseline = 30 -> mid_col.y = 20, sibling.y = 0.
+  assert_near_inv(tree.unrounded_layout(mid_col).y, 20.0)
+  assert_near_inv(tree.unrounded_layout(sibling).y, 0.0)
+  // Push inner down by margin-top: 35px -> clip_boundary's first_baseline becomes 45 (> 30)!
+  // clip_boundary's outer size (80x80) is unchanged, and overflow is Clip on both axes.
+  tree.set_style(inner, {
+    ..tree.style(inner),
+    margin: { top: 35.0, right: 0.0, bottom: 0.0, left: 0.0, },
+  })
+  ignore(tree.compute_layout_with_measure(root, vp, measure))
+  // Now: mid_col baseline = 45, sibling baseline = 30 -> mid_col.y = 0, sibling.y = 15!
+  assert_near_inv(tree.unrounded_layout(mid_col).y, 0.0)
+  assert_near_inv(tree.unrounded_layout(sibling).y, 15.0)
+}

@@ -621,13 +621,11 @@ fn LayoutTree::consume_boundary_backoff(
   node : NodeId,
 ) -> Bool {
   match self.nodes[node.key()] {
-    Some(n) =>
-      if n.boundary_backoff > 0 {
-        n.boundary_backoff = n.boundary_backoff - 1
-        true
-      } else {
-        false
-      }
+    Some(n) => {
+      let step = @TaffyKernel.boundary_backoff_consume(n.boundary_backoff)
+      n.boundary_backoff = step.first
+      step.last == 1
+    }
     None => abort(dangling_node_msg(node))
   }
 }
@@ -866,11 +864,17 @@ fn LayoutTree::mark_dirty_inner(
       None => return
       Some(n) => {
         self.cache_clear(n)
-        if !(first && bypass_self_boundary) && self.is_boundary(n) {
-          if !self.consume_boundary_backoff(n) {
-            self.queue_boundary_if_needed(n)
-            return
-          }
+        let is_b = self.is_boundary(n)
+        let backoff_consumed = if !(first && bypass_self_boundary) && is_b {
+          self.consume_boundary_backoff(n)
+        } else {
+          false
+        }
+        if @TaffyKernel.dirty_walk_should_stop(
+            first, bypass_self_boundary, is_b, backoff_consumed,
+          ) {
+          self.queue_boundary_if_needed(n)
+          return
         }
         first = false
         at = self.parent(n)

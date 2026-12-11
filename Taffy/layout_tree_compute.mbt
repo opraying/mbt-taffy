@@ -804,10 +804,31 @@ fn clips_both_axes(style : LayoutStyle) -> Bool {
 }
 
 ///|
-fn same_clipped(a : LayoutOutput, b : LayoutOutput) -> Bool {
-  a.width == b.width &&
-  a.height == b.height &&
-  a.oof_candidates == b.oof_candidates
+fn same_clipped_margins(a : LayoutOutput, b : LayoutOutput) -> Bool {
+  a.top_margin_pos == b.top_margin_pos &&
+  a.top_margin_neg == b.top_margin_neg &&
+  a.bottom_margin_pos == b.bottom_margin_pos &&
+  a.bottom_margin_neg == b.bottom_margin_neg &&
+  a.margins_can_collapse_through == b.margins_can_collapse_through
+}
+
+///|
+fn LayoutTree::has_baseline_ancestor(self : LayoutTree, node : NodeId) -> Bool {
+  let mut child = node
+  let mut at = self.parent(node)
+  while at is Some(cur) {
+    let ps = self.style(cur)
+    if ps.align_items.is_baseline() {
+      return true
+    }
+    match self.style(child).align_self {
+      Some(a) if a.is_baseline() => return true
+      _ => ()
+    }
+    child = cur
+    at = self.parent(cur)
+  }
+  false
 }
 
 ///|
@@ -903,8 +924,24 @@ fn LayoutTree::relayout_boundaries_inner(
             let style = self.style(node)
             let (rel_gx, rel_gy) = style_scrollbar_gutter(style)
             let after = self.compute_child_layout(node, input, measure)
-            let stands = after == before ||
-              (clips_both_axes(style) && same_clipped(after, before))
+            let exact_equal = after == before
+            let same_size = after.width == before.width &&
+              after.height == before.height
+            let same_baseline = after.first_baseline == before.first_baseline
+            let baseline_relevant = !same_baseline &&
+              self.has_baseline_ancestor(node)
+            let same_margins = same_clipped_margins(after, before)
+            let has_escaping_oof = !after.oof_candidates.is_empty() ||
+              !before.oof_candidates.is_empty()
+            let stands = @TaffyKernel.boundary_output_stands(
+              exact_equal,
+              clips_both_axes(style),
+              same_size,
+              baseline_relevant,
+              same_baseline,
+              same_margins,
+              has_escaping_oof,
+            )
             if stands {
               if clips_both_axes(style) && prev_overflow != self.overflow(node) {
                 self.mark_stale(node)
