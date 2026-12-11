@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.14 (2026-12-11)
+
+- Fix (regression from 0.3.13): the hypothetical cross-size probe skip for stretched flex items broke incremental relayout above dirty boundaries — skipping the probe meant the item subtree was never visited during the parent's layout pass, so boundary relayouts kept reporting the pre-change size as standing and ancestors retained stale heights (visible as blank gaps / overlapping rows after filter-driven row removals in scrolling AppKit content). The probe is restored unconditionally; the optimization will return only with dirty-aware visitation. Layout results otherwise identical to 0.3.13.
+
 ## 0.3.13 (2026-12-11)
 
 - Perf: flexbox skips the hypothetical cross-size probe of an auto-cross `stretch` item (no cross auto margins, not `visibility: collapse`) in a single-line container with a definite cross size. CSS Flexbox §9.4 sizes that line to the container's inner cross size and stretches the item to it, so the probe (a full ComputeSize layout of the item's subtree) was never read; the item now records the stretched size directly. On a 1001-node column-of-rows tree (100 padded rows × 9 text leaves) this removes three of the five ComputeSize passes each row got per layout; ComputeSize flex passes drop from 502 to 201 per layout and a width change of the root goes from ≈4.7–5.2 ms to ≈3.6–3.9 ms (M1 Max, release). Layout results are unchanged.

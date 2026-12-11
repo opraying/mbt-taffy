@@ -1153,3 +1153,65 @@ test "stretched items in a definite single-line column keep min/max and margins"
   let p = tree.unrounded_layout(plain)
   assert_eq((p.y, p.width, p.height), (40.0, 300.0, 28.0))
 }
+
+///|
+test "removing rows shrinks stretched column item and moves siblings up via boundary relayout" {
+  let tree = @Taffy.LayoutTree::new()
+  let leaf = fn(w : Double, h : Double) {
+    tree.new_leaf(@Taffy.LayoutStyle::fixed(w, h))
+  }
+  // Row wrapped twice (presence + motion stand-ins), like the notebook rows.
+  let mk_row = fn() {
+    let inner = tree.new_with_children(
+      { ..@Taffy.LayoutStyle::flex_row(), padding: @Taffy.Edges::all(3.0), },
+      [leaf(80.0, 20.0)],
+    )
+    let motion_wrap = tree.new_with_children(
+      @Taffy.LayoutStyle::flex_column(),
+      [inner],
+    )
+    tree.new_with_children(@Taffy.LayoutStyle::flex_column(), [motion_wrap])
+  }
+  let mk_group = fn() {
+    tree.new_with_children(
+      {
+        ..@Taffy.LayoutStyle::flex_column(),
+        padding: { left: 0.0, right: 0.0, top: 0.0, bottom: 14.0, },
+      },
+      [leaf(100.0, 30.0), mk_row(), mk_row(), mk_row()],
+    )
+  }
+  let g1 = mk_group()
+  let g2 = mk_group()
+  let root = tree.new_with_children(
+    { ..@Taffy.LayoutStyle::flex_column(), width: @Taffy.Length(300.0), },
+    [g1, g2],
+  )
+  ignore(
+    tree.compute_layout_with_measure(
+      root,
+      @Taffy.SizeSpace::definite(width=300.0, height=10000.0),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+  let h1_before = tree.unrounded_layout(g1).height
+  let g2_y_before = tree.unrounded_layout(g2).y
+  assert_eq(h1_before, 30.0 + 26.0 * 3.0 + 14.0)
+  let rows = tree.children(g1)
+  ignore(tree.remove_child(g1, rows[1]))
+  ignore(tree.remove_child(g1, rows[2]))
+  ignore(tree.relayout_boundaries(@Taffy.default_leaf_measure))
+  if tree.dirty(root) {
+    ignore(
+      tree.compute_layout_with_measure(
+        root,
+        @Taffy.SizeSpace::definite(width=300.0, height=10000.0),
+        @Taffy.default_leaf_measure,
+      ),
+    )
+  }
+  let h1_after = tree.unrounded_layout(g1).height
+  let g2_y_after = tree.unrounded_layout(g2).y
+  assert_eq(h1_after, 30.0 + 26.0 + 14.0)
+  assert_eq(g2_y_after, g2_y_before - 52.0)
+}
