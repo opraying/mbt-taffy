@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.12 (2026-12-11)
+
+- **Fixed-size containers are relayout boundaries for outside changes**: `LayoutTree::compute_child_layout` drops `parent_width` / `parent_height` from the layout-cache key of a Flex or Block container whose style has no parent-relative length (`%` / `calc()` in its sizes, min/max, flex-basis, padding, border, margin, inset or gaps). Such a container lays out the same under any parent size, so a box with a fixed width and height stays a cache hit when only its parent resizes and its subtree is not laid out again (e.g. a window resize). Layout results are unchanged; Grid / Table containers and leaves keep the parent size in their key.
+- Perf: grid skips the unused min-content contribution and a redundant out-of-flow scan.
+- Tests: deterministic PRNG flex+grid parity fuzz test; 5000-node and 50-level stress test.
+
 ## 0.3.11 (2026-12-10)
 
 - **Automatic `dirty_boundaries` draining in `compute_layout_with_measure` (`B-P0-01`)**: `LayoutTree::compute_layout_with_measure` now drains pending `dirty_boundaries` belonging to `root` before resolving root layout (skipping redundant sub-root relayout when all ancestors up to `root` are already dirty, skipping hidden ancestors, and preserving multi-root isolation and idempotent explicit `relayout_boundaries`).

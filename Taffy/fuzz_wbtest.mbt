@@ -9,7 +9,7 @@ fn taffy_fuzz_u32(seed : Ref[UInt32]) -> UInt32 {
 }
 
 ///|
-fn taffy_fuzz_int(seed : Ref[UInt32], bound : Int) -> Int {
+fn taffy_fuzz_int(seed : Ref[UInt32], bound : Int32) -> Int32 {
   if bound <= 1 {
     return 0
   }
@@ -38,7 +38,11 @@ fn taffy_fuzz_measure(
     (None, None, MaxContent) => text_len
   }
   let used_w = if text_len < max_w { text_len } else { max_w }
-  let lines = if used_w > 0.0 { (text_len / used_w).ceil().max(1.0) } else { 1.0 }
+  let lines = if used_w > 0.0 {
+    (text_len / used_w).ceil().max(1.0)
+  } else {
+    1.0
+  }
   let w = match (input.known_width, sw) {
     (Some(kw), _) => kw
     (None, Some(w)) => w
@@ -49,7 +53,10 @@ fn taffy_fuzz_measure(
     (None, Some(h)) => h
     _ => lines * 16.0
   }
-  LayoutOutput::new(width=if w < 0.0 { 0.0 } else { w }, height=if h < 0.0 { 0.0 } else { h })
+  LayoutOutput::new(
+    width=if w < 0.0 { 0.0 } else { w },
+    height=if h < 0.0 { 0.0 } else { h },
+  )
 }
 
 ///|
@@ -69,11 +76,11 @@ test "FUZZ Taffy: random flex+grid trees with boundaries, DisplayNone, aspect_ra
       for i in 0..<n_items {
         let mode = taffy_fuzz_int(seed, 5)
         let st : LayoutStyle = if mode == 0 {
-          { ..LayoutStyle::default(), display: DisplayNone }
+          { ..LayoutStyle::default(), display: DisplayNone, }
         } else if mode == 1 {
           {
             ..LayoutStyle::default(),
-            width: Length(40.0 + (taffy_fuzz_int(seed, 60)).to_double()),
+            width: Length(40.0 + taffy_fuzz_int(seed, 60).to_double()),
             aspect_ratio: Some(1.5),
           }
         } else if mode == 2 {
@@ -103,7 +110,7 @@ test "FUZZ Taffy: random flex+grid trees with boundaries, DisplayNone, aspect_ra
         {
           ..LayoutStyle::default(),
           display: Grid,
-          width: Length(240.0 + (taffy_fuzz_int(seed, 160)).to_double()),
+          width: Length(240.0 + taffy_fuzz_int(seed, 160).to_double()),
           height: Length(180.0),
           grid_template_columns: [
             GridTrackSize::fr(1.0),
@@ -116,8 +123,12 @@ test "FUZZ Taffy: random flex+grid trees with boundaries, DisplayNone, aspect_ra
       } else {
         {
           ..LayoutStyle::flex_row(),
-          flex_wrap: if taffy_fuzz_int(seed, 2) == 0 { Wrap } else { NoWrap },
-          width: Length(260.0 + (taffy_fuzz_int(seed, 160)).to_double()),
+          flex_wrap: if taffy_fuzz_int(seed, 2) == 0 {
+            Wrap
+          } else {
+            NoWrap
+          },
+          width: Length(260.0 + taffy_fuzz_int(seed, 160).to_double()),
           height: Length(160.0),
           column_gap: 4.0,
           row_gap: 4.0,
@@ -148,34 +159,56 @@ test "FUZZ Taffy: random flex+grid trees with boundaries, DisplayNone, aspect_ra
       if op == 0 && !leaves.is_empty() {
         let l = leaves[taffy_fuzz_int(seed, leaves.length())]
         let cur = tree.style(l)
-        let next_disp = if cur.display == DisplayNone { Flex } else if taffy_fuzz_int(seed, 4) == 0 { DisplayNone } else { Flex }
+        let next_disp = if cur.display == DisplayNone {
+          Flex
+        } else if taffy_fuzz_int(seed, 4) == 0 {
+          DisplayNone
+        } else {
+          Flex
+        }
         tree.set_style(l, {
           ..cur,
           display: next_disp,
-          flex_grow: if taffy_fuzz_int(seed, 2) == 0 { 1.0 } else { 0.0 },
+          flex_grow: if taffy_fuzz_int(seed, 2) == 0 {
+            1.0
+          } else {
+            0.0
+          },
         })
         tree.set_node_context(
           l,
-          Some(LeafContext::new(text="upd-\{step}-" + "x".repeat(1 + taffy_fuzz_int(seed, 20)))),
+          Some(
+            LeafContext::new(
+              text="upd-\{step}-" + "x".repeat(1 + taffy_fuzz_int(seed, 20)),
+            ),
+          ),
         )
       } else if op == 1 {
-        let w = 480.0 + (taffy_fuzz_int(seed, 400)).to_double()
-        let h = 600.0 + (taffy_fuzz_int(seed, 400)).to_double()
-        tree.set_style(root, { ..tree.style(root), width: Length(w), height: Length(h) })
+        let w = 480.0 + taffy_fuzz_int(seed, 400).to_double()
+        let h = 600.0 + taffy_fuzz_int(seed, 400).to_double()
+        tree.set_style(root, {
+          ..tree.style(root),
+          width: Length(w),
+          height: Length(h),
+        })
         avail = SizeSpace::definite(width=w, height=h)
       } else if op == 2 && !boundaries.is_empty() {
         let b = boundaries[taffy_fuzz_int(seed, boundaries.length())]
         let cur = tree.style(b)
         tree.set_style(b, {
           ..cur,
-          padding: Edges::all((taffy_fuzz_int(seed, 12)).to_double()),
+          padding: Edges::all(taffy_fuzz_int(seed, 12).to_double()),
         })
       } else if !leaves.is_empty() {
         let l = leaves[taffy_fuzz_int(seed, leaves.length())]
         let cur = tree.style(l)
         tree.set_style(l, {
           ..cur,
-          aspect_ratio: if taffy_fuzz_int(seed, 2) == 0 { Some(2.0) } else { None },
+          aspect_ratio: if taffy_fuzz_int(seed, 2) == 0 {
+            Some(2.0)
+          } else {
+            None
+          },
         })
       }
 
@@ -225,7 +258,15 @@ test "EXTREME_STRESS Taffy: 5000-node tree, 50-level deep nesting, 5000-node rem
     let kids : Array[NodeId] = []
     for c in 0..<49 {
       let leaf = tree.new_leaf_with_context(
-        { ..LayoutStyle::default(), flex_grow: if c % 2 == 0 { 1.0 } else { 0.0 }, min_width: Length(10.0) },
+        {
+          ..LayoutStyle::default(),
+          flex_grow: if c % 2 == 0 {
+            1.0
+          } else {
+            0.0
+          },
+          min_width: Length(10.0),
+        },
         LeafContext::new(text="n-\{r}-\{c}"),
       )
       if r == 0 && c == 0 {
@@ -234,13 +275,23 @@ test "EXTREME_STRESS Taffy: 5000-node tree, 50-level deep nesting, 5000-node rem
       kids.push(leaf)
     }
     let row = tree.new_with_children(
-      { ..LayoutStyle::flex_row(), width: Length(1200.0), height: Length(32.0), column_gap: 2.0 },
+      {
+        ..LayoutStyle::flex_row(),
+        width: Length(1200.0),
+        height: Length(32.0),
+        column_gap: 2.0,
+      },
       kids,
     )
     rows.push(row)
   }
   let root = tree.new_with_children(
-    { ..LayoutStyle::flex_column(), width: Length(1200.0), height: Length(3600.0), row_gap: 4.0 },
+    {
+      ..LayoutStyle::flex_column(),
+      width: Length(1200.0),
+      height: Length(3600.0),
+      row_gap: 4.0,
+    },
     rows,
   )
   let out = tree.compute_layout_with_measure(
@@ -248,7 +299,12 @@ test "EXTREME_STRESS Taffy: 5000-node tree, 50-level deep nesting, 5000-node rem
     SizeSpace::definite(width=1200.0, height=3600.0),
     taffy_fuzz_measure,
   )
-  assert_true(!out.width.is_nan() && !out.height.is_nan() && out.width >= 0.0 && out.height >= 0.0)
+  assert_true(
+    !out.width.is_nan() &&
+    !out.height.is_nan() &&
+    out.width >= 0.0 &&
+    out.height >= 0.0,
+  )
   let lb = tree.unrounded_layout(first_leaf)
   assert_true(!lb.width.is_nan() && lb.width > 0.0)
 
@@ -261,7 +317,11 @@ test "EXTREME_STRESS Taffy: 5000-node tree, 50-level deep nesting, 5000-node rem
   let deep_leaf = cur
   for _d in 0..<50 {
     cur = deep_tree.new_with_children(
-      { ..LayoutStyle::flex_column(), flex_grow: 1.0, padding: Edges::all(1.0) },
+      {
+        ..LayoutStyle::flex_column(),
+        flex_grow: 1.0,
+        padding: Edges::all(1.0),
+      },
       [cur],
     )
   }
@@ -273,7 +333,12 @@ test "EXTREME_STRESS Taffy: 5000-node tree, 50-level deep nesting, 5000-node rem
     ),
   )
   let dl = deep_tree.unrounded_layout(deep_leaf)
-  assert_true(!dl.width.is_nan() && !dl.height.is_nan() && dl.width >= 0.0 && dl.height >= 0.0)
+  assert_true(
+    !dl.width.is_nan() &&
+    !dl.height.is_nan() &&
+    dl.width >= 0.0 &&
+    dl.height >= 0.0,
+  )
 
   // 3. 5,000-node add + remove churn (verify slot recycling via free list)
   let churn_tree = LayoutTree::new()

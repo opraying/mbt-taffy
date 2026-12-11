@@ -518,7 +518,8 @@ pub fn compute_grid_layout_with_measure(
           position: cs.position,
           static_x: cbi_l +
           (if cs.margin_auto.left { 0.0 } else { cs_margin.left }),
-          static_y: cbi_t + (if cs.margin_auto.top { 0.0 } else { cs_margin.top }),
+          static_y: cbi_t +
+          (if cs.margin_auto.top { 0.0 } else { cs_margin.top }),
           static_x_pos: AxisStaticPosition::new(
             area_start=cbi_l,
             area_end=width - cbi_r,

@@ -303,6 +303,59 @@ fn leaf_depends_on_parent_height(style : LayoutStyle) -> Bool {
 }
 
 ///|
+/// Reports whether a Flex / Block container's layout can read its parent's
+/// size: only through `%` / `calc()` in its own sizes, padding, border,
+/// margin, inset, gaps or flex-basis (children are laid out against this
+/// box's own content box). Grid and Table containers count as dependent.
+fn container_depends_on_parent(style : LayoutStyle) -> Bool {
+  match style.display {
+    Flex | Block => ()
+    _ => return true
+  }
+  dim_depends_on_parent(style.width) ||
+  dim_depends_on_parent(style.height) ||
+  dim_depends_on_parent(style.min_width) ||
+  dim_depends_on_parent(style.min_height) ||
+  dim_depends_on_parent(style.max_width) ||
+  dim_depends_on_parent(style.max_height) ||
+  dim_depends_on_parent(style.flex_basis) ||
+  dim_depends_on_parent(style.inset.left) ||
+  dim_depends_on_parent(style.inset.right) ||
+  dim_depends_on_parent(style.inset.top) ||
+  dim_depends_on_parent(style.inset.bottom) ||
+  inset_edges_depend_on_parent(style.padding_dim) ||
+  inset_edges_depend_on_parent(style.border_dim) ||
+  inset_edges_depend_on_parent(style.margin_dim) ||
+  (style.row_gap_dim is Some(g) && dim_depends_on_parent(g)) ||
+  (style.column_gap_dim is Some(g) && dim_depends_on_parent(g))
+}
+
+///|
+/// Cache key for `compute_child_layout`: a container whose style has no
+/// parent-relative lengths lays out the same under any parent size, so the
+/// parent size is dropped from its key. A fixed-size box then stays a cache
+/// hit when only its parent resizes (an outside change does not re-lay out
+/// its subtree).
+fn LayoutTree::child_cache_key(
+  self : LayoutTree,
+  node : NodeId,
+  inputs : LayoutInput,
+) -> LayoutInput {
+  if inputs.parent_width is None && inputs.parent_height is None {
+    return inputs
+  }
+  match self.nodes[node.key()] {
+    Some(n) =>
+      if n.children.length() > 0 && !container_depends_on_parent(n.style) {
+        { ..inputs, parent_width: None, parent_height: None, }
+      } else {
+        inputs
+      }
+    None => abort(dangling_node_msg(node))
+  }
+}
+
+///|
 fn leaf_width_is_simple(style : LayoutStyle) -> Bool {
   !dim_depends_on_available(style.width) &&
   !dim_depends_on_available(style.min_width) &&
@@ -546,7 +599,8 @@ pub fn LayoutTree::compute_child_layout(
   if inputs.run_mode == PerformHiddenLayout {
     return compute_hidden_layout(self, node, measure)
   }
-  match self.cache_get(node, inputs) {
+  let key = self.child_cache_key(node, inputs)
+  match self.cache_get(node, key) {
     Some(hit) => {
       if inputs.run_mode == PerformLayout {
         self.set_last_if_changed(node, inputs, hit)
@@ -611,9 +665,9 @@ pub fn LayoutTree::compute_child_layout(
   let cache_in = if inputs.run_mode == ComputeSize &&
     inputs.axis != Both &&
     !(has_children && style.display == Grid) {
-    inputs.with_axis(Both)
+    key.with_axis(Both)
   } else {
-    inputs
+    key
   }
   self.cache_store(node, cache_in, output)
   if inputs.run_mode == PerformLayout {

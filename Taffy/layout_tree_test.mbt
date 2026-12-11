@@ -992,3 +992,125 @@ test "B-P1-03: definite-height monotonic text cache, MEASURED=8 ring eviction, Y
   assert_eq(p2.width, 150.0)
   assert_eq(pct_calls, 2)
 }
+
+///|
+/// Builds root(column, width `w`) > [panel(fixed 300×200, no shrink) > 5 rows,
+/// sibling]; `panel_style` customises the panel.
+fn fixed_panel_tree(
+  panel_style : @Taffy.LayoutStyle,
+) -> (@Taffy.LayoutTree, @Taffy.NodeId, @Taffy.NodeId, Array[@Taffy.NodeId]) {
+  let tree = @Taffy.LayoutTree::new()
+  let rows : Array[@Taffy.NodeId] = []
+  for _ in 0..<5 {
+    let cells : Array[@Taffy.NodeId] = []
+    for _ in 0..<3 {
+      cells.push(tree.new_leaf(@Taffy.LayoutStyle::fixed(40.0, 20.0)))
+    }
+    rows.push(tree.new_with_children(@Taffy.LayoutStyle::flex_row(), cells[:]))
+  }
+  let panel = tree.new_with_children(panel_style, rows[:])
+  let sibling = tree.new_leaf(@Taffy.LayoutStyle::fixed(50.0, 10.0))
+  let root = tree.new_with_children(
+    @Taffy.LayoutStyle::flex_column().with_size(width=800.0, height=600.0),
+    [panel, sibling],
+  )
+  (tree, root, panel, rows)
+}
+
+///|
+fn relayout_at_width(
+  tree : @Taffy.LayoutTree,
+  root : @Taffy.NodeId,
+  w : Double,
+) -> Unit {
+  tree.set_style(
+    root,
+    @Taffy.LayoutStyle::flex_column().with_size(width=w, height=600.0),
+  )
+  tree.reset_compute_count()
+  ignore(
+    tree.compute_layout_with_measure(
+      root,
+      @Taffy.SizeSpace::definite(width=w, height=600.0),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+}
+
+///|
+test "outside resize does not re-lay out a fixed-size container's subtree" {
+  let panel_style = @Taffy.LayoutStyle::flex_column()
+    .with_size(width=300.0, height=200.0)
+    .with_shrink(0.0)
+  let (tree, root, panel, rows) = fixed_panel_tree(panel_style)
+  relayout_at_width(tree, root, 800.0)
+  let before = rows.map(fn(r) { tree.unrounded_layout(r) })
+  relayout_at_width(tree, root, 801.0)
+  // Only the root and the sibling leaf (whose key keeps the parent size for
+  // the measure function) are laid out again: the panel's size and style do
+  // not depend on the root's size, so its whole subtree is a cache hit.
+  assert_eq(tree.compute_count(), 2)
+  assert_eq(tree.unrounded_layout(panel).width, 300.0)
+  for i, r in rows {
+    assert_eq(tree.unrounded_layout(r), before[i])
+  }
+  // Same frames as a tree laid out from scratch at the new width.
+  let (fresh, froot, fpanel, frows) = fixed_panel_tree(panel_style)
+  relayout_at_width(fresh, froot, 801.0)
+  assert_eq(tree.unrounded_layout(panel), fresh.unrounded_layout(fpanel))
+  for i, r in rows {
+    assert_eq(tree.unrounded_layout(r), fresh.unrounded_layout(frows[i]))
+  }
+}
+
+///|
+test "outside resize re-lays out a container with parent-relative padding" {
+  let panel_style = {
+    ..@Taffy.LayoutStyle::flex_column()
+    .with_size(width=300.0, height=200.0)
+    .with_shrink(0.0),
+    padding_dim: Some({
+      left: Percent(0.1),
+      right: Length(0.0),
+      top: Length(0.0),
+      bottom: Length(0.0),
+    }),
+  }
+  let (tree, root, _panel, rows) = fixed_panel_tree(panel_style)
+  relayout_at_width(tree, root, 800.0)
+  assert_eq(tree.unrounded_layout(rows[0]).x, 80.0)
+  relayout_at_width(tree, root, 900.0)
+  // 10% of the parent's width moved: the panel is laid out again.
+  assert_eq(tree.compute_count() > 1, true)
+  assert_eq(tree.unrounded_layout(rows[0]).x, 90.0)
+}
+
+///|
+test "change inside a fixed-size container does not re-lay out its siblings" {
+  let panel_style = @Taffy.LayoutStyle::flex_column()
+    .with_size(width=300.0, height=200.0)
+    .with_shrink(0.0)
+  let (tree, root, panel, rows) = fixed_panel_tree(panel_style)
+  relayout_at_width(tree, root, 800.0)
+  let sibling = tree.children(root)[1]
+  let sibling_before = tree.unrounded_layout(sibling)
+  let panel_before = tree.unrounded_layout(panel)
+  let cell = tree.children(rows[0])[0]
+  tree.set_style(cell, @Taffy.LayoutStyle::fixed(40.0, 35.0))
+  // The edit stops at the fixed-size panel (a relayout boundary).
+  assert_eq(tree.dirty(root), false)
+  assert_eq(tree.dirty_boundary_count(), 1)
+  tree.reset_compute_count()
+  ignore(
+    tree.compute_layout_with_measure(
+      root,
+      @Taffy.SizeSpace::definite(width=800.0, height=600.0),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+  assert_eq(tree.unrounded_layout(rows[0]).height, 35.0)
+  assert_eq(tree.unrounded_layout(rows[1]).y, 35.0)
+  assert_eq(tree.unrounded_layout(panel), panel_before)
+  assert_eq(tree.unrounded_layout(sibling), sibling_before)
+  assert_eq(tree.dirty(root), false)
+}
