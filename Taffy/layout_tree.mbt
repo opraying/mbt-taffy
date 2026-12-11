@@ -983,8 +983,11 @@ fn placed_by_insets(style : LayoutStyle) -> Bool {
 }
 
 ///|
-/// Relayout boundary check: either a fixed-size non-shrinking flex item or an
-/// `Absolute` box placed by insets.
+/// Relayout boundary check: either a fixed-size flex item whose used size
+/// is determined by its own style alone (no grow, no container-dependent
+/// min/max clamps, no aspect-ratio transfer; see
+/// `@TaffyKernel.flex_boundary_eligible`) or an `Absolute` box placed by
+/// insets.
 fn LayoutTree::is_boundary(self : LayoutTree, node : NodeId) -> Bool {
   let style = match self.nodes[node.key()] {
     Some(n) => {
@@ -1006,15 +1009,23 @@ fn LayoutTree::is_boundary(self : LayoutTree, node : NodeId) -> Bool {
         Some(a) => a.is_baseline()
         None => false
       }
-      parent.display == Flex &&
-      style.display != DisplayNone &&
-      style.position == Relative &&
-      style.width.is_fixed_length() &&
-      style.height.is_fixed_length() &&
-      style.flex_shrink == 0.0 &&
-      style.flex_basis == Auto &&
-      !parent.align_items.is_baseline() &&
-      !baseline_self
+      @TaffyKernel.flex_boundary_eligible(
+        parent.display == Flex,
+        style.display == DisplayNone,
+        style.position == Relative,
+        style.width.is_fixed_length(),
+        style.height.is_fixed_length(),
+        style.flex_grow == 0.0,
+        style.flex_shrink == 0.0,
+        style.flex_basis == Auto,
+        parent.align_items.is_baseline(),
+        baseline_self,
+        is_auto_or_px(style.min_width) &&
+        is_auto_or_px(style.min_height) &&
+        is_auto_or_px(style.max_width) &&
+        is_auto_or_px(style.max_height),
+        style.aspect_ratio is None,
+      )
     }
   }
 }

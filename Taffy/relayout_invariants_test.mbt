@@ -658,3 +658,63 @@ test "FV-M5b: overflow:clip relayout boundary changing inner baseline must dirty
   assert_near_inv(tree.unrounded_layout(mid_col).y, 0.0)
   assert_near_inv(tree.unrounded_layout(sibling).y, 15.0)
 }
+
+///|
+test "FV-M6: flex item that can grow / percent-clamp / aspect-transfer is not a relayout boundary" {
+  // A relayout boundary must have its size fixed by its own style alone
+  // (mirroring `placed_by_insets` for Absolute boxes). Three variants
+  // break that: flex_grow > 0 (used main size depends on container free
+  // space), min-width: % (used size depends on container inline size),
+  // and aspect-ratio (one axis can transfer through the other when a
+  // clamp applies). A descendant mutation must therefore dirty the
+  // flex-container root instead of stopping at the item.
+  for variant in 0..<3 {
+    let tree = @Taffy.LayoutTree::new()
+    let inner = tree.new_leaf({
+      ..@Taffy.LayoutStyle::css_default(),
+      width: @Taffy.Length(10.0),
+      height: @Taffy.Length(10.0),
+    })
+    let boundary = tree.new_with_children(
+      {
+        ..@Taffy.LayoutStyle::flex_column(),
+        position: @Taffy.Relative,
+        width: @Taffy.Length(100.0),
+        height: @Taffy.Length(100.0),
+        flex_shrink: 0.0,
+        flex_grow: if variant == 0 {
+          1.0
+        } else {
+          0.0
+        },
+        min_width: if variant == 1 {
+          @Taffy.Percent(0.5)
+        } else {
+          @Taffy.Auto
+        },
+        aspect_ratio: if variant == 2 {
+          Some(1.0)
+        } else {
+          None
+        },
+      },
+      [inner],
+    )
+    let root = tree.new_with_children(
+      {
+        ..@Taffy.LayoutStyle::flex_row(),
+        width: @Taffy.Length(400.0),
+        height: @Taffy.Length(300.0),
+      },
+      [boundary],
+    )
+    let vp = @Taffy.SizeSpace::definite(width=400.0, height=300.0)
+    ignore(
+      tree.compute_layout_with_measure(root, vp, @Taffy.default_leaf_measure),
+    )
+    assert_false(tree.dirty(root))
+    tree.set_style(inner, { ..tree.style(inner), width: @Taffy.Length(20.0), })
+    assert_true(tree.dirty(boundary))
+    assert_true(tree.dirty(root))
+  }
+}

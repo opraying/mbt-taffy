@@ -1,7 +1,10 @@
 ///|
-test "table_span_overlap_skipped" {
+test "FV-M6 table_span_overlap_places_at_free_origin" {
   // Row0: [X][A rowspan=2]; Row1: [C colspan=2]
-  // C starts at col0 (free) but second slot col1 is occupied by A → skip C
+  // Chrome places C at its free origin (col0) spanning cols 0..2 even
+  // though slot (1,1) is already covered by A's rowspan (verified against
+  // headless Chrome: C x=0, width = both columns). Skipping C entirely
+  // (the old stub) loses the cell and its layout.
   let tree = @Taffy.LayoutTree::new()
   let x = tree.new_leaf(
     @Taffy.LayoutStyle::default()
@@ -40,11 +43,57 @@ test "table_span_overlap_skipped" {
     ),
     @Taffy.default_leaf_measure,
   )
-  // Only X+A columns → width 20; C skipped (no widen to 40)
-  assert_eq(out.width, 20.0)
+  // C spans both columns (40px preferred distributed 20+10 / 10+10);
+  // its origin slot (row1, col0) was free, so C is placed, not skipped.
+  assert_eq(out.width, 40.0)
   let lc = tree.unrounded_layout(c)
-  assert_eq(lc.width, 0.0)
-  assert_eq(lc.height, 0.0)
+  assert_eq(lc.x, 0.0)
+  assert_eq(lc.y, 10.0)
+  assert_eq(lc.width, 40.0)
+  assert_eq(lc.height, 10.0)
+}
+
+///|
+test "FV-M6 table occupancy key does not alias past column 4096" {
+  // A colspan=4100 cell in row 0 covers slot (0, 4096). With the old
+  // Int32 key `ri * 4096 + ci`, slot (1, 0) aliases to the same key and
+  // row 1's cell is spuriously pushed past column 4096.
+  let tree = @Taffy.LayoutTree::new()
+  let wide = tree.new_leaf(
+    @Taffy.LayoutStyle::default()
+    .with_display(@Taffy.TableCell)
+    .with_colspan(4100)
+    .with_size(width=4100.0, height=10.0),
+  )
+  let d = tree.new_leaf(
+    @Taffy.LayoutStyle::default()
+    .with_display(@Taffy.TableCell)
+    .with_size(width=5.0, height=10.0),
+  )
+  let r0 = tree.new_with_children(
+    @Taffy.LayoutStyle::default().with_display(@Taffy.TableRow),
+    [wide],
+  )
+  let r1 = tree.new_with_children(
+    @Taffy.LayoutStyle::default().with_display(@Taffy.TableRow),
+    [d],
+  )
+  let table = tree.new_with_children(
+    @Taffy.LayoutStyle::default().with_display(@Taffy.Table),
+    [r0, r1],
+  )
+  let out = @Taffy.compute_table_layout(
+    tree,
+    table,
+    @Taffy.LayoutInput::perform_layout(
+      @Taffy.SizeSpace::definite(width=8000.0, height=600.0),
+    ),
+    @Taffy.default_leaf_measure,
+  )
+  assert_true(out.width > 4000.0)
+  let ld = tree.unrounded_layout(d)
+  assert_eq(ld.x, 0.0)
+  assert_true(ld.width > 0.0)
 }
 
 ///|

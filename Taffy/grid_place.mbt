@@ -857,24 +857,11 @@ fn grid_estimate_track_counts(
 /// Chrome behaviour): spans that would extend past the limit are shifted
 /// back so the end (or start) lands on the limit, preserving the span.
 fn grid_clamp_oz_span(s : Int32, e : Int32) -> (Int32, Int32) {
-  let mut span = e - s
-  if span < 1 {
-    span = 1
-  }
-  if span > 2 * MAX_GRID_TRACKS {
-    span = 2 * MAX_GRID_TRACKS
-  }
-  let mut end = e
-  let mut start = s
-  if end > MAX_GRID_TRACKS {
-    end = MAX_GRID_TRACKS
-    start = end - span
-  }
-  if start < -MAX_GRID_TRACKS {
-    start = -MAX_GRID_TRACKS
-    end = start + span
-  }
-  (start, end)
+  // Runtime-identical to the former local logic; the span/bounds invariants
+  // (non-empty, within ±10000, in-limit spans preserved) are proved in
+  // `@TaffyKernel.grid_clamp_oz_span_range` (Milestone 6).
+  let r = @TaffyKernel.grid_clamp_oz_span_range(s, e)
+  (r.first, r.last)
 }
 
 ///|

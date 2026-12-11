@@ -40,6 +40,8 @@ pub fn fenwick_clamp_index(Int32, Int32) -> Int32
 
 pub fn fenwick_lower_bound_int(ReadOnlyArray[Int32], ReadOnlyArray[Int32], Int32) -> Int32
 
+pub fn flex_boundary_eligible(Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool) -> Bool
+
 pub fn floor_div64(Int32) -> Int32
 
 pub fn frac64_int(Int32) -> Int32
@@ -48,7 +50,15 @@ pub fn grid_clamp_oz_line(Int32) -> Int32
 
 pub fn grid_clamp_oz_line_laws_check(Int32, Int32) -> Bool
 
+pub fn grid_clamp_oz_span_range(Int32, Int32) -> IntRange
+
+pub fn grid_expand_negative_preserves_check(Int32, Int32, Int32, Int32, Int32) -> Bool
+
+pub fn grid_matrix_index_in_bounds_check(Int32, Int32, Int32, Int32) -> Bool
+
 pub fn grid_normalize_span(Int32) -> Int32
+
+pub fn grid_oz_to_matrix_index(Int32, Int32) -> Int32
 
 pub fn grid_resolve_explicit_index(Int32, Int32) -> Int32
 
@@ -57,6 +67,8 @@ pub fn grid_resolve_line_pair(Int32, Int32) -> IntRange
 pub fn grid_resolve_line_span_backward(Int32, Int32) -> IntRange
 
 pub fn grid_resolve_line_span_forward(Int32, Int32) -> IntRange
+
+pub fn grid_track_total(Int32, Int32, Int32) -> Int32
 
 pub fn list_col_of(Int32, Int32) -> Int32
 
@@ -67,6 +79,10 @@ pub fn list_row_count(Int32, Int32) -> Int32
 pub fn list_row_of(Int32, Int32) -> Int32
 
 pub fn list_window_item_bounds(Int32, Int32, Int32, Int32) -> IntRange
+
+pub fn matrix_flat_index(Int32, Int32, Int32) -> Int32
+
+pub fn matrix_flat_index_row_order_check(Int32, Int32, Int32, Int32) -> Bool
 
 pub fn oof_cb_claims_accepts(Bool, Bool, Int32) -> Bool
 
@@ -89,6 +105,12 @@ pub fn snap_pixel64(Int32) -> Int32
 pub fn sorted_binary_search(ReadOnlyArray[Int32], Int32) -> Bool
 
 pub fn span64(Int32, Int32) -> Int32
+
+pub fn sticky_travel_int(Int32, Int32, Int32) -> Int32
+
+pub fn table_slot_key(Int64, Int64) -> Int64
+
+pub fn table_slot_key_injective_check(Int64, Int64, Int64, Int64) -> Bool
 
 pub fn text_span64(Int32, Int32) -> Int32
 

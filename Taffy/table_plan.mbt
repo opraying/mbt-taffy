@@ -8,7 +8,9 @@
 /// below body when `Bottom` (order only; size unchanged).
 /// `border-collapse:separate` uses uniform `LayoutStyle.gap` as border-spacing
 /// between adjacent cells/rows (captions ignore row gaps). Collapse ignores gap.
-/// colspan/rowspan lite: style.colspan/rowspan widen occupancy; overlap skip stub.
+/// colspan/rowspan lite: style.colspan/rowspan widen occupancy; a cell is
+/// placed at its first free origin slot (Chrome table-grid algorithm), even
+/// if a later covered slot is already occupied by a rowspan from above.
 /// vertical-align lite: shorter cells keep preferred height and offset y within the
 /// track box (Top/Baseline=0, Middle=center, Bottom=end).
 /// table-layout:fixed: first-row cols + % quirks (length lock / % of assignable /
@@ -331,17 +333,23 @@ fn table_span_clamp(n : Int32) -> Int32 {
 }
 
 ///|
-fn table_occ_key(ri : Int32, ci : Int32) -> Int32 {
-  ri * 4096 + ci
+fn table_occ_key(ri : Int32, ci : Int32) -> Int64 {
+  // Injective Int64 packing proved in `@TaffyKernel.table_slot_key`
+  // (Milestone 6). The former `ri * 4096 + ci` Int32 key aliased slot
+  // (1, 0) with (0, 4096) once a row grew past 4096 columns.
+  @TaffyKernel.table_slot_key(ri.to_int64(), ci.to_int64())
 }
 
 ///|
-/// Document-order place into a grid; skip a cell if any covered slot is taken.
+/// Document-order place into a grid: advance the cursor past occupied
+/// origin slots, then place the cell covering its colspan × rowspan
+/// rectangle (Chrome places at the free origin even when a later covered
+/// slot is occupied by a downward-growing cell from an earlier row).
 fn table_resolve_placements(
   tree : LayoutTree,
   rows : Array[TableRowPlan],
 ) -> (Array[TableCellPlace], Int32) {
-  let occ : Map[Int32, Bool] = Map([])
+  let occ : Map[Int64, Bool] = Map([])
   let places : Array[TableCellPlace] = []
   let mut col_count = 0
   for ri in 0..<rows.length() {
@@ -355,24 +363,6 @@ fn table_resolve_placements(
           Some(true) => cursor = cursor + 1
           _ => break
         }
-      }
-      let mut overlap = false
-      for r in 0..<rs {
-        for c in 0..<cs {
-          match occ.get(table_occ_key(ri + r, cursor + c)) {
-            Some(true) => {
-              overlap = true
-              break
-            }
-            _ => ()
-          }
-        }
-        if overlap {
-          break
-        }
-      }
-      if overlap {
-        continue
       }
       for r in 0..<rs {
         for c in 0..<cs {

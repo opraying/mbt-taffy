@@ -248,7 +248,11 @@ priv struct GridTrackCounts {
 
 ///|
 fn GridTrackCounts::len(self : GridTrackCounts) -> Int32 {
-  self.negative_implicit + self.explicit + self.positive_implicit
+  @TaffyKernel.grid_track_total(
+    self.negative_implicit,
+    self.explicit,
+    self.positive_implicit,
+  )
 }
 
 ///|
