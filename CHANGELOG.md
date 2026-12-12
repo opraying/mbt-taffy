@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.16] - 2026-12-12
+
+_Milestone m0: unpublished._
+
 ## 0.3.16 (2026-12-12)
 
 - Fix (incremental relayout soundness): `flex_calculate_children_base_lines_for_mode` now probes leaf baseline items with `RunMode::ComputeSize` and snapshots/restores subtree `unrounded_layout` + `last` (clearing probe cache slots) when probing container items under a `ComputeSize` parent pass, preventing baseline-aligned row children from being overwritten to `(0, 0)` when an outer resize hits the row's `PerformLayout` cache.
@@ -96,3 +100,4 @@
 - Initial release of standalone pure-MoonBit (`native + js`, zero-FFI) CSS layout engine and virtual geometry module `opraying/layout`.
 - `Layout`: Consumer-neutral geometry (`Point`, `Size`, `Rect`, `ClipRect`, `Edges`, `NodeFlags`), `LayoutStyle` (Flexbox, CSS Grid, Block, Table, Out-of-Flow, Sticky, writing modes, aspect ratio, CSS shorthand parsers), slab-allocated `LayoutTree` with dirty relayout boundaries and 8-slot leaf measure caching, Flexbox/Grid/Block/Table/OOF/Sticky compute engines, cumulative 1/64-pixel zero-seam rounding (`round_tree_cumulative`), layout scope transition tracking, and measurement/caret page walks.
 - `LayoutVirtual`: Headless O(log N) Fenwick tree variable-height prefix sums (`Fenwick`), virtualized list windowing + overscan + cell recycling + sticky headers + anchor preservation (`ListState`), and viewport-clamped flip/shift/cover overlay placement (`overlay_place`, `overlay_place_fitted`, `overlay_cover_origin`, `OverlayBook`).
+
