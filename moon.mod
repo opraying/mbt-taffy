@@ -2,7 +2,7 @@
 
 name = "opraying/taffy"
 
-version = "0.3.16"
+version = "0.3.17"
 
 repository = "https://github.com/opraying/mbt-taffy"
 

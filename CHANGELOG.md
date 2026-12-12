@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.17] - 2026-12-12
+
+_Changes since `b6f65d331d850d272955a8168530fbd8b2645c8a`_
+
+### Bug Fixes
+
+- fix(package): ship only packages and standard docs (#2) (`e6610c1`)
+
 ## [0.3.16] - 2026-12-12
 
 _Milestone m0: unpublished._
@@ -100,4 +108,5 @@ _Milestone m0: unpublished._
 - Initial release of standalone pure-MoonBit (`native + js`, zero-FFI) CSS layout engine and virtual geometry module `opraying/layout`.
 - `Layout`: Consumer-neutral geometry (`Point`, `Size`, `Rect`, `ClipRect`, `Edges`, `NodeFlags`), `LayoutStyle` (Flexbox, CSS Grid, Block, Table, Out-of-Flow, Sticky, writing modes, aspect ratio, CSS shorthand parsers), slab-allocated `LayoutTree` with dirty relayout boundaries and 8-slot leaf measure caching, Flexbox/Grid/Block/Table/OOF/Sticky compute engines, cumulative 1/64-pixel zero-seam rounding (`round_tree_cumulative`), layout scope transition tracking, and measurement/caret page walks.
 - `LayoutVirtual`: Headless O(log N) Fenwick tree variable-height prefix sums (`Fenwick`), virtualized list windowing + overscan + cell recycling + sticky headers + anchor preservation (`ListState`), and viewport-clamped flip/shift/cover overlay placement (`overlay_place`, `overlay_place_fitted`, `overlay_cover_origin`, `OverlayBook`).
+
 
