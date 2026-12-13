@@ -1,20 +1,18 @@
 # opraying/taffy
 
-CSS layout for MoonBit, on `native` and `js`, with no FFI. Flex, grid, and block layout produce geometry a renderer can paint. There is no DOM and no dependency on a platform binding.
+Zero-FFI pure-MoonBit CSS layout engine and headless virtual geometry library (`native` and `js`, zero external dependencies beyond `moonbitlang/core`).
 
-`opraying/ui-native` uses this module for the native hosts. A browser host can ignore it and let CSS do the layout.
+## Packages
 
-## Scripts
+| Package | Role |
+| --- | --- |
+| `opraying/taffy/Taffy` | Slab `LayoutTree`, `LayoutStyle`, Flexbox, Grid, Block, Table, Out-of-Flow, Sticky positioning, intrinsic leaf measurement (`compute_layout_with_measure`), scrollable overflow, and cumulative device-pixel rounding (`round_tree_cumulative`) |
+| `opraying/taffy/TaffyVirtual` | O(log N) `Fenwick` prefix-sum tree, virtualized variable-height list windowing (`ListState`, `ListContentStyle`, `ListPinTarget`), and viewport-clamped overlay placement (`overlay_place`, `overlay_place_fitted`, `OverlayConfig`, `OverlayBook`) |
+| `opraying/taffy/TaffyKernel` | Pure integer/fixed-point layout, cache-key, grid-line resolution, and 1/64px pixel-snapping helpers (`IntRange`, `snap_pixel64`, `list_window_item_bounds`) |
 
-`./scripts/taffy-build.sh` is the entry point: `check` and `test`. `./scripts/ci.sh` is the full gate and includes the differential oracle. `./scripts/new-app.sh` scaffolds an example. Commands and invariants are in `AGENTS.md`.
+## Usage
 
-## Design
-
-The algorithm follows the Rust [taffy](https://github.com/DioxusLabs/taffy) crate and the W3C CSS specifications. `./scripts/verify-parity.sh` compares layout trees with that crate and with a headless browser. The crate pin lives with the oracle, not in this introduction.
-
-## Example
-
-`examples/hello` builds a row with a fixed sidebar and a flexible content leaf:
+Add `"opraying/taffy"` to your `moon.mod` and import `opraying/taffy/Taffy` (and `opraying/taffy/TaffyVirtual` as needed) in `moon.pkg`:
 
 ```moonbit
 fn main {
@@ -26,7 +24,12 @@ fn main {
     height: @Taffy.Length(480.0),
   })
   let root = tree.new_with_children(
-    { ..@Taffy.LayoutStyle::flex_row(), width: @Taffy.Length(800.0), height: @Taffy.Length(480.0) },
+    {
+      ..@Taffy.LayoutStyle::flex_row(),
+      width: @Taffy.Length(800.0),
+      height: @Taffy.Length(480.0),
+      column_gap: 16.0,
+    },
     [sidebar, content],
   )
   let _ = tree.compute_layout_with_measure(
@@ -38,14 +41,10 @@ fn main {
 }
 ```
 
-Run it with `moon run examples/hello` on `native` or `js`.
+## Design
 
-## What it returns
+`Taffy` models CSS Flexbox, Grid, Block, Table, Out-of-Flow, and Sticky layout in a flat slab `LayoutTree` with per-node 8-slot measure caching (`CACHE_MEASURE_SLOTS`) and dirty-boundary tracking, producing `LayoutBox` coordinates and overflow rects without DOM or renderer assumptions. `TaffyVirtual` maintains O(log N) item offsets for large virtualized lists and computes flipped/clamped popup/tooltip placement rectangles against viewport bounds.
 
-A layout pass fills a box for each node: position and size, plus scrollable overflow when the style asks for it. `TaffyVirtual` places overlays and indexes variable row heights. It does not paint.
+## Changelog & License
 
-## License
-
-Apache-2.0. Copyright the opraying contributors.
-
-taffy is MIT, copyright the taffy authors.
+See [`CHANGELOG.md`](CHANGELOG.md) for release notes. Licensed under Apache-2.0 (see [`LICENSE`](LICENSE)). Adapted from the Rust `taffy` crate (MIT License).
