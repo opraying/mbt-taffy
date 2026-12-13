@@ -8,7 +8,7 @@ Pure-MoonBit CSS layout engine & headless virtual geometry library (`opraying/ta
 | --- | --- |
 | `Taffy/` | CSS layout engine: slab `LayoutTree`, `LayoutStyle`, Flexbox, Grid, Block, Table, Out-of-Flow, Sticky, device-pixel rounding (`native+js`, zero FFI) |
 | `TaffyVirtual/` | O(log N) Fenwick tree prefix sums, virtualized list windowing (`ListState`), and viewport-clamped overlay placement (`OverlayBook`) |
-| `examples/`, `bench/` | `examples/hello`; deterministic release layout/scroll benchmarks |
+| `examples/` | `examples/hello` (benchmarks live in `mbt-platforms/benchmarks/TaffyBench/`) |
 | `scripts/` | `taffy-build.sh`, `ci.sh`, `check-tree.sh`, `check-fmt.sh`, `check-mbt-idioms.mjs`, `pack-sdk.sh`, `test-sdk-consumer.sh`, `new-app.sh`, `api-snapshot.sh` |
 | `BUILD.md`, `README.md` | Build cookbook and human introduction |
 
