@@ -9,6 +9,7 @@ priv enum OzPlacement {
 }
 
 ///|
+#valtype
 priv struct OzAxisPair {
   start : OzPlacement
   end : OzPlacement
@@ -471,6 +472,7 @@ fn grid_resolve_child_oz_axis(
 
 ///|
 /// One occupied OriginZero interval `[start, end)` along a single row or column track.
+#valtype
 priv struct OccupiedInterval {
   start : Int32
   end : Int32
@@ -865,25 +867,31 @@ fn grid_clamp_oz_span(s : Int32, e : Int32) -> (Int32, Int32) {
 }
 
 ///|
+#valtype
+priv struct OzRect {
+  col_s : Int32
+  col_e : Int32
+  row_s : Int32
+  row_e : Int32
+}
+
+///|
 /// Full CSS Grid §8.5 Grid Item Placement Algorithm (`Row`, `Column`, `RowDense`, `ColumnDense`).
 /// Returns `(placed_oz_rects, final_col_counts, final_row_counts, matrix)` where each rect is
-/// `(col_start, col_end, row_start, row_end)` in OriginZero coordinates matching `placements` order.
+/// `{ col_s, col_e, row_s, row_e }` in OriginZero coordinates matching `placements` order.
 fn grid_place_items_oz(
   explicit_cols : Int32,
   explicit_rows : Int32,
   placements : Array[(OzAxisPair, OzAxisPair)],
   flow : GridAutoFlow,
-) -> (
-  Array[(Int32, Int32, Int32, Int32)],
-  GridTrackCounts,
-  GridTrackCounts,
-  CellOccupancyMatrix,
-) {
+) -> (Array[OzRect], GridTrackCounts, GridTrackCounts, CellOccupancyMatrix) {
   let n = placements.length()
-  let result : Array[(Int32, Int32, Int32, Int32)] = Array::make(
-    n,
-    (0, 1, 0, 1),
-  )
+  let result : Array[OzRect] = Array::make(n, {
+    col_s: 0,
+    col_e: 1,
+    row_s: 0,
+    row_e: 1,
+  })
   let primary_is_col = flow.is_column()
   // Fast path: all items are 1x1 auto-placed with positive explicit primary tracks.
   let fast_stride = if primary_is_col { explicit_rows } else { explicit_cols }
@@ -904,9 +912,9 @@ fn grid_place_items_oz(
         let p = i % fast_stride
         let s = i / fast_stride
         if primary_is_col {
-          result[i] = (s, s + 1, p, p + 1)
+          result[i] = { col_s: s, col_e: s + 1, row_s: p, row_e: p + 1, }
         } else {
-          result[i] = (p, p + 1, s, s + 1)
+          result[i] = { col_s: p, col_e: p + 1, row_s: s, row_e: s + 1, }
         }
       }
       let needed_sec = if n == 0 {
@@ -965,7 +973,7 @@ fn grid_place_items_oz(
     if cp.is_definite() && rp.is_definite() {
       let (cs, ce) = cp.resolve_definite()
       let (rs, re) = rp.resolve_definite()
-      result[i] = (cs, ce, rs, re)
+      result[i] = { col_s: cs, col_e: ce, row_s: rs, row_e: re, }
       mat.mark_area(cs, ce, rs, re, false, primary_is_col)
     }
   }
@@ -1021,7 +1029,7 @@ fn grid_place_items_oz(
           } else {
             (pos, pos + pri_span, sec_s, sec_e)
           }
-          result[i] = (cs, ce, rs, re)
+          result[i] = { col_s: cs, col_e: ce, row_s: rs, row_e: re, }
           mat.mark_area(cs, ce, rs, re, true, primary_is_col)
           break
         }
@@ -1083,7 +1091,7 @@ fn grid_place_items_oz(
             } else {
               (pri_s, pri_e, s_pos, s_pos + sec_span)
             }
-            result[i] = (cs, ce, rs, re)
+            result[i] = { col_s: cs, col_e: ce, row_s: rs, row_e: re, }
             mat.mark_area(cs, ce, rs, re, true, primary_is_col)
             if is_dense {
               cur_pri = pri_start_line
@@ -1123,7 +1131,7 @@ fn grid_place_items_oz(
             } else {
               (p_pos, p_pos + pri_span, s_pos, s_pos + sec_span)
             }
-            result[i] = (cs, ce, rs, re)
+            result[i] = { col_s: cs, col_e: ce, row_s: rs, row_e: re, }
             mat.mark_area(cs, ce, rs, re, true, primary_is_col)
             if is_dense {
               cur_pri = pri_start_line
@@ -1153,27 +1161,27 @@ fn grid_place_items_oz(
   let mut col_clamped_any = false
   let mut row_clamped_any = false
   for i in 0..<result.length() {
-    let (cs, ce, rs, re) = result[i]
-    let (ncs, nce) = grid_clamp_oz_span(cs, ce)
-    let (nrs, nre) = grid_clamp_oz_span(rs, re)
-    if ncs != cs || nce != ce {
+    let r = result[i]
+    let (ncs, nce) = grid_clamp_oz_span(r.col_s, r.col_e)
+    let (nrs, nre) = grid_clamp_oz_span(r.row_s, r.row_e)
+    if ncs != r.col_s || nce != r.col_e {
       col_clamped_any = true
     }
-    if nrs != rs || nre != re {
+    if nrs != r.row_s || nre != r.row_e {
       row_clamped_any = true
     }
-    result[i] = (ncs, nce, nrs, nre)
+    result[i] = { col_s: ncs, col_e: nce, row_s: nrs, row_e: nre, }
   }
   if col_clamped_any {
     let mut neg_c = 0
     let mut max_end_c = explicit_cols
     for i in 0..<result.length() {
-      let (cs, ce, _, _) = result[i]
-      if -cs > neg_c {
-        neg_c = -cs
+      let r = result[i]
+      if -r.col_s > neg_c {
+        neg_c = -r.col_s
       }
-      if ce > max_end_c {
-        max_end_c = ce
+      if r.col_e > max_end_c {
+        max_end_c = r.col_e
       }
     }
     clamped_cols = {
@@ -1190,12 +1198,12 @@ fn grid_place_items_oz(
     let mut neg_r = 0
     let mut max_end_r = explicit_rows
     for i in 0..<result.length() {
-      let (_, _, rs, re) = result[i]
-      if -rs > neg_r {
-        neg_r = -rs
+      let r = result[i]
+      if -r.row_s > neg_r {
+        neg_r = -r.row_s
       }
-      if re > max_end_r {
-        max_end_r = re
+      if r.row_e > max_end_r {
+        max_end_r = r.row_e
       }
     }
     clamped_rows = {

@@ -21,6 +21,7 @@ pub fn flex_sum_axis_gaps(gap : Double, num_items : Int32) -> Double {
 
 ///|
 /// Resolve a style Dimension against an optional parent axis size.
+#inline
 pub fn flex_resolve_dimension(dim : Dimension, parent : Double?) -> Double? {
   match dim {
     Auto
@@ -48,8 +49,24 @@ pub fn flex_resolve_dimension(dim : Dimension, parent : Double?) -> Double? {
 }
 
 ///|
+#inline
+fn flex_clamp_f64(val : Double, min : Double?, max : Double?) -> Double {
+  let mut out = val
+  match max {
+    Some(hi) => if out > hi { out = hi }
+    None => ()
+  }
+  match min {
+    Some(lo) => if out < lo { out = lo }
+    None => ()
+  }
+  out
+}
+
+///|
 /// Clamp `size` into [min, max] when present. Matches taffy `maybe_clamp`
 /// (`base.min(max).max(min)`): when min > max, min wins (CSS).
+#inline
 pub fn flex_clamp_size(size : Double?, min : Double?, max : Double?) -> Double? {
   match size {
     None => None
@@ -260,11 +277,15 @@ fn flex_apply_used_cross_style(
       Some(v) => Some(v + adj_cross)
       None => None
     }
-    let clamped = flex_clamp_size(
-      Some(if stretched < 0.0 { 0.0 } else { stretched }),
+    let clamped = flex_clamp_f64(
+      if stretched < 0.0 {
+        0.0
+      } else {
+        stretched
+      },
       min_c,
       max_c,
-    ).unwrap()
+    )
     item.target_cross = if clamped < pb_cross { pb_cross } else { clamped }
   }
 }

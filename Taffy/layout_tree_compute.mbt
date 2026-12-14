@@ -142,7 +142,7 @@ pub fn LayoutTree::set_unrounded_layout(
 
 ///|
 /// Cache helpers (taffy `CacheTree`).
-#inline(never)
+#inline
 pub fn LayoutTree::cache_get(
   self : LayoutTree,
   node : NodeId,
@@ -150,13 +150,13 @@ pub fn LayoutTree::cache_get(
 ) -> LayoutOutput? {
   match self.nodes[node.key()] {
     Some(n) => n.cache.get(input)
-    None => abort(dangling_node_msg(node))
+    None => abort_dangling_node(node)
   }
 }
 
 ///|
 /// `LayoutTree::cache_store` layout helper.
-#inline(never)
+#inline
 pub fn LayoutTree::cache_store(
   self : LayoutTree,
   node : NodeId,
@@ -165,23 +165,80 @@ pub fn LayoutTree::cache_store(
 ) -> Unit {
   match self.nodes[node.key()] {
     Some(n) => n.cache.store(input, output)
-    None => abort(dangling_node_msg(node))
+    None => abort_dangling_node(node)
+  }
+}
+
+///|
+#inline
+fn LayoutTree::cache_get_keys(
+  self : LayoutTree,
+  node : NodeId,
+  run_mode : RunMode,
+  mode : UInt32,
+  kd_key : UInt64,
+  parent_key : UInt64,
+) -> LayoutOutput? {
+  match self.nodes[node.key()] {
+    Some(n) => n.cache.get_keys(run_mode, mode, kd_key, parent_key)
+    None => abort_dangling_node(node)
+  }
+}
+
+///|
+#inline
+fn LayoutTree::cache_get_measure_keys(
+  self : LayoutTree,
+  node : NodeId,
+  mode : UInt32,
+  kd_key : UInt64,
+  parent_key : UInt64,
+) -> MeasureSize {
+  match self.nodes[node.key()] {
+    Some(n) => n.cache.get_measure_keys(mode, kd_key, parent_key)
+    None => abort_dangling_node(node)
+  }
+}
+
+///|
+#inline
+fn LayoutTree::cache_store_keys(
+  self : LayoutTree,
+  node : NodeId,
+  run_mode : RunMode,
+  mode : UInt32,
+  kd_key : UInt64,
+  parent_key : UInt64,
+  output : LayoutOutput,
+) -> Unit {
+  match self.nodes[node.key()] {
+    Some(n) => n.cache.store_keys(run_mode, mode, kd_key, parent_key, output)
+    None => abort_dangling_node(node)
   }
 }
 
 ///|
 /// `LayoutTree::cache_clear` layout helper.
-#inline(never)
+#inline
 pub fn LayoutTree::cache_clear(self : LayoutTree, node : NodeId) -> Unit {
   match self.nodes[node.key()] {
     Some(n) => n.clear_cache()
-    None => abort(dangling_node_msg(node))
+    None => abort_dangling_node(node)
+  }
+}
+
+///|
+#inline
+fn LayoutTree::cache_clear_final_only(self : LayoutTree, node : NodeId) -> Unit {
+  match self.nodes[node.key()] {
+    Some(n) => n.clear_final_cache()
+    None => abort_dangling_node(node)
   }
 }
 
 ///|
 /// Child id as laid out (holders skipped) — taffy `TraversePartialTree::get_child_id`.
-#inline(never)
+#inline
 pub fn LayoutTree::get_child_id(
   self : LayoutTree,
   parent : NodeId,
@@ -189,18 +246,18 @@ pub fn LayoutTree::get_child_id(
 ) -> NodeId {
   let raw = match self.nodes[parent.key()] {
     Some(n) => n.children[index]
-    None => abort(dangling_node_msg(parent))
+    None => abort_dangling_node(parent)
   }
   self.laid_out(raw)
 }
 
 ///|
 /// `LayoutTree::child_count` layout helper.
-#inline(never)
+#inline
 pub fn LayoutTree::child_count(self : LayoutTree, parent : NodeId) -> Int32 {
   match self.nodes[parent.key()] {
     Some(n) => n.children.length()
-    None => abort(dangling_node_msg(parent))
+    None => abort_dangling_node(parent)
   }
 }
 
@@ -331,27 +388,21 @@ fn container_depends_on_parent(style : LayoutStyle) -> Bool {
 }
 
 ///|
-/// Cache key for `compute_child_layout`: a container whose style has no
-/// parent-relative lengths lays out the same under any parent size, so the
-/// parent size is dropped from its key. A fixed-size box then stays a cache
-/// hit when only its parent resizes (an outside change does not re-lay out
-/// its subtree).
-fn LayoutTree::child_cache_key(
+/// Whether `compute_child_layout` should drop `parent_width`/`parent_height`
+/// from the cache key (a container with no parent-relative lengths lays out the
+/// same under any parent size).
+#inline
+fn LayoutTree::child_cache_drops_parent(
   self : LayoutTree,
   node : NodeId,
   inputs : LayoutInput,
-) -> LayoutInput {
+) -> Bool {
   if inputs.parent_width is None && inputs.parent_height is None {
-    return inputs
+    return false
   }
   match self.nodes[node.key()] {
-    Some(n) =>
-      if n.children.length() > 0 && !container_depends_on_parent(n.style) {
-        { ..inputs, parent_width: None, parent_height: None, }
-      } else {
-        inputs
-      }
-    None => abort(dangling_node_msg(node))
+    Some(n) => n.children.length() > 0 && !container_depends_on_parent(n.style)
+    None => abort_dangling_node(node)
   }
 }
 
@@ -667,8 +718,15 @@ pub fn LayoutTree::compute_child_layout(
   if inputs.run_mode == PerformHiddenLayout {
     return compute_hidden_layout(self, node, measure)
   }
-  let key = self.child_cache_key(node, inputs)
-  match self.cache_get(node, key) {
+  let drops_parent = self.child_cache_drops_parent(node, inputs)
+  let mode = cache_mode_bits(inputs)
+  let kd_key = cache_kd_key(inputs)
+  let parent_key = if drops_parent {
+    cache_parent_key_dropped(inputs)
+  } else {
+    cache_parent_key(inputs)
+  }
+  match self.cache_get_keys(node, inputs.run_mode, mode, kd_key, parent_key) {
     Some(hit) => {
       if inputs.run_mode == PerformLayout {
         self.set_last_if_changed(node, inputs, hit)
@@ -681,10 +739,11 @@ pub fn LayoutTree::compute_child_layout(
     self.compute_count += 1
   }
   let prev_calc = active_calc_resolver.val
-  active_calc_resolver.val = self.calc_resolver
-  defer {
-    active_calc_resolver.val = prev_calc
+  let swap_calc = !physical_equal(prev_calc, self.calc_resolver)
+  if swap_calc {
+    active_calc_resolver.val = self.calc_resolver
   }
+  defer (if swap_calc { active_calc_resolver.val = prev_calc })
   let style = self.style(node)
   let has_children = self.child_count(node) > 0
   let mut eff_inputs = inputs
@@ -749,14 +808,21 @@ pub fn LayoutTree::compute_child_layout(
   }
   // Non-Grid ComputeSize always computes both width and height (plus first_baseline),
   // so storing under `RequestedAxis::Both` lets Horizontal/Vertical/Both probes share slots.
-  let cache_in = if inputs.run_mode == ComputeSize &&
+  let store_parent_key = if inputs.run_mode == ComputeSize &&
     inputs.axis != Both &&
     !(has_children && style.display == Grid) {
-    key.with_axis(Both)
+    cache_parent_key_with_both(parent_key)
   } else {
-    key
+    parent_key
   }
-  self.cache_store(node, cache_in, output)
+  self.cache_store_keys(
+    node,
+    inputs.run_mode,
+    mode,
+    kd_key,
+    store_parent_key,
+    output,
+  )
   if inputs.run_mode == PerformLayout {
     self.set_last(node, Some((inputs, output)))
     // Write a simple unrounded box for leaves / stubs so callers can read frames.
@@ -796,6 +862,35 @@ pub fn LayoutTree::compute_child_layout(
     }
   }
   output
+}
+
+///|
+/// Fast `ComputeSize` child measurement returning a 24B `#valtype MeasureSize`
+/// with zero `LayoutOutput`/`Double?` heap allocation on cache hit.
+fn LayoutTree::measure_child_size(
+  self : LayoutTree,
+  node : NodeId,
+  inputs : LayoutInput,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> MeasureSize {
+  if inputs.run_mode != ComputeSize {
+    return MeasureSize::from_output(
+      self.compute_child_layout(node, inputs, measure),
+    )
+  }
+  let drops_parent = self.child_cache_drops_parent(node, inputs)
+  let mode = cache_mode_bits(inputs)
+  let kd_key = cache_kd_key(inputs)
+  let parent_key = if drops_parent {
+    cache_parent_key_dropped(inputs)
+  } else {
+    cache_parent_key(inputs)
+  }
+  let hit = self.cache_get_measure_keys(node, mode, kd_key, parent_key)
+  if hit.is_hit() {
+    return hit
+  }
+  MeasureSize::from_output(self.compute_child_layout(node, inputs, measure))
 }
 
 ///|

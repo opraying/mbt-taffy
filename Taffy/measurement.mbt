@@ -5,6 +5,7 @@
 ///
 /// `frame` is parent-relative. `page` is the top-left in the root coordinate
 /// space; ancestor accumulation stops at any node with `breaks_page_walk = true`.
+#valtype
 #derive(Eq, Debug)
 pub(all) struct Measurement {
   frame : Rect

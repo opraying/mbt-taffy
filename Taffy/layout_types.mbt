@@ -2,6 +2,7 @@
 
 ///|
 /// Stable index into [`LayoutTree`]’s slab (taffy `NodeId` / host-layout `LayoutId`).
+#valtype
 #derive(Eq, Compare, Hash, Debug)
 pub(all) struct NodeId {
   index : Int32
@@ -9,12 +10,14 @@ pub(all) struct NodeId {
 
 ///|
 /// `NodeId::from_index` layout helper.
+#inline
 pub fn NodeId::from_index(index : Int32) -> NodeId {
   { index, }
 }
 
 ///|
 /// `NodeId::key` layout helper.
+#inline
 pub fn NodeId::key(self : NodeId) -> Int32 {
   self.index
 }
@@ -74,6 +77,7 @@ pub(all) enum AvailableSpace {
 
 ///|
 /// Two-axis available space passed into layout / measure passes.
+#valtype
 #derive(Eq, Debug)
 pub(all) struct SizeSpace {
   width : AvailableSpace
@@ -103,6 +107,7 @@ pub impl Show for AxisStaticEdge with fn output(self, logger) {
 
 ///|
 /// Static-position rectangle and alignment in one physical axis (taffy `AxisStaticPosition`).
+#valtype
 #derive(Eq, Debug)
 pub(all) struct AxisStaticPosition {
   area_start : Double
@@ -601,6 +606,7 @@ fn layout_output_box(
 
 ///|
 /// Resolved border for table collapse paint (width + style + color).
+#valtype
 #derive(Eq, Debug)
 pub(all) struct TableBorderPaint {
   width : Double

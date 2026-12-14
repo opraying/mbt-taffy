@@ -492,6 +492,7 @@ pub fn LayoutStyle::with_intrinsic_size(
 
 ///|
 /// Fill missing axes from aspect-ratio (CSS width/height). Ratio is w/h.
+#inline
 pub fn size_apply_aspect_ratio(
   width : Double?,
   height : Double?,
@@ -548,6 +549,7 @@ fn ar_transfer_h(width : Double?, height : Double?, ratio : Double) -> Double? {
 ///|
 /// Prefer style size; if Auto, use replaced intrinsic; apply aspect-ratio +
 /// `box-sizing: content-box` adjustment; then clamp by min/max.
+#inline
 pub fn style_sized_axes(
   style : LayoutStyle,
   parent_w : Double?,

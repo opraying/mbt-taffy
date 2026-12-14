@@ -135,6 +135,7 @@ fn ListExtraKind::index(self : ListExtraKind) -> Int32 {
 
 ///|
 /// Where the blocks of a list's content start, in natural coordinates.
+#valtype
 #derive(Eq, Debug)
 pub(all) struct ListBlocks {
   header : Double
@@ -174,6 +175,7 @@ pub fn list_replay_pending(
 
 ///|
 /// The view a `viewport="parent"` list is virtualized against.
+#valtype
 #derive(Eq, Debug)
 pub(all) struct ListOuter {
   view : UInt32
@@ -235,6 +237,7 @@ pub(all) struct ListStickyRange {
 
 ///|
 /// Local padding for list content (ops `EdgeInsets` not imported).
+#valtype
 #derive(Eq, Debug)
 pub(all) struct ListEdgeInsets {
   top : Double
@@ -262,6 +265,7 @@ pub fn ListEdgeInsets::px(
 
 ///|
 /// A list's `contentStyle` / `contentClass` padding and gaps.
+#valtype
 #derive(Eq, Debug)
 pub(all) struct ListContentStyle {
   padding : ListEdgeInsets

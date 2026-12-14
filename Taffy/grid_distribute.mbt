@@ -30,6 +30,7 @@ fn grid_flush_planned_growth(
 
 ///|
 /// CSS Grid §11.5.1 core water-filling space distributor (`distribute_space_up_to_limits`).
+#locals(is_affected)
 fn grid_distribute_up_to_limits(
   space_in : Double,
   tracks : Array[GridTrack],
@@ -422,7 +423,7 @@ fn grid_resolve_item_baselines(
         } else {
           bl_raw
         }
-        item.baseline = Some(bl)
+        item.baseline = OptF64::some(bl)
         let mt = grid_item_margin_top(st, inner_w, tree.calc_resolver)
         let mbl = bl + mt
         if mbl > max_bl {
@@ -433,10 +434,7 @@ fn grid_resolve_item_baselines(
     for item in items {
       let st = tree.style(item.node)
       if item.row_start == row_id && item.participates_in_baseline(st) {
-        let bl = match item.baseline {
-          Some(b) => b
-          None => 0.0
-        }
+        let bl = item.baseline.unwrap_or(0.0)
         let mt = grid_item_margin_top(st, inner_w, tree.calc_resolver)
         item.baseline_shim = max_bl - (bl + mt)
       }

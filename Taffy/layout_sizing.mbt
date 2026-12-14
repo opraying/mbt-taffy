@@ -73,6 +73,7 @@ pub fn LayoutOverflow::is_scroll_container(self : LayoutOverflow) -> Bool {
 ///|
 /// Return the `(horizontal_gutter, vertical_gutter)` reserved for classic scrollbars
 /// when `overflow` is `Scroll` (transposed axes: vertical scroll reserves horizontal gutter).
+#inline
 pub fn style_scrollbar_gutter(style : LayoutStyle) -> (Double, Double) {
   let sb = if style.scrollbar_width > 0.0 { style.scrollbar_width } else { 0.0 }
   let gx = if style.overflow_y == Scroll { sb } else { 0.0 }
@@ -138,6 +139,7 @@ pub fn style_box_sizing_adjustment(style : LayoutStyle) -> (Double, Double) {
 
 ///|
 /// Physical scrollable overflow rectangle relative to a container's inner border edge.
+#valtype
 #derive(Eq, Debug)
 pub(all) struct OverflowRect {
   left : Double
@@ -154,6 +156,7 @@ pub fn OverflowRect::zero() -> OverflowRect {
 
 ///|
 /// Union two overflow rectangles.
+#inline
 pub fn OverflowRect::union(
   self : OverflowRect,
   other : OverflowRect,

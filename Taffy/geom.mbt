@@ -12,6 +12,7 @@ pub const DEFAULT_BORDER_COLOR : UInt32 = 0x000000FFU
 
 ///|
 /// 2D point / vector in layout coordinates (`x` right, `y` down).
+#valtype
 #derive(Eq, Debug)
 pub(all) struct Point {
   x : Double
@@ -114,6 +115,7 @@ pub fn Point::max(self : Point, other : Point) -> Point {
 
 ///|
 /// 2D size in layout coordinates (`width`, `height`).
+#valtype
 #derive(Eq, Debug)
 pub(all) struct Size {
   width : Double
@@ -204,12 +206,14 @@ pub fn Rect::top(self : Rect) -> Double {
 
 ///|
 /// Right edge coordinate (`x + w`).
+#inline
 pub fn Rect::right(self : Rect) -> Double {
   self.x + self.w
 }
 
 ///|
 /// Bottom edge coordinate (`y + h`).
+#inline
 pub fn Rect::bottom(self : Rect) -> Double {
   self.y + self.h
 }
@@ -333,12 +337,14 @@ pub fn Edges::symmetric(horizontal~ : Double, vertical~ : Double) -> Edges {
 
 ///|
 /// Sum of left and right edges.
+#inline
 pub fn Edges::horizontal(self : Edges) -> Double {
   self.left + self.right
 }
 
 ///|
 /// Sum of top and bottom edges.
+#inline
 pub fn Edges::vertical(self : Edges) -> Double {
   self.top + self.bottom
 }
@@ -347,6 +353,7 @@ pub fn Edges::vertical(self : Edges) -> Double {
 /// Consumer-neutral semantic flags on a `LayoutNode` replacing framework view kinds.
 /// - `is_scrollport`: marks this node as a vertical sticky scrollport target when no explicit `ScrollPortInfo` is set.
 /// - `breaks_page_walk`: stops `LayoutTree::measure` ancestor page-coordinate accumulation (e.g. modals, portals, overlays).
+#valtype
 #derive(Eq, Debug)
 pub(all) struct NodeFlags {
   is_scrollport : Bool

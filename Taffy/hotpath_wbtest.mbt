@@ -232,3 +232,30 @@ test "hot path: cache-hit relayout keeps last (input, output) without reallocati
     _ => ()
   }
 }
+
+///|
+test "hot path: zero-alloc cache bit-key helpers match record clones" {
+  let avail = SizeSpace::definite(width=200.0, height=100.0)
+  for axis in [Horizontal, Vertical, Both] {
+    for pw in [None, Some(300.0)] {
+      for ph in [None, Some(400.0)] {
+        let input = LayoutInput::compute_size_axis(
+          avail,
+          axis,
+          parent_width=pw,
+          parent_height=ph,
+        )
+        let cloned_drop = { ..input, parent_width: None, parent_height: None, }
+        assert_eq(
+          cache_parent_key_dropped(input),
+          cache_parent_key(cloned_drop),
+        )
+        let cloned_both = input.with_axis(Both)
+        assert_eq(
+          cache_parent_key_with_both(cache_parent_key(input)),
+          cache_parent_key(cloned_both),
+        )
+      }
+    }
+  }
+}

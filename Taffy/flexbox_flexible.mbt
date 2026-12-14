@@ -295,11 +295,15 @@ pub fn flex_apply_base_sizes(
                         ) -
                         item.margin_cross_start -
                         item.margin_cross_end
-                      let clamped_av3 = flex_clamp_size(
-                        Some(if av3 < 0.0 { 0.0 } else { av3 }),
+                      let clamped_av3 = flex_clamp_f64(
+                        if av3 < 0.0 {
+                          0.0
+                        } else {
+                          av3
+                        },
                         tmin_c_b,
                         tmax_c_b,
-                      ).unwrap()
+                      )
                       Definite(clamped_av3)
                     } else {
                       offered_cross
@@ -309,7 +313,7 @@ pub fn flex_apply_base_sizes(
                     } else {
                       { width: avail_cross, height: avail_main, }
                     }
-                    let measured = tree.compute_child_layout(
+                    let measured = tree.measure_child_size(
                       item.node,
                       LayoutInput::compute_size_axis(
                         child_avail,
@@ -334,9 +338,8 @@ pub fn flex_apply_base_sizes(
                       ),
                       measure,
                     )
-                    match measured.first_baseline {
-                      Some(b0) => item.first_baseline = Some(b0)
-                      None => ()
+                    if !measured.baseline.is_nan() {
+                      item.first_baseline = Some(measured.baseline)
                     }
                     let mut m = if constants.is_row {
                       measured.width
@@ -490,11 +493,15 @@ pub fn flex_apply_base_sizes(
               (tr_min_w, tr_max_w)
             }
             Definite(
-              flex_clamp_size(
-                Some(if av2 < 0.0 { 0.0 } else { av2 }),
+              flex_clamp_f64(
+                if av2 < 0.0 {
+                  0.0
+                } else {
+                  av2
+                },
                 tmin_c2,
                 tmax_c2,
-              ).unwrap(),
+              ),
             )
           } else {
             MaxContent
@@ -504,7 +511,7 @@ pub fn flex_apply_base_sizes(
           } else {
             { width: avail_cross, height: MinContent, }
           }
-          let measured = tree.compute_child_layout(
+          let measured = tree.measure_child_size(
             item.node,
             LayoutInput::compute_size_axis(
               child_avail,
@@ -655,13 +662,14 @@ pub fn flex_resolve_flexible_lengths(
 ) -> Unit {
   let end = line.start + line.count
   let n = line.count
-  if n == 0 {
+  if n <= 0 || line.start < 0 || end > items.length() {
     return
   }
   let gap_sum = flex_sum_axis_gaps(gap_main, n)
   let mut hypo_sum = 0.0
   for i = line.start; i < end; i = i + 1 {
-    hypo_sum = hypo_sum + items[i].hypothetical_outer_main
+    // SAFETY: `0 <= line.start <= i < end <= items.length()` guarded above.
+    hypo_sum = hypo_sum + items.unsafe_get(i).hypothetical_outer_main
   }
   let used_factor = gap_sum + hypo_sum
   let container = match inner_main {
@@ -672,7 +680,7 @@ pub fn flex_resolve_flexible_lengths(
   let shrinking = allow_shrink && used_factor > container
   let exactly = !growing && !shrinking
   for i = line.start; i < end; i = i + 1 {
-    let item = items[i]
+    let item = items.unsafe_get(i)
     item.target_main = item.hypothetical_main
     let freeze = exactly ||
       (item.flex_grow == 0.0 && item.flex_shrink == 0.0) ||
@@ -686,7 +694,7 @@ pub fn flex_resolve_flexible_lengths(
   }
   let mut used_space = gap_sum
   for i = line.start; i < end; i = i + 1 {
-    let item = items[i]
+    let item = items.unsafe_get(i)
     let add = if item.frozen {
       item.outer_target_main
     } else {
@@ -698,7 +706,7 @@ pub fn flex_resolve_flexible_lengths(
   while true {
     let mut all_frozen = true
     for i = line.start; i < end; i = i + 1 {
-      if !items[i].frozen {
+      if !items.unsafe_get(i).frozen {
         all_frozen = false
       }
     }
@@ -710,7 +718,7 @@ pub fn flex_resolve_flexible_lengths(
     let mut sum_shrink = 0.0
     let mut sum_scaled_shrink = 0.0
     for i = line.start; i < end; i = i + 1 {
-      let item = items[i]
+      let item = items.unsafe_get(i)
       if item.frozen {
         used_space = used_space + item.outer_target_main
       } else {
@@ -736,7 +744,7 @@ pub fn flex_resolve_flexible_lengths(
     if free != 0.0 {
       if growing && sum_grow > 0.0 {
         for i = line.start; i < end; i = i + 1 {
-          let item = items[i]
+          let item = items.unsafe_get(i)
           if !item.frozen {
             item.target_main = item.flex_basis +
               free * (item.flex_grow / sum_grow)
@@ -744,7 +752,7 @@ pub fn flex_resolve_flexible_lengths(
         }
       } else if shrinking && sum_scaled_shrink > 0.0 {
         for i = line.start; i < end; i = i + 1 {
-          let item = items[i]
+          let item = items.unsafe_get(i)
           if !item.frozen {
             let scaled = item.inner_flex_basis * item.flex_shrink
             item.target_main = item.flex_basis +
@@ -755,7 +763,7 @@ pub fn flex_resolve_flexible_lengths(
     }
     let mut total_violation = 0.0
     for i = line.start; i < end; i = i + 1 {
-      let item = items[i]
+      let item = items.unsafe_get(i)
       if item.frozen {
         continue
       }
@@ -778,7 +786,7 @@ pub fn flex_resolve_flexible_lengths(
       total_violation = total_violation + item.violation
     }
     for i = line.start; i < end; i = i + 1 {
-      let item = items[i]
+      let item = items.unsafe_get(i)
       if item.frozen {
         continue
       }
@@ -912,7 +920,7 @@ pub fn flex_determine_hypothetical_cross(
           } else {
             item.target_main * ratio
           }
-          let cross0 = flex_clamp_size(Some(derived), min_cross_t, max_cross_t).unwrap()
+          let cross0 = flex_clamp_f64(derived, min_cross_t, max_cross_t)
           let cross = if cross0 < pb_cross { pb_cross } else { cross0 }
           item.hypothetical_cross = cross
           item.target_cross = cross
@@ -935,7 +943,7 @@ pub fn flex_determine_hypothetical_cross(
       )
       match kw_cross {
         Some(Exact(v)) => {
-          let cross0 = flex_clamp_size(Some(v), min_cross, max_cross).unwrap()
+          let cross0 = flex_clamp_f64(v, min_cross, max_cross)
           let cross = if cross0 < pb_cross { pb_cross } else { cross0 }
           item.hypothetical_cross = cross
           item.target_cross = cross
@@ -1001,7 +1009,7 @@ pub fn flex_determine_hypothetical_cross(
       } else {
         { width: avail_cross, height: Definite(item.target_main), }
       }
-      let measured = tree.compute_child_layout(
+      let measured = tree.measure_child_size(
         item.node,
         LayoutInput::compute_size_axis(
           available,
@@ -1028,15 +1036,15 @@ pub fn flex_determine_hypothetical_cross(
         ),
         measure,
       )
-      if measured.first_baseline is Some(_) {
-        item.first_baseline = measured.first_baseline
+      if !measured.baseline.is_nan() {
+        item.first_baseline = Some(measured.baseline)
       }
       let raw = if constants.is_row { measured.height } else { measured.width }
       // No cap at the container cross size: fixed/content-derived cross
       // sizes overflow (upstream `determine_hypothetical_cross_size` only
       // clamps by the item's transferred min/max cross sizes).
       let capped = raw
-      let cross0 = flex_clamp_size(Some(capped), min_cross_t, max_cross_t).unwrap()
+      let cross0 = flex_clamp_f64(capped, min_cross_t, max_cross_t)
       let cross = if cross0 < pb_cross { pb_cross } else { cross0 }
       item.hypothetical_cross = cross
       item.target_cross = cross
@@ -1095,13 +1103,14 @@ fn flex_calculate_children_base_lines_for_mode(
       // ComputeSize gives identical output without overwriting `unrounded_layout`; for
       // containers when the parent is probing (`!parent_is_perform_layout`), snapshot
       // and restore subtree layout state so baseline items aren't left at `(0, 0)`.
+      let st_i = tree.style(item.node)
       let measure_input = {
         ..LayoutInput::compute_size_axis(
           available,
           Both,
           known_width=Some(item.target_main),
           known_height=if item.target_cross > 0.0 &&
-            flex_item_height_is_definite(item, tree.style(item.node), constants) {
+            flex_item_height_is_definite(item, st_i, constants) {
             Some(item.target_cross)
           } else {
             None
@@ -1130,7 +1139,7 @@ fn flex_calculate_children_base_lines_for_mode(
           let (nid, prev_box, prev_last) = entry
           tree.set_unrounded_layout(nid, prev_box)
           tree.set_last(nid, prev_last)
-          tree.cache_clear(nid)
+          tree.cache_clear_final_only(nid)
         }
       }
       match measured.first_baseline {
@@ -1143,7 +1152,7 @@ fn flex_calculate_children_base_lines_for_mode(
         Some(b) => b
         None => measured.height
       }
-      let base = if tree.style(item.node).overflow_y.is_scroll_container() {
+      let base = if st_i.overflow_y.is_scroll_container() {
         let clamped = if raw_base > measured.height {
           measured.height
         } else {

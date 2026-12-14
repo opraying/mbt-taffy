@@ -49,38 +49,27 @@ fn grid_abs_resolve_axis(
 }
 
 ///|
-/// Vec indices of the `Track` entries in an interleaved track array.
-fn grid_track_entries(tracks : Array[GridTrack]) -> Array[Int32] {
-  let entries : Array[Int32] = []
-  for i in 0..<tracks.length() {
-    if tracks[i].kind is Track {
-      entries.push(i)
-    }
-  }
-  entries
-}
-
-///|
-/// Collapsed run `[start, end)` (track numbers) containing `tno`, if that
-/// track is collapsed (upstream `absolute_track_edge` gutter-overlap rule).
-fn grid_collapsed_run(
+/// Collapsed run `[start_vec, end_vec)` (odd vector indices, step 2) containing
+/// `vec_idx`, if that track is collapsed (upstream `absolute_track_edge`
+/// gutter-overlap rule). Relies on interleaved `[Gutter, Track, ..., Gutter]`
+/// invariant where track `k` sits at `2 * k + 1`.
+fn grid_collapsed_vec_run(
   tracks : Array[GridTrack],
-  tno : Int32,
+  vec_idx : Int32,
 ) -> (Int32, Int32)? {
-  let entries = grid_track_entries(tracks)
-  if tno < 0 || tno >= entries.length() {
+  if vec_idx < 1 ||
+    vec_idx >= tracks.length() ||
+    vec_idx % 2 != 1 ||
+    !tracks[vec_idx].is_collapsed {
     return None
   }
-  if !tracks[entries[tno]].is_collapsed {
-    return None
+  let mut rs = vec_idx
+  while rs >= 3 && tracks[rs - 2].is_collapsed {
+    rs = rs - 2
   }
-  let mut rs = tno
-  while rs > 0 && tracks[entries[rs - 1]].is_collapsed {
-    rs = rs - 1
-  }
-  let mut re = tno + 1
-  while re < entries.length() && tracks[entries[re]].is_collapsed {
-    re = re + 1
+  let mut re = vec_idx + 2
+  while re < tracks.length() && tracks[re].is_collapsed {
+    re = re + 2
   }
   Some((rs, re))
 }
@@ -92,23 +81,14 @@ fn grid_collapsed_run(
 /// first non-collapsed track after the run (collapsed gutters overlap,
 /// so the shared gutter is excluded).
 fn grid_line_as_start_edge(tracks : Array[GridTrack], index : Int32) -> Double {
-  if index + 1 < tracks.length() && tracks[index + 1].kind is Track {
-    let entries = grid_track_entries(tracks)
-    let mut tno = -1
-    for k in 0..<entries.length() {
-      if entries[k] == index + 1 {
-        tno = k
-        break
-      }
-    }
-    if tno >= 0 {
-      match grid_collapsed_run(tracks, tno) {
-        Some((_, re)) =>
-          if re < entries.length() {
-            return tracks[entries[re]].offset
-          }
-        None => ()
-      }
+  let vec_idx = index + 1
+  if vec_idx < tracks.length() && tracks[vec_idx].kind is Track {
+    match grid_collapsed_vec_run(tracks, vec_idx) {
+      Some((_, re_vec)) =>
+        if re_vec < tracks.length() {
+          return tracks[re_vec].offset
+        }
+      None => ()
     }
   }
   if index + 1 < tracks.length() {
@@ -123,23 +103,13 @@ fn grid_line_as_start_edge(tracks : Array[GridTrack], index : Int32) -> Double {
 /// `line_as_end_edge`): the end of the track that precedes the line.
 fn grid_line_as_end_edge(tracks : Array[GridTrack], index : Int32) -> Double {
   if index > 0 && index - 1 < tracks.length() && tracks[index - 1].kind is Track {
-    let entries = grid_track_entries(tracks)
-    let mut tno = -1
-    for k in 0..<entries.length() {
-      if entries[k] == index - 1 {
-        tno = k
-        break
-      }
-    }
-    if tno >= 0 {
-      match grid_collapsed_run(tracks, tno) {
-        Some((rs, _)) =>
-          if rs > 0 {
-            let e = entries[rs - 1]
-            return tracks[e].offset + tracks[e].base_size
-          }
-        None => ()
-      }
+    match grid_collapsed_vec_run(tracks, index - 1) {
+      Some((rs_vec, _)) =>
+        if rs_vec >= 3 {
+          let e = rs_vec - 2
+          return tracks[e].offset + tracks[e].base_size
+        }
+      None => ()
     }
   }
   if index == 0 {
@@ -160,23 +130,14 @@ fn grid_rtl_line_as_start_edge(
   tracks : Array[GridTrack],
   index : Int32,
 ) -> Double {
-  if index + 1 < tracks.length() && tracks[index + 1].kind is Track {
-    let entries = grid_track_entries(tracks)
-    let mut tno = -1
-    for k in 0..<entries.length() {
-      if entries[k] == index + 1 {
-        tno = k
-        break
-      }
-    }
-    if tno >= 0 {
-      match grid_collapsed_run(tracks, tno) {
-        Some((_, re)) =>
-          if re < entries.length() && entries[re] > 0 {
-            return tracks[entries[re] - 1].offset
-          }
-        None => ()
-      }
+  let vec_idx = index + 1
+  if vec_idx < tracks.length() && tracks[vec_idx].kind is Track {
+    match grid_collapsed_vec_run(tracks, vec_idx) {
+      Some((_, re_vec)) =>
+        if re_vec < tracks.length() && re_vec > 0 {
+          return tracks[re_vec - 1].offset
+        }
+      None => ()
     }
   }
   if tracks.length() > index + 1 {
@@ -196,19 +157,9 @@ fn grid_rtl_line_as_end_edge(
   index : Int32,
 ) -> Double {
   if index > 0 && index - 1 < tracks.length() && tracks[index - 1].kind is Track {
-    let entries = grid_track_entries(tracks)
-    let mut tno = -1
-    for k in 0..<entries.length() {
-      if entries[k] == index - 1 {
-        tno = k
-        break
-      }
-    }
-    if tno >= 0 {
-      match grid_collapsed_run(tracks, tno) {
-        Some((rs, _)) => if rs > 0 { return tracks[entries[rs - 1]].offset }
-        None => ()
-      }
+    match grid_collapsed_vec_run(tracks, index - 1) {
+      Some((rs_vec, _)) => if rs_vec >= 3 { return tracks[rs_vec - 2].offset }
+      None => ()
     }
   }
   if index == 0 {
@@ -312,10 +263,11 @@ pub fn compute_grid_layout_with_measure(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
   let prev_calc = active_calc_resolver.val
-  active_calc_resolver.val = tree.calc_resolver
-  defer {
-    active_calc_resolver.val = prev_calc
+  let swap_calc = !physical_equal(prev_calc, tree.calc_resolver)
+  if swap_calc {
+    active_calc_resolver.val = tree.calc_resolver
   }
+  defer (if swap_calc { active_calc_resolver.val = prev_calc })
   let style = tree.style(node)
   let is_rtl = style.writing_direction.is_rtl()
   let parent_w = match inputs.parent_width {
@@ -430,7 +382,7 @@ pub fn compute_grid_layout_with_measure(
     None =>
       match inputs.available.width {
         Definite(v) => {
-          let c = flex_clamp_size(Some(v), min_w, max_w).unwrap()
+          let c = flex_clamp_f64(v, min_w, max_w)
           let f = if c < pb_w { pb_w } else { c }
           Definite(if f > cbi_w { f - cbi_w } else { 0.0 })
         }
@@ -442,7 +394,7 @@ pub fn compute_grid_layout_with_measure(
     None =>
       match inputs.available.height {
         Definite(v) => {
-          let c = flex_clamp_size(Some(v), min_h, max_h).unwrap()
+          let c = flex_clamp_f64(v, min_h, max_h)
           let f = if c < pb_h { pb_h } else { c }
           Definite(if f > cbi_h { f - cbi_h } else { 0.0 })
         }
@@ -546,14 +498,14 @@ pub fn compute_grid_layout_with_measure(
         Some(j) => j
         None => style.justify_items
       },
-      baseline: None,
+      baseline: OptF64::none(),
       baseline_shim: 0.0,
-      min_content_w: None,
-      min_content_h: None,
-      max_content_w: None,
-      max_content_h: None,
-      minimum_w: None,
-      minimum_h: None,
+      min_content_w: OptF64::none(),
+      min_content_h: OptF64::none(),
+      max_content_w: OptF64::none(),
+      max_content_h: OptF64::none(),
+      minimum_w: OptF64::none(),
+      minimum_h: OptF64::none(),
       y_position: 0.0,
       oof_candidates: empty_oof_candidates,
     })
@@ -567,12 +519,12 @@ pub fn compute_grid_layout_with_measure(
     style.grid_auto_flow,
   )
   for i in 0..<items.length() {
-    let (cs, ce, rs, re) = placed_rects[i]
+    let r = placed_rects[i]
     let it = items[i]
-    it.col_start = cs
-    it.col_end = ce
-    it.row_start = rs
-    it.row_end = re
+    it.col_start = r.col_s
+    it.col_end = r.col_e
+    it.row_start = r.row_s
+    it.row_end = r.row_e
   }
   // 5. Initialize Tracks (explicit + implicit + auto-fit collapse).
   let columns = grid_initialize_tracks(
@@ -622,7 +574,7 @@ pub fn compute_grid_layout_with_measure(
     inner_w = Some(col_sum)
   }
   if inputs.run_mode == ComputeSize && inputs.axis == Horizontal {
-    let w = flex_clamp_size(Some(col_sum + cbi_w), min_w, max_w).unwrap()
+    let w = flex_clamp_f64(col_sum + cbi_w, min_w, max_w)
     return LayoutOutput::new(width=if w < pb_w { pb_w } else { w }, height=0.0)
   }
   grid_track_sizing_algorithm(
@@ -636,7 +588,7 @@ pub fn compute_grid_layout_with_measure(
   let mut width = match outer_w {
     Some(v) => v
     None => {
-      let c = flex_clamp_size(Some(col_sum + cbi_w), min_w, max_w).unwrap()
+      let c = flex_clamp_f64(col_sum + cbi_w, min_w, max_w)
       if c < pb_w {
         pb_w
       } else {
@@ -647,7 +599,7 @@ pub fn compute_grid_layout_with_measure(
   let mut height = match outer_h {
     Some(v) => v
     None => {
-      let c = flex_clamp_size(Some(row_sum + cbi_h), min_h, max_h).unwrap()
+      let c = flex_clamp_f64(row_sum + cbi_h, min_h, max_h)
       if c < pb_h {
         pb_h
       } else {
@@ -791,33 +743,32 @@ pub fn compute_grid_layout_with_measure(
         continue
       }
       let old_w = it.min_content_w
-      it.min_content_w = None
+      it.min_content_w = OptF64::none()
       let new_w = grid_item_min_content_contrib(
         tree, it, true, rows, inner_w, inner_h, true, measure,
       )
       // Only a previously-cached contribution that actually changed counts:
       // definite-size items never populate the min-content cache in pass 1.
-      match old_w {
-        Some(o) => if new_w != o { intrinsic_col_changed = true }
-        None => ()
+      if old_w.is_some() && new_w != old_w.get() {
+        intrinsic_col_changed = true
       }
-      it.max_content_w = None
-      it.minimum_w = None
+      it.max_content_w = OptF64::none()
+      it.minimum_w = OptF64::none()
     }
     rerun_col = intrinsic_col_changed
   } else {
     for it in items {
-      it.min_content_w = None
-      it.max_content_w = None
-      it.minimum_w = None
+      it.min_content_w = OptF64::none()
+      it.max_content_w = OptF64::none()
+      it.minimum_w = OptF64::none()
     }
   }
   let mut rerun_row = outer_h is None && (has_pct_row || flex_row_rerun)
   if rerun_row {
     for it in items {
-      it.min_content_h = None
-      it.max_content_h = None
-      it.minimum_h = None
+      it.min_content_h = OptF64::none()
+      it.max_content_h = OptF64::none()
+      it.minimum_h = OptF64::none()
     }
   }
   if rerun_col {
@@ -833,16 +784,15 @@ pub fn compute_grid_layout_with_measure(
         continue
       }
       let old_h = it.min_content_h
-      it.min_content_h = None
+      it.min_content_h = OptF64::none()
       let new_h = grid_item_min_content_contrib(
         tree, it, false, columns, inner_w, inner_h, true, measure,
       )
-      match old_h {
-        Some(o) => if new_h != o { intrinsic_row_changed = true }
-        None => ()
+      if old_h.is_some() && new_h != old_h.get() {
+        intrinsic_row_changed = true
       }
-      it.max_content_h = None
-      it.minimum_h = None
+      it.max_content_h = OptF64::none()
+      it.minimum_h = OptF64::none()
     }
     rerun_row = intrinsic_row_changed
   }
@@ -860,7 +810,7 @@ pub fn compute_grid_layout_with_measure(
     width = match outer_w {
       Some(v) => v
       None => {
-        let c = flex_clamp_size(Some(final_col_sum + cbi_w), min_w, max_w).unwrap()
+        let c = flex_clamp_f64(final_col_sum + cbi_w, min_w, max_w)
         if c < pb_w {
           pb_w
         } else {
@@ -877,7 +827,7 @@ pub fn compute_grid_layout_with_measure(
     height = match outer_h {
       Some(v) => v
       None => {
-        let c = flex_clamp_size(Some(final_row_sum + cbi_h), min_h, max_h).unwrap()
+        let c = flex_clamp_f64(final_row_sum + cbi_h, min_h, max_h)
         if c < pb_h {
           pb_h
         } else {
@@ -886,14 +836,6 @@ pub fn compute_grid_layout_with_measure(
       }
     }
   }
-  ignore(content_w)
-  ignore(content_h)
-  content_w = if width > cbi_w { width - cbi_w } else { 0.0 }
-  content_h = if height > cbi_h { height - cbi_h } else { 0.0 }
-  inner_w = Some(content_w)
-  inner_h = Some(content_h)
-  ignore(content_w)
-  ignore(content_h)
   content_w = if width > cbi_w { width - cbi_w } else { 0.0 }
   content_h = if height > cbi_h { height - cbi_h } else { 0.0 }
   // 7. Align tracks inside container content box. The inline scrollbar
@@ -1204,24 +1146,18 @@ pub fn compute_grid_layout_with_measure(
     for it in items {
       if it.row_start == min_row &&
         it.participates_in_baseline(tree.style(it.node)) {
-        match it.baseline {
-          Some(b) => {
-            grid_baseline = Some(it.y_position + b)
-            break
-          }
-          None => ()
+        if it.baseline.is_some() {
+          grid_baseline = Some(it.y_position + it.baseline.get())
+          break
         }
       }
     }
     if grid_baseline is None {
       for it in items {
         if it.row_start == min_row {
-          match it.baseline {
-            Some(b) => {
-              grid_baseline = Some(it.y_position + b)
-              break
-            }
-            None => ()
+          if it.baseline.is_some() {
+            grid_baseline = Some(it.y_position + it.baseline.get())
+            break
           }
         }
       }

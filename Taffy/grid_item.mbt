@@ -1,6 +1,43 @@
 /// - **Overlay**: c-procedural — CSS Grid item state (`GridItemState`), track-index resolution, and intrinsic size contribution measurement.
 
 ///|
+priv struct OptF64(Double)
+
+///|
+#inline
+fn OptF64::none() -> OptF64 {
+  OptF64(0.0 / 0.0)
+}
+
+///|
+#inline
+fn OptF64::some(v : Double) -> OptF64 {
+  OptF64(v)
+}
+
+///|
+#inline
+fn OptF64::is_some(self : OptF64) -> Bool {
+  !self.0.is_nan()
+}
+
+///|
+#inline
+fn OptF64::get(self : OptF64) -> Double {
+  self.0
+}
+
+///|
+#inline
+fn OptF64::unwrap_or(self : OptF64, default : Double) -> Double {
+  if self.0.is_nan() {
+    default
+  } else {
+    self.0
+  }
+}
+
+///|
 /// Per-item state for one CSS Grid layout pass (mirroring Taffy 0.16.0 `GridItem`).
 priv struct GridItemState {
   node : NodeId
@@ -19,14 +56,14 @@ priv struct GridItemState {
   mut crosses_intrinsic_row : Bool
   align_self : AlignItems
   justify_self : AlignItems
-  mut baseline : Double?
+  mut baseline : OptF64
   mut baseline_shim : Double
-  mut min_content_w : Double?
-  mut min_content_h : Double?
-  mut max_content_w : Double?
-  mut max_content_h : Double?
-  mut minimum_w : Double?
-  mut minimum_h : Double?
+  mut min_content_w : OptF64
+  mut min_content_h : OptF64
+  mut max_content_w : OptF64
+  mut max_content_h : OptF64
+  mut minimum_w : OptF64
+  mut minimum_h : OptF64
   mut y_position : Double
   mut oof_candidates : Array[OofCandidate]
 }
@@ -130,6 +167,7 @@ fn grid_resolve_item_indexes(
 
 ///|
 /// Estimate an item's grid area size `(width?, height?)` from the other axis's tracks.
+#inline
 fn grid_item_area_estimate(
   item : GridItemState,
   is_inline : Bool,
@@ -280,7 +318,7 @@ fn grid_item_measure_contribution(
           Some(aw) => {
             let rem = aw - other_margin_sum
             let raw = if rem > 0.0 { rem } else { 0.0 }
-            let clamped = flex_clamp_size(Some(raw), min_w, max_w).unwrap()
+            let clamped = flex_clamp_f64(raw, min_w, max_w)
             Some(if clamped < pb_w { pb_w } else { clamped })
           }
           None => None
@@ -327,7 +365,7 @@ fn grid_item_measure_contribution(
       } else {
         Vertical
       }
-      let out = tree.compute_child_layout(
+      let out = tree.measure_child_size(
         item.node,
         LayoutInput::compute_size_axis(
           space,
@@ -341,7 +379,7 @@ fn grid_item_measure_contribution(
         measure,
       )
       let raw = if is_inline { out.width } else { out.height }
-      let clamped = flex_clamp_size(Some(raw), min_axis, max_axis).unwrap()
+      let clamped = flex_clamp_f64(raw, min_axis, max_axis)
       if clamped < pb_axis {
         pb_axis
       } else {
@@ -371,28 +409,26 @@ fn grid_item_min_content_contrib(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double {
   let cached = if is_inline { item.min_content_w } else { item.min_content_h }
-  match cached {
-    Some(v) => v
-    None => {
-      let v = grid_item_measure_contribution(
-        tree,
-        item,
-        is_inline,
-        MinContent,
-        other_tracks,
-        inner_w,
-        inner_h,
-        use_base_size,
-        measure,
-      )
-      if is_inline {
-        item.min_content_w = Some(v)
-      } else {
-        item.min_content_h = Some(v)
-      }
-      v
-    }
+  if cached.is_some() {
+    return cached.get()
   }
+  let v = grid_item_measure_contribution(
+    tree,
+    item,
+    is_inline,
+    MinContent,
+    other_tracks,
+    inner_w,
+    inner_h,
+    use_base_size,
+    measure,
+  )
+  if is_inline {
+    item.min_content_w = OptF64::some(v)
+  } else {
+    item.min_content_h = OptF64::some(v)
+  }
+  v
 }
 
 ///|
@@ -407,28 +443,26 @@ fn grid_item_max_content_contrib(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double {
   let cached = if is_inline { item.max_content_w } else { item.max_content_h }
-  match cached {
-    Some(v) => v
-    None => {
-      let v = grid_item_measure_contribution(
-        tree,
-        item,
-        is_inline,
-        MaxContent,
-        other_tracks,
-        inner_w,
-        inner_h,
-        use_base_size,
-        measure,
-      )
-      if is_inline {
-        item.max_content_w = Some(v)
-      } else {
-        item.max_content_h = Some(v)
-      }
-      v
-    }
+  if cached.is_some() {
+    return cached.get()
   }
+  let v = grid_item_measure_contribution(
+    tree,
+    item,
+    is_inline,
+    MaxContent,
+    other_tracks,
+    inner_w,
+    inner_h,
+    use_base_size,
+    measure,
+  )
+  if is_inline {
+    item.max_content_w = OptF64::some(v)
+  } else {
+    item.max_content_h = OptF64::some(v)
+  }
+  v
 }
 
 ///|
@@ -476,9 +510,8 @@ fn grid_item_minimum_contrib(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double {
   let cached = if is_inline { item.minimum_w } else { item.minimum_h }
-  match cached {
-    Some(v) => return v
-    None => ()
+  if cached.is_some() {
+    return cached.get()
   }
   let style = tree.style(item.node)
   let (area_w, area_h) = grid_item_area_estimate(
@@ -582,7 +615,7 @@ fn grid_item_minimum_contrib(
       Some(v) => v
       None => 0.0
     }
-    let clamped = flex_clamp_size(Some(base), resolved_min, resolved_max).unwrap()
+    let clamped = flex_clamp_f64(base, resolved_min, resolved_max)
     (if clamped < pb_axis { pb_axis } else { clamped }) + margin_sum
   } else if is_sizing_kw {
     grid_item_min_content_contrib(
@@ -643,9 +676,9 @@ fn grid_item_minimum_contrib(
     }
   }
   if is_inline {
-    item.minimum_w = Some(contrib)
+    item.minimum_w = OptF64::some(contrib)
   } else {
-    item.minimum_h = Some(contrib)
+    item.minimum_h = OptF64::some(contrib)
   }
   contrib
 }

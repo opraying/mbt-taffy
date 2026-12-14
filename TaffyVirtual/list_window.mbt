@@ -104,7 +104,7 @@ pub fn ListState::items_in(
   if self.count == 0U {
     return None
   }
-  let body = self.blocks().body
+  let body = self.body_offset()
   if end < body || start > body + self.items_len() {
     return None
   }
@@ -311,7 +311,7 @@ pub fn ListState::update_window(self : ListState) -> ListWindowUpdate {
       Some(b) => b == i
       None => false
     }
-    let is_kept = kept.contains(i)
+    let is_kept = !kept.is_empty() && kept.binary_search(i) is Ok(_)
     in_range || is_sticky || is_before || is_kept
   }
   let nslots = self.slots.length()
@@ -374,7 +374,7 @@ pub fn ListState::update_window(self : ListState) -> ListWindowUpdate {
         let urgent = !self.paced ||
           is_sticky ||
           is_before ||
-          kept.contains(i) ||
+          (!kept.is_empty() && kept.binary_search(i) is Ok(_)) ||
           self.item_overlaps(i, start, end)
         if urgent {
           self.slots[slot].requested = Some(i)

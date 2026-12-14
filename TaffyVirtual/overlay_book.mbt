@@ -106,13 +106,7 @@ pub fn OverlayBook::made(self : OverlayBook, key : Int32) -> Unit {
 ///|
 /// `OverlayBook::released` layout helper.
 pub fn OverlayBook::released(self : OverlayBook, key : Int32) -> Unit {
-  let next : Array[Int32] = []
-  for k in self.keys {
-    if k != key {
-      next.push(k)
-    }
-  }
-  self.keys = next
+  self.keys.retain(fn(k) { k != key })
 }
 
 ///|

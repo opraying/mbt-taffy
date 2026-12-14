@@ -6,6 +6,7 @@ pub const GRID_MAX_TRACKS : Int32 = 10000
 
 ///|
 /// Clamp an OriginZero grid line coordinate into `[-GRID_MAX_TRACKS, GRID_MAX_TRACKS]`.
+#inline
 pub fn grid_clamp_oz_line(
   v : Int32,
 ) -> Int32 where {
@@ -41,6 +42,7 @@ pub fn grid_clamp_oz_line_laws_check(
 
 ///|
 /// Normalize a CSS Grid span count so it is always strictly positive (`>= 1`).
+#inline
 pub fn grid_normalize_span(
   count : Int32,
 ) -> Int32 where {
@@ -58,6 +60,7 @@ pub fn grid_normalize_span(
 ///|
 /// Resolve a non-zero 1-based CSS Grid explicit line index (`idx > 0` from start,
 /// `idx < 0` from end of `explicit_tracks`) into a clamped OriginZero line in `[-10000, 10000]`.
+#inline
 pub fn grid_resolve_explicit_index(
   idx : Int32,
   explicit_tracks : Int32,
@@ -74,6 +77,7 @@ pub fn grid_resolve_explicit_index(
 ///|
 /// Resolve two definite OriginZero lines `(s, e)` into a strictly non-empty `[first, last)` interval
 /// (`first < last`, swapping inverted lines and expanding equal lines to span 1).
+#inline
 pub fn grid_resolve_line_pair(
   s : Int32,
   e : Int32,
@@ -94,6 +98,7 @@ pub fn grid_resolve_line_pair(
 
 ///|
 /// Resolve a definite start line plus span `(s, sp)` into `[s, s + max(sp, 1))`.
+#inline
 pub fn grid_resolve_line_span_forward(
   s : Int32,
   sp : Int32,
@@ -108,6 +113,7 @@ pub fn grid_resolve_line_span_forward(
 
 ///|
 /// Resolve a span plus definite end line `(sp, e)` into `[e - max(sp, 1), e)`.
+#inline
 pub fn grid_resolve_line_span_backward(
   sp : Int32,
   e : Int32,
@@ -123,6 +129,7 @@ pub fn grid_resolve_line_span_backward(
 ///|
 /// Verified CSS Out-of-Flow containing-block claim acceptance check.
 /// `pos_code`: `0=Static`, `1=Relative`, `2=Sticky`, `3=Absolute`, `4=Fixed`.
+#inline
 pub fn oof_cb_claims_accepts(
   claims_absolute : Bool,
   claims_fixed : Bool,

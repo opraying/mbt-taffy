@@ -48,10 +48,14 @@ pub fn Fenwick::length(self : Fenwick) -> Int32 {
 ///|
 /// Sum of elements in `[0, i)` (0-based exclusive end).
 pub fn Fenwick::prefix(self : Fenwick, i : Int32) -> Double {
+  if self.len <= 0 || self.tree.length() <= self.len {
+    return 0.0
+  }
   let mut idx = @TaffyKernel.fenwick_clamp_index(i, self.len)
   let mut sum = 0.0
   while idx > 0 {
-    sum = sum + self.tree[idx]
+    // SAFETY: `fenwick_clamp_index` ensures `0 <= idx <= self.len < self.tree.length()`.
+    sum = sum + self.tree.unsafe_get(idx)
     idx = idx - (idx & -idx)
   }
   sum
@@ -66,13 +70,14 @@ pub fn Fenwick::total(self : Fenwick) -> Double {
 ///|
 /// Add `delta` to element at 0-based index `i` in O(log N).
 pub fn Fenwick::add(self : Fenwick, i : Int32, delta : Double) -> Unit {
-  if i < 0 || i >= self.len {
+  let n = self.len
+  if i < 0 || i >= n || self.tree.length() <= n {
     return
   }
-  let n = self.len
   let mut j = i + 1
   while j <= n {
-    self.tree[j] = self.tree[j] + delta
+    // SAFETY: `1 <= j <= n < self.tree.length()`.
+    self.tree.unsafe_set(j, self.tree.unsafe_get(j) + delta)
     j = j + (j & -j)
   }
 }
@@ -82,7 +87,7 @@ pub fn Fenwick::add(self : Fenwick, i : Int32, delta : Double) -> Unit {
 /// Returns `len` when `value` is at or past the total.
 pub fn Fenwick::find(self : Fenwick, value : Double) -> Int32 {
   let n = self.len
-  if n == 0 {
+  if n <= 0 || self.tree.length() <= n {
     return 0
   }
   let mut idx = 0
@@ -94,8 +99,9 @@ pub fn Fenwick::find(self : Fenwick, value : Double) -> Int32 {
   let mut remain = value
   while bit > 0 {
     let next = idx + bit
-    if next <= n && self.tree[next] <= remain {
-      remain = remain - self.tree[next]
+    // SAFETY: `next <= n < self.tree.length()`.
+    if next <= n && self.tree.unsafe_get(next) <= remain {
+      remain = remain - self.tree.unsafe_get(next)
       idx = next
     }
     bit = bit >> 1

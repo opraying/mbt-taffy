@@ -157,13 +157,7 @@ pub fn StickyBook::set_sticky(
   if sticky && !was {
     self.nodes.push(key)
   } else if was && !sticky {
-    let next : Array[Int32] = []
-    for k in self.nodes {
-      if k != key {
-        next.push(k)
-      }
-    }
-    self.nodes = next
+    self.nodes.retain(fn(k) { k != key })
   }
   self.changed = true
 }

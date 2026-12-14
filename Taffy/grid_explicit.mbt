@@ -172,6 +172,7 @@ fn grid_compute_explicit_size(
 ///|
 /// Initialize interleaved `[Gutter, Track, Gutter, ..., Gutter]` array for one grid axis,
 /// handling negative/positive implicit track cycling (`grid_auto_*`) and `auto-fit` collapse.
+#locals(track_has_items)
 fn grid_initialize_tracks(
   counts : GridTrackCounts,
   template : Array[GridTrackSize],

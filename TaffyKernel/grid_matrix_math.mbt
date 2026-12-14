@@ -3,6 +3,7 @@
 ///|
 /// Total track count `negative_implicit + explicit + positive_implicit`
 /// for one grid axis (`GridTrackCounts::len`).
+#inline
 pub fn grid_track_total(
   negative_implicit : Int32,
   explicit : Int32,
@@ -20,6 +21,7 @@ pub fn grid_track_total(
 ///|
 /// Map an OriginZero line/track coordinate to its matrix index
 /// (`oz + negative_implicit`, `CellOccupancyMatrix` indexing).
+#inline
 pub fn grid_oz_to_matrix_index(
   oz : Int32,
   negative_implicit : Int32,
@@ -86,6 +88,7 @@ pub fn grid_expand_negative_preserves_check(
 /// Flat matrix index `row * cols + col` (`CellOccupancyMatrix` cell keying);
 /// decode by division/modulo recovers `(row, col)` exactly (bijection onto
 /// `[0, rows * cols)` for `row < rows`).
+#inline
 pub fn matrix_flat_index(
   row : Int32,
   col : Int32,
@@ -132,6 +135,7 @@ pub fn matrix_flat_index_row_order_check(
 /// Clamp an OriginZero `[s, e)` span into `[-10000, 10000]` preserving the
 /// span (capped at `20000`), shifting back from the violated edge
 /// (`grid_clamp_oz_span` in `Taffy/grid_place.mbt`).
+#inline
 pub fn grid_clamp_oz_span_range(
   s : Int32,
   e : Int32,
@@ -163,6 +167,7 @@ pub fn grid_clamp_oz_span_range(
 /// Injective table occupancy slot key `row * 2^32 + col` as `Int64`
 /// (`table_occ_key` in `Taffy/table_plan.mbt`); unlike a 4096-stride
 /// `Int32` key it cannot alias across rows for any `Int32` coordinates.
+#inline
 pub fn table_slot_key(
   ri : Int64,
   ci : Int64,
@@ -212,6 +217,7 @@ pub fn table_slot_key_injective_check(
 ///|
 /// Integer core of sticky travel (`sticky_compute_range`): travel is the
 /// remaining `bound - at - size`, floored at `0`.
+#inline
 pub fn sticky_travel_int(
   at_pos : Int32,
   bound : Int32,
@@ -236,6 +242,7 @@ pub fn sticky_travel_int(
 /// min/max sizes independent of the container (`Auto`/`Length` only),
 /// no aspect-ratio transfer, and neither axis baseline-aligned against
 /// a baseline-aligning container.
+#inline
 pub fn flex_boundary_eligible(
   parent_is_flex : Bool,
   display_none : Bool,

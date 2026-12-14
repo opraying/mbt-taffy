@@ -302,6 +302,7 @@ pub impl Show for TextAlign with fn output(self, logger) {
 
 ///|
 /// CSS `contain` bitflags (`size`, `inline-size`, `layout`, `style`, `paint`).
+#valtype
 #derive(Eq, Debug)
 pub(all) struct Contain {
   size : Bool
@@ -358,6 +359,7 @@ pub(all) enum LayoutOverflow {
 
 ///|
 /// Which margin sides are `auto` (point values in `margin` ignored when true).
+#valtype
 #derive(Eq, Debug)
 pub(all) struct MarginAutos {
   left : Bool

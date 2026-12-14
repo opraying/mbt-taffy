@@ -6,6 +6,7 @@ pub const CACHE_MEASURE_SLOT_COUNT : Int32 = 8
 
 ///|
 /// Pack `(inherent, collapse_top, collapse_bottom)` into a 3-bit mode code in `[0, 8)`.
+#inline
 pub fn cache_pack_mode(
   inherent : Bool,
   collapse_top : Bool,
@@ -51,6 +52,7 @@ pub fn cache_pack_mode_injective_check(
 ///|
 /// Check whether a cached `RequestedAxis` entry satisfies a query axis.
 /// Axis codes: `1 = Horizontal`, `2 = Vertical`, `3 = Both`.
+#inline
 pub fn cache_axis_compatible(
   entry_axis : Int32,
   query_axis : Int32,
@@ -90,6 +92,7 @@ pub fn cache_axis_preorder_check(
 
 ///|
 /// Base offset `(slot - 1) * 2` into the 14-element `overflow_keys` buffer for overflow slot `1..7`.
+#inline
 pub fn cache_overflow_key_offset(
   slot : Int32,
 ) -> Int32 where {
@@ -103,6 +106,7 @@ pub fn cache_overflow_key_offset(
 
 ///|
 /// Base offset `(slot - 1) * 3` into the 21-element `overflow_vals` buffer for overflow slot `1..7`.
+#inline
 pub fn cache_overflow_val_offset(
   slot : Int32,
 ) -> Int32 where {
@@ -116,6 +120,7 @@ pub fn cache_overflow_val_offset(
 
 ///|
 /// Non-overlapping 3-bit lane shift `slot * 3` in the 24-bit `measure_modes` word for slot `0..7`.
+#inline
 pub fn cache_mode_shift(
   slot : Int32,
 ) -> Int32 where {
@@ -129,6 +134,7 @@ pub fn cache_mode_shift(
 
 ///|
 /// Advance the second-chance clock eviction cursor modulo 8 (`CACHE_MEASURE_SLOT_COUNT`).
+#inline
 pub fn cache_clock_advance(
   cursor : Int32,
 ) -> Int32 where {

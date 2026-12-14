@@ -28,18 +28,11 @@ pub fn OverlayBook::set_tooltip(
   element : Int32,
   made : OverlayTooltip?,
 ) -> Unit {
-  let next : Array[(Int32, OverlayTooltip)] = []
-  for t in self.tooltips {
-    let (id, _) = t
-    if id != element {
-      next.push(t)
-    }
-  }
+  self.tooltips.retain(fn(t) { t.0 != element })
   match made {
-    Some(m) => next.push((element, m))
+    Some(m) => self.tooltips.push((element, m))
     None => ()
   }
-  self.tooltips = next
 }
 
 ///|
@@ -58,13 +51,7 @@ pub fn OverlayBook::hint_due(self : OverlayBook, key : Int32) -> Bool {
   if !self.waiting.contains(key) {
     return false
   }
-  let next : Array[Int32] = []
-  for k in self.waiting {
-    if k != key {
-      next.push(k)
-    }
-  }
-  self.waiting = next
+  self.waiting.retain(fn(k) { k != key })
   true
 }
 
@@ -74,13 +61,7 @@ pub fn OverlayBook::unhint_wait(self : OverlayBook, key : Int32) -> Bool {
   if !self.waiting.contains(key) {
     return false
   }
-  let next : Array[Int32] = []
-  for k in self.waiting {
-    if k != key {
-      next.push(k)
-    }
-  }
-  self.waiting = next
+  self.waiting.retain(fn(k) { k != key })
   true
 }
 

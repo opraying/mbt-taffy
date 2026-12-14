@@ -20,6 +20,7 @@ pub(all) enum Position {
 
 ///|
 /// Which out-of-flow kinds this box is a containing block for.
+#valtype
 #derive(Eq, Debug)
 pub(all) struct ContainingBlockClaims {
   absolute : Bool
@@ -135,6 +136,7 @@ pub fn oof_candidate_translate(
 
 ///|
 /// Positioning area for an oof pass (border-box of the CB, lite).
+#valtype
 #derive(Eq, Debug)
 pub(all) struct OofPositioningArea {
   width : Double
@@ -464,6 +466,7 @@ pub fn stack_paint_key(z_index : Int32, tree_index : Int32) -> (Int32, Int32) {
 ///|
 /// Sort sibling node ids by (`z_index` from style, then tree index). Stable lite
 /// stacking for a single stacking context (parent's children).
+#locals(z_of)
 pub fn stack_sort_siblings(
   children : ArrayView[NodeId],
   z_of : (NodeId) -> Int32,
@@ -556,6 +559,7 @@ pub fn stack_paint_key3(
 ///|
 /// Paint-order walk over block + OOF siblings in one stacking context.
 /// `style_of` / float / oof predicates come from the tree.
+#locals(style_of)
 pub fn stack_paint_order_walk(
   children : ArrayView[NodeId],
   style_of : (NodeId) -> LayoutStyle,

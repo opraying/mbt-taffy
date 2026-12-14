@@ -214,7 +214,7 @@ pub fn LayoutTree::round_tree_cumulative(
   root : NodeId,
   ratio : Double,
 ) -> Map[NodeId, LayoutBox] {
-  let out : Map[NodeId, LayoutBox] = Map([])
+  let out : Map[NodeId, LayoutBox] = Map([], capacity=self.nodes.length())
   fn walk(
     tree : LayoutTree,
     nid : NodeId,

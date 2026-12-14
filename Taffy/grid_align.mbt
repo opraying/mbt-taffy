@@ -344,7 +344,7 @@ fn grid_align_and_position_item_full(
       match kw_w {
         Some(Exact(v)) => Some(v)
         Some(Measure(avs)) => {
-          let out = tree.compute_child_layout(
+          let out = tree.measure_child_size(
             item.node,
             LayoutInput::compute_size_axis(
               { width: avs, height: Definite(avail_h_inner), },
@@ -375,7 +375,7 @@ fn grid_align_and_position_item_full(
         Some(Exact(v)) => Some(v)
         Some(Measure(avs)) => {
           height_is_definite = false
-          let out = tree.compute_child_layout(
+          let out = tree.measure_child_size(
             item.node,
             LayoutInput::compute_size_axis(
               {
@@ -432,11 +432,11 @@ fn grid_align_and_position_item_full(
   let child_out = tree.compute_child_layout(item.node, child_in, measure)
   let final_w = match w_opt {
     Some(v) => v
-    None => flex_clamp_size(Some(child_out.width), min_w, max_w).unwrap()
+    None => flex_clamp_f64(child_out.width, min_w, max_w)
   }
   let final_h = match h_opt {
     Some(v) => v
-    None => flex_clamp_size(Some(child_out.height), min_h, max_h).unwrap()
+    None => flex_clamp_f64(child_out.height, min_h, max_h)
   }
   let (ml, mr) = grid_resolve_axis_auto_margins(
     area_w,
@@ -514,9 +514,9 @@ fn grid_align_and_position_item_full(
     // (upstream `child_first_baseline`).
     if style.overflow_y.is_scroll_container() {
       let clamped = if raw_base > final_h { final_h } else { raw_base }
-      Some(if clamped < 0.0 { 0.0 } else { clamped })
+      OptF64::some(if clamped < 0.0 { 0.0 } else { clamped })
     } else {
-      Some(raw_base)
+      OptF64::some(raw_base)
     }
   }
   // Translate bubbled OOF candidates from child-local to grid-container coordinates.

@@ -2,6 +2,7 @@
 
 ///|
 /// Inclusive integer range `[first, last]` returned by verified window bounds.
+#valtype
 #derive(Eq, Debug)
 pub(all) struct IntRange {
   first : Int32
@@ -10,6 +11,7 @@ pub(all) struct IntRange {
 
 ///|
 /// Return the opposite side code (`0=Top <-> 1=Bottom`, `2=Left <-> 3=Right`).
+#inline
 pub fn overlay_side_opposite_code(
   side : Int32,
 ) -> Int32 where {
@@ -38,6 +40,7 @@ pub fn overlay_side_opposite_code(
 
 ///|
 /// Return `true` when side code is horizontal (`2=Left` or `3=Right`).
+#inline
 pub fn overlay_side_is_horizontal_code(
   side : Int32,
 ) -> Bool where {
@@ -67,6 +70,7 @@ pub fn overlay_side_laws_check(
 
 ///|
 /// Ceiling row count for `count` items laid out across `cols` columns (`0` when `count <= 0` or `cols <= 0`).
+#inline
 pub fn list_row_count(
   count : Int32,
   cols : Int32,
@@ -87,6 +91,7 @@ pub fn list_row_count(
 
 ///|
 /// Row index `index / cols` for item `index` in a `cols`-column virtualized list.
+#inline
 pub fn list_row_of(
   index : Int32,
   cols : Int32,
@@ -103,6 +108,7 @@ pub fn list_row_of(
 
 ///|
 /// Column index `index % cols` for item `index` in a `cols`-column virtualized list.
+#inline
 pub fn list_col_of(
   index : Int32,
   cols : Int32,
@@ -152,6 +158,7 @@ pub fn list_row_col_invariants_check(
 
 ///|
 /// Clamp a 0-based Fenwick prefix query index into `[0, len]`.
+#inline
 pub fn fenwick_clamp_index(
   i : Int32,
   len : Int32,
@@ -172,6 +179,7 @@ pub fn fenwick_clamp_index(
 ///|
 /// Inclusive item range `{ first, last }` for row range `[first_row, last_row]`
 /// within a `count`-item, `cols`-column virtualized list.
+#inline
 pub fn list_window_item_bounds(
   first_row : Int32,
   last_row : Int32,

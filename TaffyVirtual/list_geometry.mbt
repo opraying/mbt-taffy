@@ -137,7 +137,16 @@ fn ListState::rows_changed(self : ListState) -> Unit {
 fn ListState::rebuild_offsets(self : ListState) -> Unit {
   let gap = self.main_gap()
   let rc = self.row_count().reinterpret_as_int()
-  let tree = Array::make(rc + 1, 0.0)
+  let need = rc + 1
+  let tree = if self.rows.tree.length() == need {
+    let t = self.rows.tree
+    for i = 0; i < need; i = i + 1 {
+      t[i] = 0.0
+    }
+    t
+  } else {
+    Array::make(need, 0.0)
+  }
   for r = 0; r < rc; r = r + 1 {
     let j = r + 1
     tree[j] = tree[j] + self.row_size(r.reinterpret_as_uint()) + gap
@@ -156,6 +165,18 @@ fn ListState::items_len(self : ListState) -> Double {
     0.0
   } else {
     self.rows.total() - self.main_gap()
+  }
+}
+
+///|
+#inline
+fn ListState::body_offset(self : ListState) -> Double {
+  let start = self.main_padding().0
+  let header = self.extras[0]
+  if header.present() {
+    start + header.size + self.main_gap()
+  } else {
+    start
   }
 }
 
@@ -228,7 +249,7 @@ fn ListState::natural_offset(self : ListState) -> Double {
 ///|
 /// `ListState::item_at` layout helper.
 pub fn ListState::item_at(self : ListState, i : UInt32) -> Double {
-  self.blocks().body + self.rows.prefix(self.row_of(i).reinterpret_as_int())
+  self.body_offset() + self.rows.prefix(self.row_of(i).reinterpret_as_int())
 }
 
 ///|

@@ -641,11 +641,11 @@ pub fn compute_flexbox_layout(
           _ => ()
         }
       }
-      let clamped0 = flex_clamp_size(
-        Some(raw_outer),
+      let clamped0 = flex_clamp_f64(
+        raw_outer,
         constants.min_main,
         constants.max_main,
-      ).unwrap()
+      )
       let clamped_outer = if clamped0 < pb_m { pb_m } else { clamped0 }
       let prov_inner = if clamped_outer > cbi_main {
         clamped_outer - cbi_main
@@ -836,11 +836,11 @@ pub fn compute_flexbox_layout(
           _ => ()
         }
       }
-      let clamped = flex_clamp_size(
-        Some(raw_main),
+      let clamped = flex_clamp_f64(
+        raw_main,
         constants.min_main,
         constants.max_main,
-      ).unwrap()
+      )
       if clamped < pb_main {
         pb_main
       } else {
@@ -874,11 +874,11 @@ pub fn compute_flexbox_layout(
   let cross_outer = match known_cross {
     Some(v) => v
     None => {
-      let clamped = flex_clamp_size(
-        Some(total_line_cross + cbi_cross),
+      let clamped = flex_clamp_f64(
+        total_line_cross + cbi_cross,
         min_cross,
         max_cross,
-      ).unwrap()
+      )
       if clamped < pb_cross {
         pb_cross
       } else {
@@ -1104,18 +1104,15 @@ fn flex_intrinsic_main_size(
         (Some(mx), Some(pref0)) => mx <= pref0
         _ => false
       }
-      let (pb_w_i, pb_h_i) = style_padding_border_axes(tree.style(item.node))
+      let st_i = tree.style(item.node)
+      let (pb_w_i, pb_h_i) = style_padding_border_axes(st_i)
       let pb_main_i = if constants.is_row { pb_w_i } else { pb_h_i }
-      let is_scroll_item = {
-        let st_i = tree.style(item.node)
-        st_i.overflow_x.is_scroll_container() ||
+      let is_scroll_item = st_i.overflow_x.is_scroll_container() ||
         st_i.overflow_y.is_scroll_container()
-      }
       let content_contribution : Double = if (max_le_min || max_le_pref) &&
         item.style_preferred_main is Some(_) {
         let pref0 = item.style_preferred_main.unwrap()
-        flex_clamp_size(Some(pref0), Some(min_main_size), max_main_size).unwrap() +
-        margin_sum
+        flex_clamp_f64(pref0, Some(min_main_size), max_main_size) + margin_sum
       } else if max_le_min {
         min_main_size + margin_sum
       } else if is_scroll_item {
@@ -1131,11 +1128,11 @@ fn flex_intrinsic_main_size(
             } else {
               item.flex_basis
             }
-            flex_clamp_size(
-              Some(base_c + margin_sum),
+            flex_clamp_f64(
+              base_c + margin_sum,
               item.style_min_main,
               item.max_main,
-            ).unwrap()
+            )
           }
           None => {
             let avail_cross2 : AvailableSpace = if constants.has_definite_cross {
@@ -1168,7 +1165,7 @@ fn flex_intrinsic_main_size(
             } else {
               { width: avail_cross2, height: main_avail, }
             }
-            let measured2 = tree.compute_child_layout(
+            let measured2 = tree.measure_child_size(
               item.node,
               LayoutInput::compute_size_axis(
                 child_avail2,
@@ -1190,7 +1187,7 @@ fn flex_intrinsic_main_size(
             } else {
               measured2.height
             }
-            match (tree.style(item.node).aspect_ratio, known_cross2) {
+            match (st_i.aspect_ratio, known_cross2) {
               (Some(ratio2), Some(c2)) if ratio2 > 0.0 => {
                 let transferred2 = if constants.is_row {
                   c2 * ratio2
@@ -1210,11 +1207,11 @@ fn flex_intrinsic_main_size(
             } else {
               item.flex_basis
             }
-            flex_clamp_size(
-              Some(base2 + margin_sum),
+            flex_clamp_f64(
+              base2 + margin_sum,
               item.style_min_main,
               item.max_main,
-            ).unwrap()
+            )
           }
         }
       }
@@ -1265,11 +1262,11 @@ fn flex_intrinsic_main_size(
       } else {
         0.0
       }
-      let size_i = flex_clamp_size(
-          Some(item.flex_basis + flex_contrib),
+      let size_i = flex_clamp_f64(
+          item.flex_basis + flex_contrib,
           Some(item.resolved_minimum_main),
           item.max_main,
-        ).unwrap() +
+        ) +
         item.margin_main_sum()
       line_sum = line_sum + size_i
       if constants.is_wrap && constants.is_row {

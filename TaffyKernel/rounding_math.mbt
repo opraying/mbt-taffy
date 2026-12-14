@@ -2,6 +2,7 @@
 
 ///|
 /// Exact mathematical floor division by 64 (`floor(q / 64)`) for all signed integers `q`.
+#inline
 pub fn floor_div64(
   q : Int32,
 ) -> Int32 where {
@@ -18,6 +19,7 @@ pub fn floor_div64(
 
 ///|
 /// Exact mathematical ceiling division by 64 (`ceil(q / 64)`) for all signed integers `q`.
+#inline
 pub fn ceil_div64(
   q : Int32,
 ) -> Int32 where {
@@ -29,6 +31,7 @@ pub fn ceil_div64(
 
 ///|
 /// Exact 1/64-px half-up pixel snapping (`floor((q + 32) / 64)`), matching `Taffy.snap_pixel`.
+#inline
 pub fn snap_pixel64(
   q : Int32,
 ) -> Int32 where {
@@ -42,6 +45,7 @@ pub fn snap_pixel64(
 ///|
 /// Exact cumulative snapped pixel span `snap_pixel64(to_q) - snap_pixel64(from_q)`,
 /// matching `Taffy.span` in device pixels.
+#inline
 pub fn span64(
   from_q : Int32,
   to_q : Int32,
@@ -53,6 +57,7 @@ pub fn span64(
 
 ///|
 /// Non-negative 1/64-px fractional residue `q mod 64` in `[0, 64)`, matching `Taffy.frac64`.
+#inline
 pub fn frac64_int(
   q : Int32,
 ) -> Int32 where {
@@ -67,6 +72,7 @@ pub fn frac64_int(
 ///|
 /// Exact Yoga-style text pixel span `ceil((from_q + size_q) / 64) - floor(from_q / 64)`:
 /// proves zero glyph clipping (`r * 64 >= size_q`) and tight upper slack (`r * 64 < size_q + 128`).
+#inline
 pub fn text_span64(
   from_q : Int32,
   size_q : Int32,

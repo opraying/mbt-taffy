@@ -1,6 +1,36 @@
 /// - **Overlay**: c-procedural — Taffy 0.16.0 9-slot bit-packed `UInt64` `LayoutCache` (1 PerformLayout + 8 Measure slots, inline slot 0 + packed overflow, per-slot packed 3-bit `CacheMode` preventing mode-change thrashing, single-axis reuse, second-chance clock eviction).
 
 ///|
+#valtype
+priv struct MeasureSize {
+  width : Double
+  height : Double
+  baseline : Double
+}
+
+///|
+#inline
+fn MeasureSize::miss() -> MeasureSize {
+  { width: 0.0 / 0.0, height: 0.0, baseline: 0.0 / 0.0, }
+}
+
+///|
+#inline
+fn MeasureSize::is_hit(self : MeasureSize) -> Bool {
+  !self.width.is_nan()
+}
+
+///|
+#inline
+fn MeasureSize::from_output(out : LayoutOutput) -> MeasureSize {
+  let bl = match out.first_baseline {
+    Some(b) => b
+    None => 0.0 / 0.0
+  }
+  { width: out.width, height: out.height, baseline: bl, }
+}
+
+///|
 /// Number of `ComputeSize` measure slots per node (plus 1 `PerformLayout` slot = 9 total).
 pub const CACHE_MEASURE_SLOTS : Int32 = 8
 
@@ -80,6 +110,7 @@ pub fn cache_key_bits(input : LayoutInput) -> (UInt64, UInt64) {
 ///|
 /// Known-dimension / available-space half of `cache_key_bits` (no tuple, used
 /// by `LayoutCache::get` / `store` on every child layout).
+#inline
 fn cache_kd_key(input : LayoutInput) -> UInt64 {
   let kd_hi = mixed_axis_cache_key(input.known_width, input.available.width).to_uint64()
   let kd_lo = mixed_axis_cache_key(input.known_height, input.available.height).to_uint64()
@@ -87,20 +118,41 @@ fn cache_kd_key(input : LayoutInput) -> UInt64 {
 }
 
 ///|
-/// Parent-size + requested-axis half of `cache_key_bits`.
-fn cache_parent_key(input : LayoutInput) -> UInt64 {
-  let pw_hi = option_f64_cache_key(input.parent_width).to_uint64()
-  let ph_lo = option_f64_cache_key(input.parent_height).to_uint64()
-  let axis_bits : UInt64 = match input.axis {
+#inline
+fn cache_axis_bits(axis : RequestedAxis) -> UInt64 {
+  match axis {
     Horizontal => CACHE_SIGN_BIT_1
     Vertical => CACHE_SIGN_BIT_2
     Both => CACHE_BOTH_SIGN_BITS
   }
-  (((pw_hi << 32) | ph_lo) & CACHE_NON_SIGN_MASK) | axis_bits
+}
+
+///|
+/// Parent-size + requested-axis half of `cache_key_bits`.
+#inline
+fn cache_parent_key(input : LayoutInput) -> UInt64 {
+  let pw_hi = option_f64_cache_key(input.parent_width).to_uint64()
+  let ph_lo = option_f64_cache_key(input.parent_height).to_uint64()
+  (((pw_hi << 32) | ph_lo) & CACHE_NON_SIGN_MASK) | cache_axis_bits(input.axis)
+}
+
+///|
+#inline
+fn cache_parent_key_dropped(input : LayoutInput) -> UInt64 {
+  let none_half = CACHE_F32_POS_INF.to_uint64()
+  (((none_half << 32) | none_half) & CACHE_NON_SIGN_MASK) |
+  cache_axis_bits(input.axis)
+}
+
+///|
+#inline
+fn cache_parent_key_with_both(parent_key : UInt64) -> UInt64 {
+  (parent_key & CACHE_NON_SIGN_MASK) | CACHE_BOTH_SIGN_BITS
 }
 
 ///|
 /// Compute the bit-packed 3-bit `CacheMode` word for a `LayoutInput` (`SizingMode` + collapsible flags).
+#inline
 pub fn cache_mode_bits(input : LayoutInput) -> UInt32 {
   @TaffyKernel.cache_pack_mode(
     input.sizing_mode == InherentSize,
@@ -207,6 +259,18 @@ pub fn LayoutCache::clear(self : LayoutCache) -> Unit {
 }
 
 ///|
+fn LayoutCache::clear_final_only(self : LayoutCache) -> Unit {
+  if !self.has_final {
+    return
+  }
+  self.has_final = false
+  self.final_output = None
+  if self.measure_valid_mask == 0U {
+    self.is_empty_flag = true
+  }
+}
+
+///|
 /// Look up a cached `LayoutOutput` for `input` with zero heap allocation on miss or `PerformLayout` hit.
 pub fn LayoutCache::get(
   self : LayoutCache,
@@ -215,10 +279,26 @@ pub fn LayoutCache::get(
   if self.is_empty_flag {
     return None
   }
-  let mode = cache_mode_bits(input)
-  let kd_key = cache_kd_key(input)
-  let parent_key = cache_parent_key(input)
-  match input.run_mode {
+  self.get_keys(
+    input.run_mode,
+    cache_mode_bits(input),
+    cache_kd_key(input),
+    cache_parent_key(input),
+  )
+}
+
+///|
+fn LayoutCache::get_keys(
+  self : LayoutCache,
+  run_mode : RunMode,
+  mode : UInt32,
+  kd_key : UInt64,
+  parent_key : UInt64,
+) -> LayoutOutput? {
+  if self.is_empty_flag {
+    return None
+  }
+  match run_mode {
     PerformLayout =>
       if self.has_final &&
         self.final_mode == mode &&
@@ -256,7 +336,9 @@ pub fn LayoutCache::get(
           LayoutOutput::with_baseline(width=self.m0_w, height=self.m0_h, bl),
         )
       }
-      if (valid & 0xFEU) == 0U {
+      if (valid & 0xFEU) == 0U ||
+        self.overflow_keys.length() != 14 ||
+        self.overflow_vals.length() != 21 {
         return None
       }
       let mut i = 1
@@ -266,21 +348,23 @@ pub fn LayoutCache::get(
           ((self.measure_modes >> @TaffyKernel.cache_mode_shift(i)) & 7U) ==
           mode {
           let ko = @TaffyKernel.cache_overflow_key_offset(i)
-          let e_parent = self.overflow_keys[ko + 1]
-          if self.overflow_keys[ko] == kd_key &&
+          // SAFETY: `1 <= i < 8` implies `0 <= ko <= 12` and `self.overflow_keys.length() == 14`.
+          let e_parent = self.overflow_keys.unsafe_get(ko + 1)
+          if self.overflow_keys.unsafe_get(ko) == kd_key &&
             (e_parent & CACHE_NON_SIGN_MASK) == q_parent_dims &&
             cache_axis_valid_for(e_parent, parent_key) {
             self.recently_used = self.recently_used | bit
             let vo = @TaffyKernel.cache_overflow_val_offset(i)
+            // SAFETY: `1 <= i < 8` implies `0 <= vo <= 18` and `self.overflow_vals.length() == 21`.
             let bl : Double? = if (self.measure_has_baseline & bit) != 0U {
-              Some(self.overflow_vals[vo + 2])
+              Some(self.overflow_vals.unsafe_get(vo + 2))
             } else {
               None
             }
             return Some(
               LayoutOutput::with_baseline(
-                width=self.overflow_vals[vo],
-                height=self.overflow_vals[vo + 1],
+                width=self.overflow_vals.unsafe_get(vo),
+                height=self.overflow_vals.unsafe_get(vo + 1),
                 bl,
               ),
             )
@@ -295,6 +379,79 @@ pub fn LayoutCache::get(
 }
 
 ///|
+fn LayoutCache::get_measure_keys(
+  self : LayoutCache,
+  mode : UInt32,
+  kd_key : UInt64,
+  parent_key : UInt64,
+) -> MeasureSize {
+  if self.is_empty_flag {
+    return MeasureSize::miss()
+  }
+  let q_parent_dims = parent_key & CACHE_NON_SIGN_MASK
+  if self.has_final &&
+    self.final_mode == mode &&
+    self.final_kd_key == kd_key &&
+    (self.final_parent_key & CACHE_NON_SIGN_MASK) == q_parent_dims {
+    match self.final_output {
+      Some(out) => return MeasureSize::from_output(out)
+      None => ()
+    }
+  }
+  let valid = self.measure_valid_mask
+  if valid == 0U {
+    return MeasureSize::miss()
+  }
+  if (valid & 1U) != 0U &&
+    (self.measure_modes & 7U) == mode &&
+    self.m0_kd_key == kd_key &&
+    (self.m0_parent_key & CACHE_NON_SIGN_MASK) == q_parent_dims &&
+    cache_axis_valid_for(self.m0_parent_key, parent_key) {
+    self.recently_used = self.recently_used | 1U
+    let bl = if (self.measure_has_baseline & 1U) != 0U {
+      self.m0_baseline
+    } else {
+      0.0 / 0.0
+    }
+    return { width: self.m0_w, height: self.m0_h, baseline: bl, }
+  }
+  if (valid & 0xFEU) == 0U ||
+    self.overflow_keys.length() != 14 ||
+    self.overflow_vals.length() != 21 {
+    return MeasureSize::miss()
+  }
+  let mut i = 1
+  while i < CACHE_MEASURE_SLOTS {
+    let bit = 1U << i
+    if (valid & bit) != 0U &&
+      ((self.measure_modes >> @TaffyKernel.cache_mode_shift(i)) & 7U) == mode {
+      let ko = @TaffyKernel.cache_overflow_key_offset(i)
+      // SAFETY: `1 <= i < 8` implies `0 <= ko <= 12` and `self.overflow_keys.length() == 14`.
+      let e_parent = self.overflow_keys.unsafe_get(ko + 1)
+      if self.overflow_keys.unsafe_get(ko) == kd_key &&
+        (e_parent & CACHE_NON_SIGN_MASK) == q_parent_dims &&
+        cache_axis_valid_for(e_parent, parent_key) {
+        self.recently_used = self.recently_used | bit
+        let vo = @TaffyKernel.cache_overflow_val_offset(i)
+        // SAFETY: `1 <= i < 8` implies `0 <= vo <= 18` and `self.overflow_vals.length() == 21`.
+        let bl = if (self.measure_has_baseline & bit) != 0U {
+          self.overflow_vals.unsafe_get(vo + 2)
+        } else {
+          0.0 / 0.0
+        }
+        return {
+          width: self.overflow_vals.unsafe_get(vo),
+          height: self.overflow_vals.unsafe_get(vo + 1),
+          baseline: bl,
+        }
+      }
+    }
+    i = i + 1
+  }
+  MeasureSize::miss()
+}
+
+///|
 /// Store `output` for `input` into the 9-slot cache (with per-slot `CacheMode` and clock eviction).
 pub fn LayoutCache::store(
   self : LayoutCache,
@@ -304,10 +461,28 @@ pub fn LayoutCache::store(
   if input.run_mode == PerformHiddenLayout {
     return
   }
-  let mode = cache_mode_bits(input)
-  let kd_key = cache_kd_key(input)
-  let parent_key = cache_parent_key(input)
-  match input.run_mode {
+  self.store_keys(
+    input.run_mode,
+    cache_mode_bits(input),
+    cache_kd_key(input),
+    cache_parent_key(input),
+    output,
+  )
+}
+
+///|
+fn LayoutCache::store_keys(
+  self : LayoutCache,
+  run_mode : RunMode,
+  mode : UInt32,
+  kd_key : UInt64,
+  parent_key : UInt64,
+  output : LayoutOutput,
+) -> Unit {
+  if run_mode == PerformHiddenLayout {
+    return
+  }
+  match run_mode {
     PerformLayout => {
       self.is_empty_flag = false
       self.has_final = true
@@ -345,23 +520,27 @@ pub fn LayoutCache::store(
         return
       }
       // Check existing exact-key + mode match on overflow slots 1..7.
-      if (valid & 0xFEU) != 0U {
+      if (valid & 0xFEU) != 0U &&
+        self.overflow_keys.length() == 14 &&
+        self.overflow_vals.length() == 21 {
         let mut i = 1
         while i < CACHE_MEASURE_SLOTS {
           let bit = 1U << i
           let ko = @TaffyKernel.cache_overflow_key_offset(i)
+          // SAFETY: `1 <= i < 8` implies `0 <= ko <= 12` and `self.overflow_keys.length() == 14`.
           if (valid & bit) != 0U &&
             ((self.measure_modes >> @TaffyKernel.cache_mode_shift(i)) & 7U) ==
             mode &&
-            self.overflow_keys[ko] == kd_key &&
-            self.overflow_keys[ko + 1] == parent_key {
+            self.overflow_keys.unsafe_get(ko) == kd_key &&
+            self.overflow_keys.unsafe_get(ko + 1) == parent_key {
             let vo = @TaffyKernel.cache_overflow_val_offset(i)
-            self.overflow_vals[vo] = output.width
-            self.overflow_vals[vo + 1] = output.height
+            // SAFETY: `1 <= i < 8` implies `0 <= vo <= 18` and `self.overflow_vals.length() == 21`.
+            self.overflow_vals.unsafe_set(vo, output.width)
+            self.overflow_vals.unsafe_set(vo + 1, output.height)
             match output.first_baseline {
               Some(b) => {
                 self.measure_has_baseline = self.measure_has_baseline | bit
-                self.overflow_vals[vo + 2] = b
+                self.overflow_vals.unsafe_set(vo + 2, b)
               }
               None =>
                 self.measure_has_baseline = self.measure_has_baseline &
@@ -401,19 +580,23 @@ pub fn LayoutCache::store(
         }
       } else {
         self.ensure_overflow_slots()
-        let ko = @TaffyKernel.cache_overflow_key_offset(idx)
-        let vo = @TaffyKernel.cache_overflow_val_offset(idx)
-        self.overflow_keys[ko] = kd_key
-        self.overflow_keys[ko + 1] = parent_key
-        self.overflow_vals[vo] = output.width
-        self.overflow_vals[vo + 1] = output.height
-        match output.first_baseline {
-          Some(b) => {
-            self.measure_has_baseline = self.measure_has_baseline | bit
-            self.overflow_vals[vo + 2] = b
+        if self.overflow_keys.length() == 14 &&
+          self.overflow_vals.length() == 21 {
+          let ko = @TaffyKernel.cache_overflow_key_offset(idx)
+          let vo = @TaffyKernel.cache_overflow_val_offset(idx)
+          // SAFETY: `1 <= idx < 8`, `overflow_keys.length() == 14`, `overflow_vals.length() == 21`.
+          self.overflow_keys.unsafe_set(ko, kd_key)
+          self.overflow_keys.unsafe_set(ko + 1, parent_key)
+          self.overflow_vals.unsafe_set(vo, output.width)
+          self.overflow_vals.unsafe_set(vo + 1, output.height)
+          match output.first_baseline {
+            Some(b) => {
+              self.measure_has_baseline = self.measure_has_baseline | bit
+              self.overflow_vals.unsafe_set(vo + 2, b)
+            }
+            None =>
+              self.measure_has_baseline = self.measure_has_baseline & bit.lnot()
           }
-          None =>
-            self.measure_has_baseline = self.measure_has_baseline & bit.lnot()
         }
       }
       self.measure_valid_mask = self.measure_valid_mask | bit

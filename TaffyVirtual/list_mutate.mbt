@@ -281,7 +281,7 @@ pub fn ListState::splice(
   let mut anchor_from_top = 0.0
   if can_anchor {
     let top = self.natural_offset()
-    let body = self.blocks().body
+    let body = self.body_offset()
     let row = self.rows.find((top - body).max(0.0)).reinterpret_as_uint()
     let index = (row * self.columns).min(self.count - 1U)
     anchor_index = Some(index)
@@ -291,7 +291,10 @@ pub fn ListState::splice(
   // Rebuild sizes: keep before `at`, insert NaNs, keep after removed.
   let start_i = at.reinterpret_as_int()
   let end_i = (at + removed).reinterpret_as_int()
-  let new_sizes : Array[Double] = []
+  let next_count = self.count - removed + inserted
+  let new_sizes : Array[Double] = Array(
+    capacity=next_count.reinterpret_as_int(),
+  )
   for i = 0; i < start_i; i = i + 1 {
     new_sizes.push(self.sizes[i])
   }
@@ -302,8 +305,8 @@ pub fn ListState::splice(
     new_sizes.push(self.sizes[i])
   }
   self.sizes = new_sizes
-  self.count = self.count - removed + inserted
-  let new_kept : Array[UInt32] = []
+  self.count = next_count
+  let new_kept : Array[UInt32] = Array(capacity=self.kept.length())
   for i in self.kept {
     match list_shift_index(i, at, removed, inserted) {
       None => ()
@@ -311,7 +314,7 @@ pub fn ListState::splice(
     }
   }
   self.kept = new_kept
-  self.by_index = Map([])
+  self.by_index.clear()
   let mut slot_i = 0
   let nslots = self.slots.length()
   while slot_i < nslots {

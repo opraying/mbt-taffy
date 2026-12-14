@@ -104,6 +104,7 @@ pub const OVERLAY_HINT_DELAY_MS : Int32 = 500
 
 ///|
 /// Result of [`overlay_place`].
+#valtype
 #derive(Eq, Debug)
 pub(all) struct OverlayPlaced {
   origin_x : Double

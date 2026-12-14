@@ -2,6 +2,7 @@
 
 ///|
 /// Physical start and end coordinates of a single computed grid track relative to the grid container's border box.
+#valtype
 #derive(Eq, Debug)
 pub(all) struct DetailedGridTrackPos {
   start : Double
@@ -52,31 +53,43 @@ pub impl Show for DetailedGridInfo with fn output(self, logger) {
 }
 
 ///|
+let empty_collapsed_tracks : Array[(Int32, Int32)] = []
+
+///|
 fn detailed_tracks_from_grid_tracks(
   counts : GridTrackCounts,
   tracks : Array[GridTrack],
   line_names : Array[Array[String]],
 ) -> DetailedGridTracksInfo {
-  let positions : Array[DetailedGridTrackPos] = []
-  let collapsed_tracks : Array[(Int32, Int32)] = []
+  let est = (tracks.length() - 1) / 2
+  let positions : Array[DetailedGridTrackPos] = Array(
+    capacity=if est > 0 { est } else { 0 },
+  )
+  let mut collapsed_opt : Array[(Int32, Int32)]? = None
   let mut i = 1
   while i < tracks.length() {
     let t = tracks[i]
     if t.is_collapsed {
       let idx = positions.length()
-      let should_extend = match collapsed_tracks.last() {
-        Some((_, re)) => re == idx
-        None => false
-      }
-      if should_extend {
-        let (rs, _) = collapsed_tracks[collapsed_tracks.length() - 1]
-        collapsed_tracks[collapsed_tracks.length() - 1] = (rs, idx + 1)
-      } else {
-        collapsed_tracks.push((idx, idx + 1))
+      match collapsed_opt {
+        None => collapsed_opt = Some([(idx, idx + 1)])
+        Some(ct) => {
+          let last_idx = ct.length() - 1
+          let (rs, re) = ct[last_idx]
+          if re == idx {
+            ct[last_idx] = (rs, idx + 1)
+          } else {
+            ct.push((idx, idx + 1))
+          }
+        }
       }
     }
     positions.push({ start: t.offset, end: t.offset + t.base_size, })
     i = i + 2
+  }
+  let collapsed_tracks = match collapsed_opt {
+    Some(ct) => ct
+    None => empty_collapsed_tracks
   }
   let empty_axis_line : Double? = if positions.is_empty() && tracks.length() > 0 {
     Some(tracks[0].offset)

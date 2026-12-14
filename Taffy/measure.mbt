@@ -2,6 +2,7 @@
 
 ///|
 /// Available space for a root measure (definite border-box size).
+#valtype
 #derive(Eq, Debug)
 pub(all) struct Available {
   width : Double
@@ -227,14 +228,14 @@ fn measure_children(
   let mut base_sum = 0.0
   let mut grow_sum = 0.0
   let mut shrink_weight_sum = 0.0
-  let bases : Array[Double?] = []
+  let bases : Array[Double] = Array(capacity=n)
   for child in parent.children {
     let base = child_main_base(
       child, row, main_content, cross_content, measurer,
     )
-    bases.push(base)
     match base {
       Some(m) => {
+        bases.push(m)
         base_sum = base_sum + m + margin_main(child)
         let sh = max0(child.style.flex_shrink)
         if sh > 0.0 {
@@ -242,6 +243,7 @@ fn measure_children(
         }
       }
       None => {
+        bases.push(0.0 / 0.0)
         base_sum = base_sum + margin_main(child)
         grow_sum = grow_sum + max0(child.style.flex_grow)
       }
@@ -251,30 +253,28 @@ fn measure_children(
   let free = main_content - base_sum - gap_total
 
   // Phase 1: tentative main sizes, clamp to min/max.
-  let mains : Array[Double] = []
+  let mains : Array[Double] = Array(capacity=n)
   let mut i = 0
   while i < n {
     let child = parent.children[i]
-    let main_raw = match bases[i] {
-      Some(m) =>
-        if free < 0.0 && shrink_weight_sum > 0.0 {
-          let sh = max0(child.style.flex_shrink)
-          if sh > 0.0 {
-            let weight = sh * m
-            let deficit = -free * (weight / shrink_weight_sum)
-            max0(m - deficit)
-          } else {
-            m
-          }
+    let b_m = bases[i]
+    let main_raw = if !b_m.is_nan() {
+      if free < 0.0 && shrink_weight_sum > 0.0 {
+        let sh = max0(child.style.flex_shrink)
+        if sh > 0.0 {
+          let weight = sh * b_m
+          let deficit = -free * (weight / shrink_weight_sum)
+          max0(b_m - deficit)
         } else {
-          m
+          b_m
         }
-      None =>
-        if free > 0.0 && grow_sum > 0.0 {
-          free * (max0(child.style.flex_grow) / grow_sum)
-        } else {
-          0.0
-        }
+      } else {
+        b_m
+      }
+    } else if free > 0.0 && grow_sum > 0.0 {
+      free * (max0(child.style.flex_grow) / grow_sum)
+    } else {
+      0.0
     }
     mains.push(clamp_main(child, row, main_raw))
     i = i + 1

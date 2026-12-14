@@ -3,6 +3,7 @@
 ///|
 /// Taffy `CollapsibleMarginSet` (`tree/layout.rs`): largest positive + most
 /// negative adjoining margins; `resolve()` = `positive + negative`.
+#valtype
 priv struct CollapsibleMarginSet {
   positive : Double
   negative : Double

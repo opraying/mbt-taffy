@@ -12,6 +12,7 @@ pub const BOUNDARY_BACKOFF_TICKS : Int32 = 3
 /// 2. Either the full output is identical (`exact_equal` with consistent invariants), OR
 ///    both axes clip overflow (`clips_both`) while outer size, exported `first_baseline`,
 ///    and collapsible margin outputs are all unchanged.
+#inline
 pub fn boundary_output_stands(
   exact_equal : Bool,
   clips_both : Bool,
@@ -56,6 +57,7 @@ pub fn boundary_output_stands(
 ///|
 /// Consume one text relayout-boundary backoff tick (`remaining` in `[0, BOUNDARY_BACKOFF_TICKS]`).
 /// Returns `{ first: next_remaining, last: consumed_flag }` where `consumed_flag == 1` iff a tick was consumed.
+#inline
 pub fn boundary_backoff_consume(
   remaining : Int32,
 ) -> IntRange where {
@@ -77,6 +79,7 @@ pub fn boundary_backoff_consume(
 ///|
 /// Decide whether upward dirty propagation in `LayoutTree::mark_dirty_inner` may stop
 /// and queue `node` as a relayout boundary.
+#inline
 pub fn dirty_walk_should_stop(
   is_first : Bool,
   bypass_self : Bool,

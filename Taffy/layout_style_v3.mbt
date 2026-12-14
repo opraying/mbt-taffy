@@ -497,6 +497,7 @@ pub fn resolve_style_column_gap(
 ///|
 /// Resolve `(left, right, top, bottom)` content-box inset (`padding + border + scrollbar_gutter`)
 /// with percentage/calc edge resolution against `cb_width`.
+#inline
 pub fn resolve_content_box_inset(
   style : LayoutStyle,
   cb_width : Double?,
@@ -518,6 +519,7 @@ pub fn resolve_content_box_inset(
 
 ///|
 /// Resolve `(horizontal_pb, vertical_pb)` = `padding + border` sum per axis with `%`/`calc`.
+#inline
 pub fn resolve_padding_border_axes(
   style : LayoutStyle,
   cb_width : Double?,
@@ -530,6 +532,7 @@ pub fn resolve_padding_border_axes(
 
 ///|
 /// Resolve `box-sizing: content-box` adjustment `(add_w, add_h)` with `%`/`calc` padding/border.
+#inline
 pub fn resolve_box_sizing_adjustment(
   style : LayoutStyle,
   cb_width : Double?,
