@@ -492,39 +492,6 @@ fn style_sized_axes_opt(
 
 ///|
 #inline
-fn resolve_sizing_keyword_opt(
-  dim : Dimension,
-  stretch_size : OptF64,
-  percent_basis : OptF64,
-) -> SizingKeywordResolution? {
-  match dim {
-    MinContent => Some(Measure(AvailableSpace::MinContent))
-    MaxContent => Some(Measure(AvailableSpace::MaxContent))
-    FitContent(px) => Some(Measure(AvailableSpace::Definite(px)))
-    FitContentPercent(p) =>
-      if percent_basis.is_some() {
-        Some(Measure(AvailableSpace::Definite(percent_basis.0 * p)))
-      } else {
-        None
-      }
-    FitContentKeyword =>
-      if stretch_size.is_some() {
-        Some(Measure(AvailableSpace::Definite(stretch_size.0)))
-      } else {
-        None
-      }
-    Stretch =>
-      if stretch_size.is_some() {
-        Some(Exact(stretch_size.0))
-      } else {
-        None
-      }
-    Auto | Content | Length(_) | Percent(_) | Fr(_) | Calc(_) => None
-  }
-}
-
-///|
-#inline
 fn oof_axis_imcb_opt(
   cb_size : Double,
   inset_start : OptF64,
@@ -661,5 +628,120 @@ fn oof_axis_position_opt(
         oof_align_in_line(limit_s, limit_e, mbox, start_edge) + rm_s
       }
     }
+  }
+}
+
+///|
+/// Unboxed 16-byte `AvailableSpace` (`tag: 0=Definite, 1=MinContent, 2=MaxContent`).
+#valtype
+priv struct CompactAvail {
+  tag : Int32
+  val : Double
+}
+
+///|
+#inline
+fn CompactAvail::definite(val : Double) -> CompactAvail {
+  { tag: 0, val, }
+}
+
+///|
+#inline
+fn CompactAvail::min_content() -> CompactAvail {
+  { tag: 1, val: 0.0, }
+}
+
+///|
+#inline
+fn CompactAvail::max_content() -> CompactAvail {
+  { tag: 2, val: 0.0, }
+}
+
+///|
+#inline
+fn CompactAvail::is_definite(self : CompactAvail) -> Bool {
+  self.tag == 0
+}
+
+///|
+#inline
+fn avail_to_compact(a : AvailableSpace) -> CompactAvail {
+  match a {
+    Definite(v) => { tag: 0, val: v, }
+    MinContent => { tag: 1, val: 0.0, }
+    MaxContent => { tag: 2, val: 0.0, }
+  }
+}
+
+///|
+#inline
+fn compact_to_avail(c : CompactAvail) -> AvailableSpace {
+  if c.tag == 0 {
+    Definite(c.val)
+  } else if c.tag == 1 {
+    MinContent
+  } else {
+    MaxContent
+  }
+}
+
+///|
+/// Unboxed sizing-keyword resolution (`tag: 0=None, 1=Exact, 2=MeasureDefinite,
+/// 3=MeasureMinContent, 4=MeasureMaxContent`).
+#valtype
+priv struct SizingKeywordFast {
+  tag : Int32
+  val : Double
+}
+
+///|
+#inline
+fn SizingKeywordFast::none() -> SizingKeywordFast {
+  { tag: 0, val: 0.0, }
+}
+
+///|
+#inline
+fn SizingKeywordFast::measure_avail(self : SizingKeywordFast) -> CompactAvail {
+  if self.tag == 2 {
+    CompactAvail::definite(self.val)
+  } else if self.tag == 3 {
+    CompactAvail::min_content()
+  } else {
+    CompactAvail::max_content()
+  }
+}
+
+///|
+#inline
+fn resolve_sizing_keyword_fast(
+  dim : Dimension,
+  stretch_size : OptF64,
+  percent_basis : OptF64,
+) -> SizingKeywordFast {
+  match dim {
+    MinContent => { tag: 3, val: 0.0, }
+    MaxContent => { tag: 4, val: 0.0, }
+    FitContent(px) => { tag: 2, val: px, }
+    FitContentPercent(p) =>
+      if percent_basis.is_some() {
+        { tag: 2, val: percent_basis.0 * p, }
+      } else {
+        SizingKeywordFast::none()
+      }
+    FitContentKeyword =>
+      if stretch_size.is_some() {
+        { tag: 2, val: stretch_size.0, }
+      } else {
+        SizingKeywordFast::none()
+      }
+    Stretch =>
+      if stretch_size.is_some() {
+        { tag: 1, val: stretch_size.0, }
+      } else {
+        SizingKeywordFast::none()
+      }
+    Auto | Content | Length(_) | Percent(_) | Fr(_) | Calc(_) =>
+      SizingKeywordFast::none()
   }
 }

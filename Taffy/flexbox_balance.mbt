@@ -163,40 +163,38 @@ pub fn flex_balanced_line_item_counts(
 }
 
 ///|
-/// Collect flex items into balanced lines for `FlexWrap::Balanced`.
-fn flex_collect_balanced_lines(
-  items : ArrayView[FlexItem],
+/// Collect flex items into balanced lines directly inside `line_pool` (`FlexWrap::Balanced`).
+fn flex_collect_balanced_lines_slots_into(
+  items : ArrayView[FlexSlot],
   known_main_size_is_definite : Bool,
-  main_available : AvailableSpace,
+  main_available : CompactAvail,
   gap_main : Double,
   flex_line_count : Int32?,
-) -> Array[FlexLine] {
+  line_pool : Array[FlexLineSlot],
+) -> Int32 {
   let n = items.length()
-  let lines : Array[FlexLine] = []
+  let mut line_count = 0
   if n == 0 {
-    return lines
+    return 0
   }
-  if main_available == MinContent {
+  if main_available.tag == 1 {
     for i in 0..<n {
-      lines.push(FlexLine::new(start=i, count=1))
+      line_count = push_flex_line_slot(line_pool, line_count, i, 1)
     }
-    return lines
+    return line_count
   }
-  let eff_avail : AvailableSpace = if known_main_size_is_definite {
+  let eff_avail : CompactAvail = if known_main_size_is_definite {
     main_available
   } else {
-    MaxContent
+    CompactAvail::max_content()
   }
-  if eff_avail == MinContent {
+  if eff_avail.tag == 1 {
     for i in 0..<n {
-      lines.push(FlexLine::new(start=i, count=1))
+      line_count = push_flex_line_slot(line_pool, line_count, i, 1)
     }
-    return lines
+    return line_count
   }
-  let line_limit = match eff_avail {
-    Definite(v) => v
-    _ => BAL_INF
-  }
+  let line_limit = if eff_avail.tag == 0 { eff_avail.val } else { BAL_INF }
   let min_lines = match flex_line_count {
     Some(c) => if c < 1 { 1 } else { c }
     None => 1
@@ -210,8 +208,8 @@ fn flex_collect_balanced_lines(
   )
   let mut start = 0
   for cnt in counts {
-    lines.push(FlexLine::new(start~, count=cnt))
+    line_count = push_flex_line_slot(line_pool, line_count, start, cnt)
     start = start + cnt
   }
-  lines
+  line_count
 }

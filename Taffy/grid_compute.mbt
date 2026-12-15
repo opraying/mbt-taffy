@@ -1098,7 +1098,7 @@ pub fn compute_grid_layout_with_measure(
     clip: gclip,
   })
   // Grid container first baseline (CSS Grid §10.6): first row baseline participant, else first item.
-  let mut grid_baseline : Double? = None
+  let mut grid_baseline = OptF64::none()
   if items.length() > 0 {
     let mut min_row = items[0].row_start
     for it in items {
@@ -1110,16 +1110,16 @@ pub fn compute_grid_layout_with_measure(
       if it.row_start == min_row &&
         it.participates_in_baseline(tree.style(it.node)) {
         if it.baseline.is_some() {
-          grid_baseline = Some(it.y_position + it.baseline.get())
+          grid_baseline = OptF64::some(it.y_position + it.baseline.get())
           break
         }
       }
     }
-    if grid_baseline is None {
+    if grid_baseline.is_none() {
       for it in items {
         if it.row_start == min_row {
           if it.baseline.is_some() {
-            grid_baseline = Some(it.y_position + it.baseline.get())
+            grid_baseline = OptF64::some(it.y_position + it.baseline.get())
             break
           }
         }
@@ -1129,7 +1129,7 @@ pub fn compute_grid_layout_with_measure(
   layout_output_box(
     width,
     height,
-    grid_baseline,
+    grid_baseline.to_opt(),
     final_ov.left,
     final_ov.top,
     final_ov.right,

@@ -17,6 +17,7 @@ pub impl Show for DetailedGridTrackPos with fn output(self, logger) {
 
 ///|
 /// Computed track counts and positions along one grid axis (columns or rows).
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct DetailedGridTracksInfo {
   negative_implicit : Int32
@@ -39,6 +40,7 @@ pub impl Show for DetailedGridTracksInfo with fn output(self, logger) {
 
 ///|
 /// Detailed computed grid layout metadata attached to Grid containers via `DetailedLayoutInfo::DetailedGrid`.
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct DetailedGridInfo {
   columns : DetailedGridTracksInfo

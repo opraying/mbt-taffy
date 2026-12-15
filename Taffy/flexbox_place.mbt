@@ -41,6 +41,27 @@ pub fn flex_determine_available_space(
 }
 
 ///|
+#inline
+fn flex_slot_height_is_definite(
+  item : FlexSlot,
+  item_style : LayoutStyle,
+  constants : FlexConsts,
+) -> Bool {
+  if constants.is_row {
+    let cross_auto_margins = item.margin_cross_start_auto ||
+      item.margin_cross_end_auto
+    let stretched = !cross_auto_margins &&
+      (
+        item_style.height == Stretch ||
+        (item.align_self == Stretch && item_style.height == Auto)
+      )
+    stretched || item.style_cross_size.is_some()
+  } else {
+    constants.has_definite_main || item.flex_basis_is_definite
+  }
+}
+
+///|
 /// taffy `item_known_dimension_definiteness` (height component): whether the
 /// item's height is definite for percentage resolution of its contents.
 pub fn flex_item_height_is_definite(
@@ -63,25 +84,20 @@ pub fn flex_item_height_is_definite(
 }
 
 ///|
-#inline(never)
-fn flex_item_from_style(
-  child : NodeId,
-  order : UInt32,
+fn flex_populate_slot_from_style(
+  item : FlexSlot,
   style : LayoutStyle,
-  constants : FlexAlgoConstants,
-  percent_w : Double?,
+  constants : FlexConsts,
+  percent_w : OptF64,
   calc_resolver : ((Int32, Double) -> Double)?,
-) -> FlexItem? {
+) -> Bool {
   if style.display == DisplayNone || style.position.is_out_of_flow() {
-    // Out of flow: placed by the containing block (`oof` candidates).
-    return None
+    return false
   }
   let align0 = match style.align_self {
     Some(a) => flex_resolve_normal_alignment(a)
     None => constants.align_items
   }
-  // taffy `resolve_self_relative`: in a column container (inline cross axis)
-  // `self-start`/`self-end` resolve against the item's own direction.
   let align = if !constants.is_row &&
     style.writing_direction.is_rtl() != constants.is_rtl {
     let flipped = match align0.keyword() {
@@ -97,7 +113,6 @@ fn flex_item_from_style(
   } else {
     align0
   }
-  let item = FlexItem::new(child, order~)
   item.flex_grow = style.flex_grow
   item.flex_shrink = style.flex_shrink
   item.align_self = align
@@ -106,13 +121,7 @@ fn flex_item_from_style(
   } else {
     style.overflow_y
   }
-  let cm = resolve_style_margin(style, percent_w, calc_resolver)
-  // Margins are stored in flex-axis logical terms: `main_start` /
-  // `cross_start` are the margins at the flex-start edges, which are the
-  // physical end edges when reversed (RTL row / reverse direction for
-  // main; wrap-reverse for row cross; RTL XOR wrap-reverse for column
-  // cross). Final placement mirrors RTL coordinates, so logical margins
-  // keep auto-margin distribution and alignment consistent.
+  let cm = resolve_style_margin_opt(style, percent_w, calc_resolver)
   let main_start_is_end = if constants.is_row {
     constants.is_rtl != constants.dir.is_reverse()
   } else {
@@ -187,7 +196,6 @@ fn flex_item_from_style(
   } else {
     phys_cross_end_auto
   }
-  // Auto margins contribute 0 until free-space distribute.
   if item.margin_main_start_auto {
     item.margin_main_start = 0.0
   }
@@ -200,7 +208,49 @@ fn flex_item_from_style(
   if item.margin_cross_end_auto {
     item.margin_cross_end = 0.0
   }
-  Some(item)
+  true
+}
+
+///|
+fn flex_generate_slots_into(
+  tree : LayoutTree,
+  node : NodeId,
+  constants : FlexConsts,
+  pool : Array[FlexSlot],
+) -> Int32 {
+  let children = tree.children(node)
+  let mut count = 0
+  let mut order : UInt32 = 0U
+  let percent_main = if constants.known_main_size_is_definite {
+    OptF64::some(constants.inner_main)
+  } else {
+    OptF64::none()
+  }
+  let percent_w = if constants.is_row {
+    percent_main
+  } else if constants.has_definite_cross {
+    OptF64::some(constants.inner_cross)
+  } else {
+    OptF64::none()
+  }
+  for child in children {
+    let cs = tree.style(child)
+    if cs.display == DisplayNone || cs.position.is_out_of_flow() {
+      continue
+    }
+    let slot = ensure_flex_slot(pool, count, child, order)
+    if flex_populate_slot_from_style(
+        slot,
+        cs,
+        constants,
+        percent_w,
+        tree.calc_resolver,
+      ) {
+      count = count + 1
+      order = order + 1U
+    }
+  }
+  count
 }
 
 ///|
@@ -210,38 +260,16 @@ pub fn flex_generate_anonymous_items(
   node : NodeId,
   constants : FlexAlgoConstants,
 ) -> Array[FlexItem] {
-  let children = tree.children(node)
-  // Pre-sized: one allocation instead of log2(n) grow-and-copy steps.
-  let items : Array[FlexItem] = Array(capacity=children.length())
-  let mut order : UInt32 = 0U
-  let percent_main = if constants.known_main_size_is_definite {
-    Some(constants.inner_main)
-  } else {
-    None
-  }
-  let percent_w = if constants.is_row {
-    percent_main
-  } else if constants.has_definite_cross {
-    Some(constants.inner_cross)
-  } else {
-    None
-  }
-  for child in children {
-    match
-      flex_item_from_style(
-        child,
-        order,
-        tree.style(child),
-        constants,
-        percent_w,
-        tree.calc_resolver,
-      ) {
-      Some(item) => {
-        items.push(item)
-        order = order + 1U
-      }
-      None => ()
-    }
+  let tmp : Array[FlexSlot] = []
+  let n = flex_generate_slots_into(
+    tree,
+    node,
+    flex_consts_from_public(constants),
+    tmp,
+  )
+  let items : Array[FlexItem] = Array(capacity=n)
+  for i = 0; i < n; i = i + 1 {
+    items.push(flex_slot_to_public(tmp[i]))
   }
   items
 }
@@ -256,6 +284,27 @@ pub fn flex_sum_outer_main(items : ArrayView[FlexItem], gap : Double) -> Double 
   let mut sum = 0.0
   for item in items {
     sum = sum + item.target_main + item.margin_main_sum()
+  }
+  sum + flex_sum_axis_gaps(gap, n)
+}
+
+///|
+fn flex_sum_outer_main_intrinsic_slots(
+  items : ArrayView[FlexSlot],
+  gap : Double,
+) -> Double {
+  let n = items.length()
+  if n == 0 {
+    return 0.0
+  }
+  let mut sum = 0.0
+  for item in items {
+    let main_contrib = if item.overflow_main == LayoutOverflow::Scroll {
+      item.flex_basis
+    } else {
+      item.target_main
+    }
+    sum = sum + main_contrib + item.margin_main_sum()
   }
   sum + flex_sum_axis_gaps(gap, n)
 }
@@ -299,58 +348,81 @@ pub fn flex_max_outer_cross(items : ArrayView[FlexItem]) -> Double {
 }
 
 ///|
-/// Relative-position offset for a flex item: inline axis (horizontal) follows
-/// the container writing direction (`right` wins in RTL), block axis follows
-/// `top` precedence (taffy `resolve_relative_inset`).
-fn flex_relative_offset(
-  inset : InsetEdges,
-  cb_w : Double?,
-  cb_h : Double?,
-  is_rtl : Bool,
-) -> (Double, Double) {
-  let left = inset_resolve(inset.left, cb_w)
-  let right = inset_resolve(inset.right, cb_w)
-  let top = inset_resolve(inset.top, cb_h)
-  let bottom = inset_resolve(inset.bottom, cb_h)
-  let dx = if is_rtl {
-    match right {
-      Some(v) => 0.0 - v
-      None =>
-        match left {
-          Some(v) => v
-          None => 0.0
-        }
-    }
-  } else {
-    match left {
-      Some(v) => v
-      None =>
-        match right {
-          Some(v) => 0.0 - v
-          None => 0.0
-        }
-    }
-  }
-  let dy = match top {
-    Some(v) => v
-    None =>
-      match bottom {
-        Some(v) => 0.0 - v
-        None => 0.0
+#inline
+fn flex_inset_resolve_opt(dim : Dimension, basis : OptF64) -> OptF64 {
+  match dim {
+    Length(v) => OptF64::some(v)
+    Percent(p) =>
+      if basis.is_some() {
+        OptF64::some(basis.0 * p)
+      } else {
+        OptF64::none()
       }
+    Calc(id) =>
+      if basis.is_some() {
+        match active_calc_resolver.val {
+          Some(f) => OptF64::some(f(id, basis.0))
+          None => OptF64::some(0.0)
+        }
+      } else {
+        OptF64::none()
+      }
+    Auto
+    | Content
+    | Fr(_)
+    | MinContent
+    | MaxContent
+    | FitContent(_)
+    | FitContentPercent(_)
+    | FitContentKeyword
+    | Stretch => OptF64::none()
   }
-  (dx, dy)
 }
 
 ///|
-/// Place all flex items in `lines` with full support for `row-reverse`/`column-reverse`,
-/// `wrap-reverse`, RTL, `border`/`scrollbar_gutter` content-box insets, `position: relative`
-/// offsets, OOF bubbling, and W3C `ScrollableOverflow` accumulation.
-fn flex_place_items_full(
+/// Zero-alloc relative-position offset for a flex item.
+fn flex_relative_offset_opt(
+  inset : InsetEdges,
+  cb_w : OptF64,
+  cb_h : OptF64,
+  is_rtl : Bool,
+) -> F64Pair {
+  let left = flex_inset_resolve_opt(inset.left, cb_w)
+  let right = flex_inset_resolve_opt(inset.right, cb_w)
+  let top = flex_inset_resolve_opt(inset.top, cb_h)
+  let bottom = flex_inset_resolve_opt(inset.bottom, cb_h)
+  let dx = if is_rtl {
+    if right.is_some() {
+      0.0 - right.0
+    } else if left.is_some() {
+      left.0
+    } else {
+      0.0
+    }
+  } else if left.is_some() {
+    left.0
+  } else if right.is_some() {
+    0.0 - right.0
+  } else {
+    0.0
+  }
+  let dy = if top.is_some() {
+    top.0
+  } else if bottom.is_some() {
+    0.0 - bottom.0
+  } else {
+    0.0
+  }
+  { a: dx, b: dy, }
+}
+
+///|
+/// Place all flex items in `lines` with zero intermediate heap boxing.
+fn flex_place_items_slots(
   tree : LayoutTree,
-  items : ArrayView[FlexItem],
-  lines : ArrayView[FlexLine],
-  constants : FlexAlgoConstants,
+  items : ArrayView[FlexSlot],
+  lines : ArrayView[FlexLineSlot],
+  constants : FlexConsts,
   cbi_left : Double,
   cbi_top : Double,
   cbi_right : Double,
@@ -381,7 +453,6 @@ fn flex_place_items_full(
     }
     let gap_sum = flex_sum_axis_gaps(constants.gap_main, line.count)
     let free_raw = constants.inner_main - used_no_gap - gap_sum
-    // Auto margins only absorb positive free space; negative free space stays for justify-content.
     let free_main = if any_auto_margin && free_raw > 0.0 {
       0.0
     } else {
@@ -422,53 +493,58 @@ fn flex_place_items_full(
         (x0, y0)
       }
       let item_style = tree.style(item.node)
-      let cb_w = if constants.is_row {
-        Some(constants.inner_main)
+      let cb_w_opt = if constants.is_row {
+        OptF64::some(constants.inner_main)
       } else {
-        Some(constants.inner_cross)
+        OptF64::some(constants.inner_cross)
       }
-      let cb_h = if constants.is_row {
-        Some(constants.inner_cross)
+      let cb_h_opt = if constants.is_row {
+        OptF64::some(constants.inner_cross)
       } else {
-        Some(constants.inner_main)
+        OptF64::some(constants.inner_main)
       }
       let (rdx, rdy) = if item_style.position.is_relative() {
-        flex_relative_offset(item_style.inset, cb_w, cb_h, constants.is_rtl)
+        let rel = flex_relative_offset_opt(
+          item_style.inset,
+          cb_w_opt,
+          cb_h_opt,
+          constants.is_rtl,
+        )
+        (rel.a, rel.b)
       } else {
         (0.0, 0.0)
       }
       let x = x_flow + rdx
       let y = y_flow + rdy
-      // Height-definiteness: an item whose height is derived from its
-      // contents (auto cross size, not stretched/styled; or an indefinite
-      // flex basis in a column container) passes an indefinite height to
-      // its contents so percentage heights of descendants resolve as auto.
-      let height_definite = flex_item_height_is_definite(
+      let height_definite = flex_slot_height_is_definite(
         item, item_style, constants,
       )
-      let avail : SizeSpace = {
-        width: Definite(w),
-        height: if height_definite {
-          Definite(h)
-        } else {
-          MaxContent
-        },
-      }
-      // Percentages on the item itself (`max-w-[80%]`) resolve against the
-      // container's content box, not the item's own final size.
-      let child_in = LayoutInput::perform_layout_known(
-        avail,
-        Some(w),
+      let child_out = tree.compute_child_layout_fast(
+        item.node,
+        PerformLayout,
+        InherentSize,
+        Both,
+        OptF64::some(w),
         if height_definite {
-          Some(h)
+          OptF64::some(h)
         } else {
-          None
+          OptF64::none()
         },
-      ).with_parent_size(cb_w, cb_h)
-      let child_out = tree.compute_child_layout(item.node, child_in, measure)
+        cb_w_opt,
+        cb_h_opt,
+        CompactAvail::definite(w),
+        if height_definite {
+          CompactAvail::definite(h)
+        } else {
+          CompactAvail::max_content()
+        },
+        false,
+        false,
+        measure,
+      )
       item.offset_main = if constants.is_row { x } else { y }
-      if child_out.first_baseline is Some(_) {
-        item.first_baseline = child_out.first_baseline
+      if child_out.first_baseline is Some(b) {
+        item.first_baseline = OptF64::some(b)
       }
       if child_out.oof_candidates.length() > 0 {
         if bubbled_oof.is_empty() {
@@ -519,7 +595,6 @@ fn flex_place_items_full(
         content_height: child_ch,
         clip: iclip,
       })
-      // Margins are logical; recover physical left/top/right/bottom.
       let main_start_is_end_p = if constants.is_row {
         constants.is_rtl != constants.dir.is_reverse()
       } else {
@@ -612,6 +687,8 @@ pub fn flex_place_items(
   padding : Edges,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Unit {
+  let slots = flex_items_to_slots(items)
+  let line_slots = flex_lines_to_slots(lines)
   let ov_c : ScrollableOverflowContainer = {
     parent_is_scroll_container: false,
     parent_width: if constants.is_row {
@@ -629,11 +706,11 @@ pub fn flex_place_items(
     padding,
   }
   ignore(
-    flex_place_items_full(
+    flex_place_items_slots(
       tree,
-      items,
-      lines,
-      constants,
+      slots[:],
+      line_slots[:],
+      flex_consts_from_public(constants),
       padding.left,
       padding.top,
       padding.right,
@@ -643,6 +720,7 @@ pub fn flex_place_items(
       measure,
     ),
   )
+  flex_slots_copy_back(slots[:], items)
 }
 
 ///|
@@ -650,7 +728,7 @@ pub fn flex_place_items(
 fn flex_collect_oof_candidates(
   tree : LayoutTree,
   node : NodeId,
-  constants : FlexAlgoConstants,
+  constants : FlexConsts,
   cbi_l : Double,
   cbi_r : Double,
   cbi_t : Double,
@@ -789,10 +867,10 @@ fn flex_collect_oof_candidates(
 ///|
 fn flex_row_line0_item_y(
   tree : LayoutTree,
-  lines : ArrayView[FlexLine],
-  it : FlexItem,
+  lines : ArrayView[FlexLineSlot],
+  it : FlexSlot,
   line_idx : Int32,
-  constants : FlexAlgoConstants,
+  constants : FlexConsts,
   cbi_t : Double,
 ) -> Double {
   let n_lines = lines.length()
@@ -833,10 +911,10 @@ fn flex_row_line0_item_y(
 ///|
 fn flex_column_item0_placed_y(
   tree : LayoutTree,
-  items : ArrayView[FlexItem],
-  line0 : FlexLine,
+  items : ArrayView[FlexSlot],
+  line0 : FlexLineSlot,
   target_idx : Int32,
-  constants : FlexAlgoConstants,
+  constants : FlexConsts,
   cbi_t : Double,
 ) -> Double {
   let end = line0.start + line0.count
@@ -913,18 +991,15 @@ fn flex_column_item0_placed_y(
 /// Compute the Flexbox container's first baseline from its first line / item.
 fn flex_compute_container_baseline(
   tree : LayoutTree,
-  items : ArrayView[FlexItem],
-  lines : ArrayView[FlexLine],
-  constants : FlexAlgoConstants,
+  items : ArrayView[FlexSlot],
+  lines : ArrayView[FlexLineSlot],
+  constants : FlexConsts,
   cbi_t : Double,
   is_perform_layout : Bool,
 ) -> Double? {
   if items.length() == 0 || lines.length() == 0 {
     return None
   }
-  // taffy §8.5: baselines come from the startmost line (last line for
-  // wrap-reverse), and for columns from the startmost item in that line
-  // (last in flex order for reverse directions).
   let line_idx = if constants.is_wrap_reverse { lines.length() - 1 } else { 0 }
   let line0 = lines[line_idx]
   if line0.count == 0 {
@@ -934,23 +1009,19 @@ fn flex_compute_container_baseline(
     let end0 = line0.start + line0.count
     let mut cand = line0.start
     for i = line0.start; i < end0; i = i + 1 {
-      if flex_participates_in_baseline_alignment(items[i], true) {
+      if flex_participates_in_baseline_slot(items[i], true) {
         cand = i
         break
       }
     }
     let it = items[cand]
-    // Inner baseline: participating items carry a computed baseline field
-    // (incl. cross-start margin); otherwise synthesize from the item's
-    // measured first baseline, falling back to its border-box bottom.
-    let participates = flex_participates_in_baseline_alignment(it, true)
+    let participates = flex_participates_in_baseline_slot(it, true)
     let raw_inner = if participates && it.baseline != 0.0 {
       it.baseline - it.margin_cross_start
+    } else if it.first_baseline.is_some() {
+      it.first_baseline.0
     } else {
-      match it.first_baseline {
-        Some(b) => b
-        None => it.target_cross
-      }
+      it.target_cross
     }
     let inner_b = if tree.style(it.node).overflow_y.is_scroll_container() {
       let clamped = if raw_inner > it.target_cross {
@@ -979,9 +1050,10 @@ fn flex_compute_container_baseline(
     } else {
       flex_column_item0_placed_y(tree, items, line0, idx, constants, cbi_t)
     }
-    let raw_b = match it0.first_baseline {
-      Some(b) => b
-      None => it0.target_main
+    let raw_b = if it0.first_baseline.is_some() {
+      it0.first_baseline.0
+    } else {
+      it0.target_main
     }
     let child_b = if tree.style(it0.node).overflow_y.is_scroll_container() {
       let clamped = if raw_b > it0.target_main {

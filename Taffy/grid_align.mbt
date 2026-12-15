@@ -338,103 +338,107 @@ fn grid_align_and_position_item_full(
   }
   // Resolve sizing keywords on grid item (`min-content`, `max-content`, `fit-content`, `stretch`).
   let kw_w = if inherent_w.is_none() {
-    resolve_sizing_keyword_opt(
+    resolve_sizing_keyword_fast(
       style.width,
       OptF64::some(avail_w_inner),
       area_w_opt,
     )
   } else {
-    None
+    SizingKeywordFast::none()
   }
   let kw_h = if inherent_h.is_none() {
-    resolve_sizing_keyword_opt(
+    resolve_sizing_keyword_fast(
       style.height,
       OptF64::some(avail_h_inner),
       area_h_opt,
     )
   } else {
-    None
+    SizingKeywordFast::none()
   }
-  let area_w_box : Double? = Some(area_w)
-  let area_h_box : Double? = Some(area_h)
   let mut w_opt : OptF64 = if inherent_w.is_some() {
     inherent_w
+  } else if kw_w.tag == 1 {
+    OptF64::some(kw_w.val)
+  } else if kw_w.tag >= 2 {
+    let out = tree.measure_child_size_fast(
+      item.node,
+      InherentSize,
+      Horizontal,
+      OptF64::none(),
+      OptF64::none(),
+      area_w_opt,
+      area_h_opt,
+      kw_w.measure_avail(),
+      CompactAvail::definite(avail_h_inner),
+      false,
+      false,
+      measure,
+    )
+    OptF64::some(out.width)
+  } else if justify == Stretch && !ma.left && !ma.right {
+    OptF64::some(avail_w_inner)
   } else {
-    match kw_w {
-      Some(Exact(v)) => OptF64::some(v)
-      Some(Measure(avs)) => {
-        let out = tree.measure_child_size(
-          item.node,
-          LayoutInput::compute_size_axis(
-            { width: avs, height: Definite(avail_h_inner), },
-            Horizontal,
-            parent_width=area_w_box,
-            parent_height=area_h_box,
-          ),
-          measure,
-        )
-        OptF64::some(out.width)
-      }
-      None =>
-        if justify == Stretch && !ma.left && !ma.right {
-          OptF64::some(avail_w_inner)
-        } else {
-          OptF64::none()
-        }
-    }
+    OptF64::none()
   }
   let mut height_is_definite = true
   let mut h_opt : OptF64 = if inherent_h.is_some() {
     inherent_h
+  } else if kw_h.tag == 1 {
+    OptF64::some(kw_h.val)
+  } else if kw_h.tag >= 2 {
+    height_is_definite = false
+    let av_w = if w_opt.is_some() { w_opt.0 } else { avail_w_inner }
+    let out = tree.measure_child_size_fast(
+      item.node,
+      InherentSize,
+      Vertical,
+      w_opt,
+      OptF64::none(),
+      area_w_opt,
+      area_h_opt,
+      CompactAvail::definite(av_w),
+      kw_h.measure_avail(),
+      false,
+      false,
+      measure,
+    )
+    OptF64::some(out.height)
+  } else if align == Stretch && !ma.top && !ma.bottom {
+    OptF64::some(avail_h_inner)
   } else {
-    match kw_h {
-      Some(Exact(v)) => OptF64::some(v)
-      Some(Measure(avs)) => {
-        height_is_definite = false
-        let out = tree.measure_child_size(
-          item.node,
-          LayoutInput::compute_size_axis(
-            {
-              width: Definite(
-                if w_opt.is_some() {
-                  w_opt.0
-                } else {
-                  avail_w_inner
-                },
-              ),
-              height: avs,
-            },
-            Vertical,
-            known_width=w_opt.to_opt(),
-            parent_width=area_w_box,
-            parent_height=area_h_box,
-          ),
-          measure,
-        )
-        OptF64::some(out.height)
-      }
-      None =>
-        if align == Stretch && !ma.top && !ma.bottom {
-          OptF64::some(avail_h_inner)
-        } else {
-          OptF64::none()
-        }
-    }
+    OptF64::none()
   }
   let ar_pair = size_apply_aspect_ratio_opt(w_opt, h_opt, style.aspect_ratio)
   w_opt = flex_clamp_opt(ar_pair.a, min_w, max_w)
   h_opt = flex_clamp_opt(ar_pair.b, min_h, max_h)
-  let child_avail : SizeSpace = {
-    width: Definite(if w_opt.is_some() { w_opt.0 } else { avail_w_inner }),
-    height: Definite(if h_opt.is_some() { h_opt.0 } else { avail_h_inner }),
-  }
-  let child_known_h = if height_is_definite { h_opt.to_opt() } else { None }
-  let child_in = LayoutInput::perform_layout_known(
-    child_avail,
-    w_opt.to_opt(),
+  let child_known_h = if height_is_definite { h_opt } else { OptF64::none() }
+  let child_out = tree.compute_child_layout_fast(
+    item.node,
+    PerformLayout,
+    InherentSize,
+    Both,
+    w_opt,
     child_known_h,
-  ).with_parent_size(area_w_box, area_h_box)
-  let child_out = tree.compute_child_layout(item.node, child_in, measure)
+    area_w_opt,
+    area_h_opt,
+    CompactAvail::definite(
+      if w_opt.is_some() {
+        w_opt.0
+      } else {
+        avail_w_inner
+      },
+    ),
+    CompactAvail::definite(
+      if h_opt.is_some() {
+        h_opt.0
+      } else {
+        avail_h_inner
+      },
+    ),
+    false,
+    false,
+    measure,
+  )
   let final_w = if w_opt.is_some() {
     w_opt.0
   } else {
@@ -502,15 +506,20 @@ fn grid_align_and_position_item_full(
   let y0 = grid_align_item_within_area(
     area_top, area_h, eff_align, final_h, mt, mb,
   )
-  let (rdx, rdy) = if style.position.is_relative() {
+  let rel = if style.position.is_relative() {
     // Relative inset precedence follows the container writing direction:
     // `right` wins over `left` in RTL (`resolve_relative_inset`).
-    flex_relative_offset(style.inset, Some(area_w), Some(area_h), is_rtl)
+    flex_relative_offset_opt(
+      style.inset,
+      OptF64::some(area_w),
+      OptF64::some(area_h),
+      is_rtl,
+    )
   } else {
-    (0.0, 0.0)
+    { a: 0.0, b: 0.0, }
   }
-  let x = x0 + rdx
-  let y = y0 + rdy
+  let x = x0 + rel.a
+  let y = y0 + rel.b
   item.y_position = y0
   item.baseline = {
     let raw_base = match child_out.first_baseline {

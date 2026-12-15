@@ -39,6 +39,7 @@ fn OptF64::unwrap_or(self : OptF64, default : Double) -> Double {
 
 ///|
 /// Per-item state for one CSS Grid layout pass (mirroring Taffy 0.16.0 `GridItem`).
+#unsafe_cycle_free
 priv struct GridItemState {
   node : NodeId
   source_order : UInt32
@@ -355,27 +356,33 @@ fn grid_item_measure_contribution(
   let border_box = match known_axis {
     Some(v) => if v < pb_axis { pb_axis } else { v }
     None => {
-      let space : SizeSpace = if is_inline {
-        { width: eff_avail_axis, height: avail_other, }
+      let aw_fast = if is_inline {
+        avail_to_compact(eff_avail_axis)
       } else {
-        { width: avail_other, height: eff_avail_axis, }
+        avail_to_compact(avail_other)
+      }
+      let ah_fast = if is_inline {
+        avail_to_compact(avail_other)
+      } else {
+        avail_to_compact(eff_avail_axis)
       }
       let req_axis : RequestedAxis = if is_inline {
         Horizontal
       } else {
         Vertical
       }
-      let out = tree.measure_child_size(
+      let out = tree.measure_child_size_fast(
         item.node,
-        LayoutInput::compute_size_axis(
-          space,
-          req_axis,
-          known_width=known_w,
-          known_height=known_h,
-          parent_width=area_w,
-          parent_height=area_h,
-          sizing_mode=InherentSize,
-        ),
+        InherentSize,
+        req_axis,
+        OptF64::from_opt(known_w),
+        OptF64::from_opt(known_h),
+        OptF64::from_opt(area_w),
+        OptF64::from_opt(area_h),
+        aw_fast,
+        ah_fast,
+        false,
+        false,
         measure,
       )
       let raw = if is_inline { out.width } else { out.height }

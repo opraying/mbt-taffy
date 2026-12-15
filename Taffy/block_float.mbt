@@ -61,6 +61,7 @@ fn CollapsibleMarginSet::resolve(self : CollapsibleMarginSet) -> Double {
 
 ///|
 /// One placed float rectangle (margin box) inside a BFC.
+#unsafe_cycle_free
 priv struct PlacedFloat {
   side : CssFloat
   top : Double
@@ -71,6 +72,7 @@ priv struct PlacedFloat {
 
 ///|
 /// Multi-float occupancy context for a Block Formatting Context (CSS2 §9.5.1).
+#unsafe_cycle_free
 priv struct FloatBands {
   content_left : Double
   content_right : Double
@@ -600,7 +602,6 @@ fn block_child_known_axes(
 ) -> (Double?, Double?, Bool) {
   let content_w_opt = OptF64::some(content_w)
   let content_h_opt = OptF64::from_opt(content_h)
-  let content_w_box : Double? = Some(content_w)
   let pb = resolve_padding_border_axes_opt(
     child_style,
     content_w_opt,
@@ -630,31 +631,31 @@ fn block_child_known_axes(
     adj_h,
   )
   let kw_w = if resolved_w.is_none() && child_style.width.is_sizing_keyword() {
-    match
-      resolve_sizing_keyword_opt(
-        child_style.width,
-        OptF64::some(stretch_w),
+    let kw = resolve_sizing_keyword_fast(
+      child_style.width,
+      OptF64::some(stretch_w),
+      content_w_opt,
+    )
+    if kw.tag == 1 {
+      OptF64::some(kw.val)
+    } else if kw.tag >= 2 {
+      let out = tree.measure_child_size_fast(
+        child,
+        InherentSize,
+        Horizontal,
+        OptF64::none(),
+        OptF64::none(),
         content_w_opt,
-      ) {
-      None => OptF64::none()
-      Some(Exact(v)) => OptF64::some(v)
-      Some(Measure(space)) => {
-        let out = tree.compute_child_layout(
-          child,
-          {
-            ..LayoutInput::compute_size_axis(
-              { width: space, height: MaxContent, },
-              Horizontal,
-              parent_width=content_w_box,
-              parent_height=content_h,
-            ),
-            collapsible_top: same_bfc,
-            collapsible_bottom: same_bfc,
-          },
-          measure,
-        )
-        OptF64::some(out.width)
-      }
+        content_h_opt,
+        kw.measure_avail(),
+        CompactAvail::max_content(),
+        same_bfc,
+        same_bfc,
+        measure,
+      )
+      OptF64::some(out.width)
+    } else {
+      OptF64::none()
     }
   } else {
     OptF64::none()
@@ -775,27 +776,36 @@ fn block_content_based_width(
     let w_child = if w_child_opt.is_some() {
       w_child_opt.0 + adj_w
     } else {
-      let child_aw = match
-        resolve_sizing_keyword_opt(cs.width, OptF64::none(), OptF64::none()) {
-        Some(Measure(sp)) => sp
-        Some(Exact(v)) => Definite(v)
-        None =>
-          match available_width {
-            Definite(av) => Definite(if av - mx > 0.0 { av - mx } else { 0.0 })
-            other => other
-          }
+      let kw = resolve_sizing_keyword_fast(
+        cs.width,
+        OptF64::none(),
+        OptF64::none(),
+      )
+      let child_aw = if kw.tag == 1 {
+        CompactAvail::definite(kw.val)
+      } else if kw.tag >= 2 {
+        kw.measure_avail()
+      } else {
+        match available_width {
+          Definite(av) =>
+            CompactAvail::definite(if av - mx > 0.0 { av - mx } else { 0.0 })
+          MinContent => CompactAvail::min_content()
+          MaxContent => CompactAvail::max_content()
+        }
       }
       let same_bfc = !block_establishes_new_bfc(cs)
-      let out = tree.compute_child_layout(
+      let out = tree.measure_child_size_fast(
         child,
-        {
-          ..LayoutInput::compute_size_axis(
-            { width: child_aw, height: MaxContent, },
-            Horizontal,
-          ),
-          collapsible_top: same_bfc,
-          collapsible_bottom: same_bfc,
-        },
+        InherentSize,
+        Horizontal,
+        OptF64::none(),
+        OptF64::none(),
+        OptF64::none(),
+        OptF64::none(),
+        child_aw,
+        CompactAvail::max_content(),
+        same_bfc,
+        same_bfc,
         measure,
       )
       out.width

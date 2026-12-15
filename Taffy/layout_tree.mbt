@@ -14,6 +14,7 @@ pub(all) struct ScrollPortInfo {
 
 ///|
 /// One node in the layout tree slab. Context is concrete [`LeafContext`].
+#unsafe_cycle_free
 pub(all) struct LayoutNode {
   mut style : LayoutStyle
   mut parent : NodeId?
@@ -63,12 +64,52 @@ let default_layout_box_singleton : LayoutBox = LayoutBox::new()
 let default_node_flags_singleton : NodeFlags = NodeFlags::default()
 
 ///|
+fn compute_node_style_flags(style : LayoutStyle) -> UInt32 {
+  let mut f = NODE_FLAG_STYLE_VALID
+  if container_depends_on_parent(style) {
+    f = f | NODE_FLAG_DEPS_PARENT
+  }
+  if leaf_sizing_mode_irrelevant(style) {
+    f = f | NODE_FLAG_LEAF_MODE_IRREL
+  }
+  f
+}
+
+///|
+#inline
+fn node_style_depends_on_parent(n : LayoutNode) -> Bool {
+  let modes = n.cache.measure_modes
+  if (modes & NODE_FLAG_STYLE_VALID) != 0U {
+    (modes & NODE_FLAG_DEPS_PARENT) != 0U
+  } else {
+    let f = compute_node_style_flags(n.style)
+    n.cache.measure_modes = (modes & 0xF8FF_FFFFU) | f
+    (f & NODE_FLAG_DEPS_PARENT) != 0U
+  }
+}
+
+///|
+#inline
+fn node_leaf_sizing_irrelevant(n : LayoutNode) -> Bool {
+  let modes = n.cache.measure_modes
+  if (modes & NODE_FLAG_STYLE_VALID) != 0U {
+    (modes & NODE_FLAG_LEAF_MODE_IRREL) != 0U
+  } else {
+    let f = compute_node_style_flags(n.style)
+    n.cache.measure_modes = (modes & 0xF8FF_FFFFU) | f
+    (f & NODE_FLAG_LEAF_MODE_IRREL) != 0U
+  }
+}
+
+///|
 fn LayoutNode::new(style : LayoutStyle, context : LeafContext?) -> LayoutNode {
+  let cache = LayoutCache::new()
+  cache.measure_modes = compute_node_style_flags(style)
   {
     style,
     parent: None,
     children: empty_node_id_arr,
-    cache: LayoutCache::new(),
+    cache,
     unrounded: default_layout_box_singleton,
     detailed: DetailedNone,
     context,
@@ -196,7 +237,11 @@ fn LayoutTree::set_last(
   last : (LayoutInput, LayoutOutput)?,
 ) -> Unit {
   match self.nodes[node.key()] {
-    Some(n) => n.last = last
+    Some(n) => {
+      n.last = last
+      n.cache.measure_modes = n.cache.measure_modes &
+        NODE_LAST_SYNCED_CLEAR_MASK
+    }
     None => abort_dangling_node(node)
   }
 }
@@ -212,13 +257,15 @@ fn LayoutTree::set_last_if_changed(
   output : LayoutOutput,
 ) -> Unit {
   match self.nodes[node.key()] {
-    Some(n) =>
+    Some(n) => {
       match n.last {
         Some((li, lo)) if physical_equal(lo, output) &&
           (physical_equal(li, inputs) || layout_input_eq_nan_safe(li, inputs)) =>
           ()
         _ => n.last = Some((inputs, output))
       }
+      n.cache.measure_modes = n.cache.measure_modes | NODE_FLAG_LAST_SYNCED
+    }
     None => abort_dangling_node(node)
   }
 }
@@ -289,6 +336,8 @@ fn LayoutTree::clear_hidden_node(self : LayoutTree, node : NodeId) -> Unit {
     Some(entry) => {
       entry.clear_cache()
       entry.last = None
+      entry.cache.measure_modes = entry.cache.measure_modes &
+        NODE_LAST_SYNCED_CLEAR_MASK
       if !entry.hoisted.is_empty() {
         entry.hoisted = empty_node_id_arr
       }
@@ -565,6 +614,8 @@ pub fn LayoutTree::set_style(
       }
       n.style = style
       n.clear_cache()
+      n.cache.measure_modes = (n.cache.measure_modes & 0xF8FF_FFFFU) |
+        compute_node_style_flags(style)
       n.parent
     }
     None => abort(dangling_node_msg(node))

@@ -141,6 +141,7 @@ pub impl Show for AxisStaticPosition with fn output(self, logger) {
 
 ///|
 /// Local overflow clip rect in border-box coordinates.
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct ClipRect {
   x : Double
@@ -151,6 +152,7 @@ pub(all) struct ClipRect {
 
 ///|
 /// Parent-relative unrounded layout box (taffy `Layout` parity, including scrollable content size).
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct LayoutBox {
   order : UInt32
@@ -212,6 +214,7 @@ pub fn LayoutBox::with_content_size(
 
 ///|
 /// Inputs to a layout/measure pass (taffy `LayoutInput`).
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct LayoutInput {
   run_mode : RunMode
@@ -366,6 +369,7 @@ pub fn LayoutInput::with_collapsible_margins(
 
 ///|
 /// Result of a layout/measure pass (taffy `LayoutOutput`).
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct LayoutOutput {
   width : Double
@@ -632,6 +636,7 @@ pub fn TableBorderPaint::from_style(
 
 ///|
 /// Per-cell table paint hints stamped by `compute_table_layout`.
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct TableCellPaintInfo {
   /// Separate+empty-cells:Hide on an empty cell → suppress bg/border paint.
@@ -665,6 +670,7 @@ pub(all) enum DetailedLayoutInfo {
 
 ///|
 /// Leaf measure context stored on a node (stands in for Rust `LayoutTree<C>`).
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct LeafContext {
   text : String

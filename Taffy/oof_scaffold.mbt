@@ -64,6 +64,7 @@ pub fn InsetEdges::auto() -> InsetEdges {
 ///|
 /// Bubbling absolute/fixed candidate (taffy `OofCandidate` — static position area & alignment
 /// plus optional float-avoid edges from the collecting BFC).
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct OofCandidate {
   node : NodeId

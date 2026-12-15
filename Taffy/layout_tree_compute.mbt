@@ -170,54 +170,6 @@ pub fn LayoutTree::cache_store(
 }
 
 ///|
-#inline
-fn LayoutTree::cache_get_keys(
-  self : LayoutTree,
-  node : NodeId,
-  run_mode : RunMode,
-  mode : UInt32,
-  kd_key : UInt64,
-  parent_key : UInt64,
-) -> LayoutOutput? {
-  match self.nodes[node.key()] {
-    Some(n) => n.cache.get_keys(run_mode, mode, kd_key, parent_key)
-    None => abort_dangling_node(node)
-  }
-}
-
-///|
-#inline
-fn LayoutTree::cache_get_measure_keys(
-  self : LayoutTree,
-  node : NodeId,
-  mode : UInt32,
-  kd_key : UInt64,
-  parent_key : UInt64,
-) -> MeasureSize {
-  match self.nodes[node.key()] {
-    Some(n) => n.cache.get_measure_keys(mode, kd_key, parent_key)
-    None => abort_dangling_node(node)
-  }
-}
-
-///|
-#inline
-fn LayoutTree::cache_store_keys(
-  self : LayoutTree,
-  node : NodeId,
-  run_mode : RunMode,
-  mode : UInt32,
-  kd_key : UInt64,
-  parent_key : UInt64,
-  output : LayoutOutput,
-) -> Unit {
-  match self.nodes[node.key()] {
-    Some(n) => n.cache.store_keys(run_mode, mode, kd_key, parent_key, output)
-    None => abort_dangling_node(node)
-  }
-}
-
-///|
 /// `LayoutTree::cache_clear` layout helper.
 #inline
 pub fn LayoutTree::cache_clear(self : LayoutTree, node : NodeId) -> Unit {
@@ -388,25 +340,6 @@ fn container_depends_on_parent(style : LayoutStyle) -> Bool {
 }
 
 ///|
-/// Whether `compute_child_layout` should drop `parent_width`/`parent_height`
-/// from the cache key (a container with no parent-relative lengths lays out the
-/// same under any parent size).
-#inline
-fn LayoutTree::child_cache_drops_parent(
-  self : LayoutTree,
-  node : NodeId,
-  inputs : LayoutInput,
-) -> Bool {
-  if inputs.parent_width is None && inputs.parent_height is None {
-    return false
-  }
-  match self.nodes[node.key()] {
-    Some(n) => n.children.length() > 0 && !container_depends_on_parent(n.style)
-    None => abort_dangling_node(node)
-  }
-}
-
-///|
 fn leaf_width_is_simple(style : LayoutStyle) -> Bool {
   !dim_depends_on_available(style.width) &&
   !dim_depends_on_available(style.min_width) &&
@@ -535,17 +468,21 @@ fn LayoutTree::find_leaf_measured_hit(
   ctx : LeafContext?,
   input : LayoutInput,
 ) -> LayoutOutput? {
-  let measured = match self.nodes[node.key()] {
+  let (measured, mode_irrelevant) = match self.nodes[node.key()] {
     Some(n) =>
       match n.measured {
         None => return None
-        Some(m) => if m.is_empty() { return None } else { m }
+        Some(m) =>
+          if m.is_empty() {
+            return None
+          } else {
+            (m, node_leaf_sizing_irrelevant(n))
+          }
       }
     None => abort(dangling_node_msg(node))
   }
   let dep_pw = leaf_depends_on_parent_width(style)
   let dep_ph = leaf_depends_on_parent_height(style)
-  let mode_irrelevant = leaf_sizing_mode_irrelevant(style)
   // Tier 1: exact-input deduplication across RunMode / RequestedAxis (and parent size when unused).
   for pair in measured {
     let (asked, out) = pair
@@ -707,34 +644,48 @@ fn synthesized_first_baseline(
 }
 
 ///|
-/// Central child layout dispatch (taffy `View::compute_child_layout` + cache).
-/// Supports all CSS display modes (Flex, Grid, Block, Table).
-pub fn LayoutTree::compute_child_layout(
+#inline
+fn make_layout_input_from_fast(
+  run_mode : RunMode,
+  sizing_mode : SizingMode,
+  axis : RequestedAxis,
+  known_width : OptF64,
+  known_height : OptF64,
+  parent_width : OptF64,
+  parent_height : OptF64,
+  avail_width : CompactAvail,
+  avail_height : CompactAvail,
+  collapsible_top : Bool,
+  collapsible_bottom : Bool,
+) -> LayoutInput {
+  {
+    run_mode,
+    sizing_mode,
+    axis,
+    available: {
+      width: compact_to_avail(avail_width),
+      height: compact_to_avail(avail_height),
+    },
+    known_width: known_width.to_opt(),
+    known_height: known_height.to_opt(),
+    parent_width: parent_width.to_opt(),
+    parent_height: parent_height.to_opt(),
+    collapsible_top,
+    collapsible_bottom,
+  }
+}
+
+///|
+fn LayoutTree::compute_child_layout_miss(
   self : LayoutTree,
   node : NodeId,
+  n : LayoutNode,
   inputs : LayoutInput,
+  mode : UInt32,
+  kd_key : UInt64,
+  parent_key : UInt64,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
-  if inputs.run_mode == PerformHiddenLayout {
-    return compute_hidden_layout(self, node, measure)
-  }
-  let drops_parent = self.child_cache_drops_parent(node, inputs)
-  let mode = cache_mode_bits(inputs)
-  let kd_key = cache_kd_key(inputs)
-  let parent_key = if drops_parent {
-    cache_parent_key_dropped(inputs)
-  } else {
-    cache_parent_key(inputs)
-  }
-  match self.cache_get_keys(node, inputs.run_mode, mode, kd_key, parent_key) {
-    Some(hit) => {
-      if inputs.run_mode == PerformLayout {
-        self.set_last_if_changed(node, inputs, hit)
-      }
-      return hit
-    }
-    None => ()
-  }
   if inputs.run_mode == PerformLayout {
     self.compute_count += 1
   }
@@ -744,8 +695,8 @@ pub fn LayoutTree::compute_child_layout(
     active_calc_resolver.val = self.calc_resolver
   }
   defer (if swap_calc { active_calc_resolver.val = prev_calc })
-  let style = self.style(node)
-  let has_children = self.child_count(node) > 0
+  let style = n.style
+  let has_children = n.children.length() > 0
   let mut eff_inputs = inputs
   if has_children && (style.contain.size || style.contain.inline_size) {
     let pw = match inputs.parent_width {
@@ -815,16 +766,10 @@ pub fn LayoutTree::compute_child_layout(
   } else {
     parent_key
   }
-  self.cache_store_keys(
-    node,
-    inputs.run_mode,
-    mode,
-    kd_key,
-    store_parent_key,
-    output,
-  )
+  n.cache.store_keys(inputs.run_mode, mode, kd_key, store_parent_key, output)
   if inputs.run_mode == PerformLayout {
-    self.set_last(node, Some((inputs, output)))
+    n.last = Some((inputs, output))
+    n.cache.measure_modes = n.cache.measure_modes | NODE_FLAG_LAST_SYNCED
     // Write a simple unrounded box for leaves / stubs so callers can read frames.
     if !has_children ||
       (
@@ -865,20 +810,23 @@ pub fn LayoutTree::compute_child_layout(
 }
 
 ///|
-/// Fast `ComputeSize` child measurement returning a 24B `#valtype MeasureSize`
-/// with zero `LayoutOutput`/`Double?` heap allocation on cache hit.
-fn LayoutTree::measure_child_size(
+/// Central child layout dispatch (taffy `View::compute_child_layout` + cache).
+/// Supports all CSS display modes (Flex, Grid, Block, Table).
+pub fn LayoutTree::compute_child_layout(
   self : LayoutTree,
   node : NodeId,
   inputs : LayoutInput,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
-) -> MeasureSize {
-  if inputs.run_mode != ComputeSize {
-    return MeasureSize::from_output(
-      self.compute_child_layout(node, inputs, measure),
-    )
+) -> LayoutOutput {
+  if inputs.run_mode == PerformHiddenLayout {
+    return compute_hidden_layout(self, node, measure)
   }
-  let drops_parent = self.child_cache_drops_parent(node, inputs)
+  let n = self.require(node)
+  let drops_parent = (
+      !(inputs.parent_width is None) || !(inputs.parent_height is None)
+    ) &&
+    n.children.length() > 0 &&
+    !node_style_depends_on_parent(n)
   let mode = cache_mode_bits(inputs)
   let kd_key = cache_kd_key(inputs)
   let parent_key = if drops_parent {
@@ -886,11 +834,135 @@ fn LayoutTree::measure_child_size(
   } else {
     cache_parent_key(inputs)
   }
-  let hit = self.cache_get_measure_keys(node, mode, kd_key, parent_key)
+  match n.cache.get_keys(inputs.run_mode, mode, kd_key, parent_key) {
+    Some(hit) => {
+      if inputs.run_mode == PerformLayout {
+        self.set_last_if_changed(node, inputs, hit)
+      }
+      return hit
+    }
+    None => ()
+  }
+  self.compute_child_layout_miss(
+    node, n, inputs, mode, kd_key, parent_key, measure,
+  )
+}
+
+///|
+/// Zero-alloc `ComputeSize` child measurement taking bare scalars (`OptF64`,
+/// `CompactAvail`) so cache hits never box `LayoutInput` or `LayoutOutput`.
+fn LayoutTree::measure_child_size_fast(
+  self : LayoutTree,
+  node : NodeId,
+  sizing_mode : SizingMode,
+  axis : RequestedAxis,
+  known_width : OptF64,
+  known_height : OptF64,
+  parent_width : OptF64,
+  parent_height : OptF64,
+  avail_width : CompactAvail,
+  avail_height : CompactAvail,
+  collapsible_top : Bool,
+  collapsible_bottom : Bool,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> MeasureSize {
+  let n = self.require(node)
+  let drops_parent = (parent_width.is_some() || parent_height.is_some()) &&
+    n.children.length() > 0 &&
+    !node_style_depends_on_parent(n)
+  let mode = cache_mode_bits_fast(
+    sizing_mode, collapsible_top, collapsible_bottom,
+  )
+  let kd_key = cache_kd_key_fast(
+    known_width, known_height, avail_width, avail_height,
+  )
+  let parent_key = if drops_parent {
+    cache_parent_key_dropped_fast(axis)
+  } else {
+    cache_parent_key_fast(parent_width, parent_height, axis)
+  }
+  let hit = n.cache.get_measure_keys(mode, kd_key, parent_key)
   if hit.is_hit() {
     return hit
   }
-  MeasureSize::from_output(self.compute_child_layout(node, inputs, measure))
+  let inputs = make_layout_input_from_fast(
+    ComputeSize,
+    sizing_mode,
+    axis,
+    known_width,
+    known_height,
+    parent_width,
+    parent_height,
+    avail_width,
+    avail_height,
+    collapsible_top,
+    collapsible_bottom,
+  )
+  MeasureSize::from_output(
+    self.compute_child_layout_miss(
+      node, n, inputs, mode, kd_key, parent_key, measure,
+    ),
+  )
+}
+
+///|
+/// Zero-alloc `PerformLayout` / generic child dispatch taking bare scalars
+/// so `PerformLayout` cache hits with `NODE_FLAG_LAST_SYNCED` allocate 0 bytes.
+fn LayoutTree::compute_child_layout_fast(
+  self : LayoutTree,
+  node : NodeId,
+  run_mode : RunMode,
+  sizing_mode : SizingMode,
+  axis : RequestedAxis,
+  known_width : OptF64,
+  known_height : OptF64,
+  parent_width : OptF64,
+  parent_height : OptF64,
+  avail_width : CompactAvail,
+  avail_height : CompactAvail,
+  collapsible_top : Bool,
+  collapsible_bottom : Bool,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> LayoutOutput {
+  if run_mode == PerformHiddenLayout {
+    return compute_hidden_layout(self, node, measure)
+  }
+  let n = self.require(node)
+  let drops_parent = (parent_width.is_some() || parent_height.is_some()) &&
+    n.children.length() > 0 &&
+    !node_style_depends_on_parent(n)
+  let mode = cache_mode_bits_fast(
+    sizing_mode, collapsible_top, collapsible_bottom,
+  )
+  let kd_key = cache_kd_key_fast(
+    known_width, known_height, avail_width, avail_height,
+  )
+  let parent_key = if drops_parent {
+    cache_parent_key_dropped_fast(axis)
+  } else {
+    cache_parent_key_fast(parent_width, parent_height, axis)
+  }
+  match n.cache.get_keys(run_mode, mode, kd_key, parent_key) {
+    Some(hit) => {
+      if run_mode == PerformLayout &&
+        (n.cache.measure_modes & NODE_FLAG_LAST_SYNCED) == 0U {
+        let inputs = make_layout_input_from_fast(
+          run_mode, sizing_mode, axis, known_width, known_height, parent_width, parent_height,
+          avail_width, avail_height, collapsible_top, collapsible_bottom,
+        )
+        self.set_last_if_changed(node, inputs, hit)
+      }
+      return hit
+    }
+    None => ()
+  }
+  let inputs = make_layout_input_from_fast(
+    run_mode, sizing_mode, axis, known_width, known_height, parent_width, parent_height,
+    avail_width, avail_height, collapsible_top, collapsible_bottom,
+  )
+  self.compute_child_layout_miss(
+    node, n, inputs, mode, kd_key, parent_key, measure,
+  )
 }
 
 ///|

@@ -128,6 +128,105 @@ fn cache_axis_bits(axis : RequestedAxis) -> UInt64 {
 }
 
 ///|
+/// Packed per-node flags stored in unused upper bits 24..27 of `LayoutCache.measure_modes`
+/// (slots 0..7 occupy bits 0..23). Zero `.mbti` struct change.
+const NODE_FLAG_STYLE_VALID : UInt32 = 0x0100_0000U
+
+///|
+const NODE_FLAG_DEPS_PARENT : UInt32 = 0x0200_0000U
+
+///|
+const NODE_FLAG_LEAF_MODE_IRREL : UInt32 = 0x0400_0000U
+
+///|
+const NODE_FLAG_LAST_SYNCED : UInt32 = 0x0800_0000U
+
+///|
+const NODE_STYLE_FLAGS_MASK : UInt32 = 0x0700_0000U
+
+///|
+const NODE_LAST_SYNCED_CLEAR_MASK : UInt32 = 0xF7FF_FFFFU
+
+///|
+#inline
+fn opt_f64_cache_key(v : OptF64) -> UInt32 {
+  if v.is_some() {
+    f64_to_nonneg_f32_bits(v.0)
+  } else {
+    CACHE_F32_POS_INF
+  }
+}
+
+///|
+#inline
+fn compact_avail_cache_key(avs : CompactAvail) -> UInt32 {
+  if avs.tag == 0 {
+    f64_to_nonneg_f32_bits(avs.val) | 0x80000000U
+  } else if avs.tag == 1 {
+    CACHE_F32_NEG_INF
+  } else {
+    CACHE_F32_POS_INF
+  }
+}
+
+///|
+#inline
+fn mixed_axis_cache_key_fast(kd : OptF64, avs : CompactAvail) -> UInt32 {
+  if kd.is_some() {
+    f64_to_nonneg_f32_bits(kd.0)
+  } else {
+    compact_avail_cache_key(avs)
+  }
+}
+
+///|
+#inline
+fn cache_kd_key_fast(
+  known_width : OptF64,
+  known_height : OptF64,
+  avail_width : CompactAvail,
+  avail_height : CompactAvail,
+) -> UInt64 {
+  let kd_hi = mixed_axis_cache_key_fast(known_width, avail_width).to_uint64()
+  let kd_lo = mixed_axis_cache_key_fast(known_height, avail_height).to_uint64()
+  (kd_hi << 32) | kd_lo
+}
+
+///|
+#inline
+fn cache_parent_key_fast(
+  parent_width : OptF64,
+  parent_height : OptF64,
+  axis : RequestedAxis,
+) -> UInt64 {
+  let pw_hi = opt_f64_cache_key(parent_width).to_uint64()
+  let ph_lo = opt_f64_cache_key(parent_height).to_uint64()
+  (((pw_hi << 32) | ph_lo) & CACHE_NON_SIGN_MASK) | cache_axis_bits(axis)
+}
+
+///|
+#inline
+fn cache_parent_key_dropped_fast(axis : RequestedAxis) -> UInt64 {
+  let none_half = CACHE_F32_POS_INF.to_uint64()
+  (((none_half << 32) | none_half) & CACHE_NON_SIGN_MASK) |
+  cache_axis_bits(axis)
+}
+
+///|
+#inline
+fn cache_mode_bits_fast(
+  sizing_mode : SizingMode,
+  collapsible_top : Bool,
+  collapsible_bottom : Bool,
+) -> UInt32 {
+  @TaffyKernel.cache_pack_mode(
+    sizing_mode == InherentSize,
+    collapsible_top,
+    collapsible_bottom,
+  ).reinterpret_as_uint()
+}
+
+///|
 /// Parent-size + requested-axis half of `cache_key_bits`.
 #inline
 fn cache_parent_key(input : LayoutInput) -> UInt64 {
@@ -178,6 +277,7 @@ fn cache_axis_valid_for(
 ///   2 `FixedArray`s) with per-slot 3-bit `CacheMode` packed into a single 24-bit `UInt`
 ///   so mixed `ContentSize`/`InherentSize` queries never evict each other
 /// - Bit-packed `UInt64` keys, single-axis/dual-axis `RequestedAxis` reuse, and clock eviction.
+#unsafe_cycle_free
 pub(all) struct LayoutCache {
   mut is_empty_flag : Bool
   mut has_final : Bool
@@ -255,11 +355,12 @@ pub fn LayoutCache::clear(self : LayoutCache) -> Unit {
   self.recently_used = 0U
   self.next_measure_entry = 0
   self.measure_has_baseline = 0U
-  self.measure_modes = 0U
+  self.measure_modes = self.measure_modes & NODE_STYLE_FLAGS_MASK
 }
 
 ///|
 fn LayoutCache::clear_final_only(self : LayoutCache) -> Unit {
+  self.measure_modes = self.measure_modes & NODE_LAST_SYNCED_CLEAR_MASK
   if !self.has_final {
     return
   }

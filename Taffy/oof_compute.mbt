@@ -134,35 +134,38 @@ fn oof_resolve_keyword_axis(
   is_horizontal : Bool,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double? {
-  match resolve_sizing_keyword(dim, Some(stretch_fit), Some(cb_size)) {
-    None => None
-    Some(Exact(v)) => Some(v)
-    Some(Measure(space)) => {
-      let avail : SizeSpace = if is_horizontal {
-        { width: space, height: Definite(avail_h), }
-      } else {
-        { width: Definite(avail_w), height: space, }
-      }
-      let axis : RequestedAxis = if is_horizontal {
-        Horizontal
-      } else {
-        Vertical
-      }
-      let out = tree.compute_child_layout(
-        child,
-        LayoutInput::compute_size_axis(
-          avail,
-          axis,
-          known_width=known_w,
-          known_height=known_h,
-          parent_width=Some(parent_w),
-          parent_height=Some(parent_h),
-          sizing_mode=ContentSize,
-        ),
-        measure,
-      )
-      Some(if is_horizontal { out.width } else { out.height })
+  let kw = resolve_sizing_keyword_fast(
+    dim,
+    OptF64::some(stretch_fit),
+    OptF64::some(cb_size),
+  )
+  if kw.tag == 1 {
+    Some(kw.val)
+  } else if kw.tag >= 2 {
+    let sp = kw.measure_avail()
+    let (aw, ah) = if is_horizontal {
+      (sp, CompactAvail::definite(avail_h))
+    } else {
+      (CompactAvail::definite(avail_w), sp)
     }
+    let axis : RequestedAxis = if is_horizontal { Horizontal } else { Vertical }
+    let out = tree.measure_child_size_fast(
+      child,
+      ContentSize,
+      axis,
+      OptF64::from_opt(known_w),
+      OptF64::from_opt(known_h),
+      OptF64::some(parent_w),
+      OptF64::some(parent_h),
+      aw,
+      ah,
+      false,
+      false,
+      measure,
+    )
+    Some(if is_horizontal { out.width } else { out.height })
+  } else {
+    None
   }
 }
 
@@ -579,22 +582,21 @@ fn compute_oof_layout_with_style(
       if known_h.is_some() && !keyword_h_measured {
         height_is_definite = true
       }
-      let cb_w_box : Double? = Some(cb_w)
-      let cb_h_box : Double? = Some(cb_h)
       let (w0, h0) = if known_w.is_some() && known_h.is_some() {
         (known_w.0, known_h.0)
       } else {
-        let measured = tree.compute_child_layout(
+        let measured = tree.measure_child_size_fast(
           cand.node,
-          LayoutInput::compute_size_axis(
-            SizeSpace::definite(width=avail_w, height=avail_h),
-            Both,
-            known_width=known_w.to_opt(),
-            known_height=known_h.to_opt(),
-            parent_width=cb_w_box,
-            parent_height=cb_h_box,
-            sizing_mode=ContentSize,
-          ),
+          ContentSize,
+          Both,
+          known_w,
+          known_h,
+          OptF64::some(cb_w),
+          OptF64::some(cb_h),
+          CompactAvail::definite(avail_w),
+          CompactAvail::definite(avail_h),
+          false,
+          false,
           measure,
         )
         let mw = if known_w.is_some() {
@@ -671,22 +673,23 @@ fn compute_oof_layout_with_style(
         ) +
         cb_oy
       let x = oof_float_avoid_x(x0, w, cand.avoid_left, cand.avoid_right)
-      let child_out = tree.compute_child_layout(
+      let child_out = tree.compute_child_layout_fast(
         cand.node,
-        {
-          ..LayoutInput::perform_layout_known(
-            SizeSpace::definite(width=avail_w, height=avail_h),
-            Some(w),
-            if height_is_definite {
-              Some(h)
-            } else {
-              None
-            },
-          ),
-          parent_width: cb_w_box,
-          parent_height: cb_h_box,
-          sizing_mode: ContentSize,
+        PerformLayout,
+        ContentSize,
+        Both,
+        OptF64::some(w),
+        if height_is_definite {
+          OptF64::some(h)
+        } else {
+          OptF64::none()
         },
+        OptF64::some(cb_w),
+        OptF64::some(cb_h),
+        CompactAvail::definite(avail_w),
+        CompactAvail::definite(avail_h),
+        false,
+        false,
         measure,
       )
       let oof_clip : ClipRect? = if layout_style_clips(cs) {

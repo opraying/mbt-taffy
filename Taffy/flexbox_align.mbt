@@ -106,10 +106,9 @@ pub fn flex_edges_sum_axes(e : Edges) -> (Double, Double) {
 }
 
 ///|
-/// taffy `AlgoConstants::divided_cross_space`: with a requested line count,
-/// definite cross space is divided between lines (after cross gaps).
-pub fn flex_divided_cross_space(
-  constants : FlexAlgoConstants,
+#inline
+fn flex_divided_cross_space_fast(
+  constants : FlexConsts,
   value : Double,
 ) -> Double {
   if constants.line_count > 1 {
@@ -128,11 +127,29 @@ pub fn flex_divided_cross_space(
 }
 
 ///|
-/// `flex_determine_line_cross_sizes` layout helper.
-pub fn flex_determine_line_cross_sizes(
-  items : ArrayView[FlexItem],
-  lines : ArrayView[FlexLine],
+/// taffy `AlgoConstants::divided_cross_space`: with a requested line count,
+/// definite cross space is divided between lines (after cross gaps).
+pub fn flex_divided_cross_space(
   constants : FlexAlgoConstants,
+  value : Double,
+) -> Double {
+  flex_divided_cross_space_fast(flex_consts_from_public(constants), value)
+}
+
+///|
+#inline
+fn flex_participates_in_baseline_slot(item : FlexSlot, is_row : Bool) -> Bool {
+  is_row &&
+  item.align_self.is_baseline() &&
+  !item.margin_cross_start_auto &&
+  !item.margin_cross_end_auto
+}
+
+///|
+fn flex_determine_line_cross_sizes_slots(
+  items : ArrayView[FlexSlot],
+  lines : ArrayView[FlexLineSlot],
+  constants : FlexConsts,
 ) -> Unit {
   if !constants.is_wrap && constants.has_definite_cross && lines.length() == 1 {
     lines[0].cross_size = constants.inner_cross
@@ -143,7 +160,7 @@ pub fn flex_determine_line_cross_sizes(
     let mut max_baseline = 0.0
     let mut has_baseline = false
     for i = line.start; i < end; i = i + 1 {
-      if flex_participates_in_baseline_alignment(items[i], constants.is_row) {
+      if flex_participates_in_baseline_slot(items[i], constants.is_row) {
         has_baseline = true
         if items[i].baseline > max_baseline {
           max_baseline = items[i].baseline
@@ -157,7 +174,7 @@ pub fn flex_determine_line_cross_sizes(
         item.margin_cross_start +
         item.margin_cross_end
       let contrib = if has_baseline &&
-        flex_participates_in_baseline_alignment(item, constants.is_row) {
+        flex_participates_in_baseline_slot(item, constants.is_row) {
         max_baseline - item.baseline + outer
       } else {
         outer
@@ -175,32 +192,42 @@ pub fn flex_determine_line_cross_sizes(
   // is clamped by the container's own min/max cross size (inner bounds).
   if !constants.is_wrap && lines.length() == 1 {
     let line = lines[0]
-    match constants.max_cross {
-      Some(hi) => {
-        let hi_inner = hi - constants.content_box_cross
-        let cap = if hi_inner < 0.0 { 0.0 } else { hi_inner }
-        if line.cross_size > cap {
-          line.cross_size = cap
-        }
+    if constants.max_cross.is_some() {
+      let hi_inner = constants.max_cross.0 - constants.content_box_cross
+      let cap = if hi_inner < 0.0 { 0.0 } else { hi_inner }
+      if line.cross_size > cap {
+        line.cross_size = cap
       }
-      None => ()
     }
-    match constants.min_cross {
-      Some(lo) => {
-        let lo_inner = lo - constants.content_box_cross
-        if lo_inner > line.cross_size {
-          line.cross_size = lo_inner
-        }
+    if constants.min_cross.is_some() {
+      let lo_inner = constants.min_cross.0 - constants.content_box_cross
+      if lo_inner > line.cross_size {
+        line.cross_size = lo_inner
       }
-      None => ()
     }
   }
 }
 
 ///|
-/// `flex_sum_line_cross` layout helper.
-pub fn flex_sum_line_cross(
+/// `flex_determine_line_cross_sizes` layout helper.
+pub fn flex_determine_line_cross_sizes(
+  items : ArrayView[FlexItem],
   lines : ArrayView[FlexLine],
+  constants : FlexAlgoConstants,
+) -> Unit {
+  let slots = flex_items_to_slots(items)
+  let line_slots = flex_lines_to_slots(lines)
+  flex_determine_line_cross_sizes_slots(
+    slots[:],
+    line_slots[:],
+    flex_consts_from_public(constants),
+  )
+  flex_line_slots_copy_back(line_slots[:], lines)
+}
+
+///|
+fn flex_sum_line_cross_slots(
+  lines : ArrayView[FlexLineSlot],
   gap_cross : Double,
 ) -> Double {
   let n = lines.length()
@@ -215,12 +242,22 @@ pub fn flex_sum_line_cross(
 }
 
 ///|
+/// `flex_sum_line_cross` layout helper.
+pub fn flex_sum_line_cross(
+  lines : ArrayView[FlexLine],
+  gap_cross : Double,
+) -> Double {
+  let line_slots = flex_lines_to_slots(lines)
+  flex_sum_line_cross_slots(line_slots[:], gap_cross)
+}
+
+///|
 #inline(never)
-fn flex_apply_used_cross_style(
-  item : FlexItem,
+fn flex_apply_used_cross_slot(
+  item : FlexSlot,
   style : LayoutStyle,
-  line : FlexLine,
-  constants : FlexAlgoConstants,
+  line : FlexLineSlot,
+  constants : FlexConsts,
 ) -> Unit {
   let cross_dim = if constants.is_row { style.height } else { style.width }
   let should_stretch = match cross_dim {
@@ -233,27 +270,27 @@ fn flex_apply_used_cross_style(
       item.margin_cross_start -
       item.margin_cross_end
     let basis = if constants.has_definite_cross {
-      Some(constants.inner_cross)
+      OptF64::some(constants.inner_cross)
     } else {
-      None
+      OptF64::none()
     }
     let percent_w_pb = if constants.is_row {
       if constants.has_definite_main {
-        Some(constants.inner_main)
+        OptF64::some(constants.inner_main)
       } else {
-        None
+        OptF64::none()
       }
     } else if constants.has_definite_cross {
-      Some(constants.inner_cross)
+      OptF64::some(constants.inner_cross)
     } else {
-      None
+      OptF64::none()
     }
-    let cpad_u = resolve_style_padding(
+    let cpad_u = resolve_style_padding_opt(
       style,
       percent_w_pb,
       active_calc_resolver.val,
     )
-    let cbdr_u = resolve_style_border(
+    let cbdr_u = resolve_style_border_opt(
       style,
       percent_w_pb,
       active_calc_resolver.val,
@@ -269,15 +306,9 @@ fn flex_apply_used_cross_style(
     } else {
       (style.min_width, style.max_width)
     }
-    let min_c = match flex_resolve_dimension(min_dim, basis) {
-      Some(v) => Some(v + adj_cross)
-      None => None
-    }
-    let max_c = match flex_resolve_dimension(max_dim, basis) {
-      Some(v) => Some(v + adj_cross)
-      None => None
-    }
-    let clamped = flex_clamp_f64(
+    let min_c = flex_resolve_dim_opt(min_dim, basis).add(adj_cross)
+    let max_c = flex_resolve_dim_opt(max_dim, basis).add(adj_cross)
+    let clamped = flex_clamp_f64_opt(
       if stretched < 0.0 {
         0.0
       } else {
@@ -291,13 +322,11 @@ fn flex_apply_used_cross_style(
 }
 
 ///|
-/// `flex_determine_used_cross` layout helper (CSS Flexbox §9.4 step 11: stretch auto/stretch cross items
-/// without cross auto margins, honouring cross min/max & box-sizing).
-pub fn flex_determine_used_cross(
+fn flex_determine_used_cross_slots(
   tree : LayoutTree,
-  items : ArrayView[FlexItem],
-  lines : ArrayView[FlexLine],
-  constants : FlexAlgoConstants,
+  items : ArrayView[FlexSlot],
+  lines : ArrayView[FlexLineSlot],
+  constants : FlexConsts,
 ) -> Unit {
   for line in lines {
     let end = line.start + line.count
@@ -306,23 +335,38 @@ pub fn flex_determine_used_cross(
       if item.margin_cross_start_auto || item.margin_cross_end_auto {
         continue
       }
-      flex_apply_used_cross_style(item, tree.style(item.node), line, constants)
+      flex_apply_used_cross_slot(item, tree.style(item.node), line, constants)
     }
   }
 }
 
 ///|
-/// `flex_align_items_cross` layout helper: resolves cross-axis `margin: auto` first (CSS Flexbox §9.6 step 13),
-/// then aligns non-auto items along the cross axis (step 14) with full `wrap-reverse` and RTL-column support.
-pub fn flex_align_items_cross(
+/// `flex_determine_used_cross` layout helper (CSS Flexbox §9.4 step 11: stretch auto/stretch cross items
+/// without cross auto margins, honouring cross min/max & box-sizing).
+pub fn flex_determine_used_cross(
+  tree : LayoutTree,
   items : ArrayView[FlexItem],
   lines : ArrayView[FlexLine],
   constants : FlexAlgoConstants,
 ) -> Unit {
+  let slots = flex_items_to_slots(items)
+  let line_slots = flex_lines_to_slots(lines)
+  flex_determine_used_cross_slots(
+    tree,
+    slots[:],
+    line_slots[:],
+    flex_consts_from_public(constants),
+  )
+  flex_slots_copy_back(slots[:], items)
+}
+
+///|
+fn flex_align_items_cross_slots(
+  items : ArrayView[FlexSlot],
+  lines : ArrayView[FlexLineSlot],
+  constants : FlexConsts,
+) -> Unit {
   let cross_rtl = !constants.is_row && constants.is_rtl
-  // In logical (pre-mirror) coordinates, flex-start/flex-end cross offsets
-  // depend only on wrap-reverse: the RTL column mirror in final placement
-  // already maps logical start to the physical right edge.
   let flip_flex = constants.is_wrap_reverse
   let baseline_col_flip = if cross_rtl && constants.is_wrap {
     !constants.is_wrap_reverse
@@ -335,7 +379,7 @@ pub fn flex_align_items_cross(
     let mut max_bl_to_bottom = 0.0
     for i = line.start; i < end; i = i + 1 {
       let it = items[i]
-      if flex_participates_in_baseline_alignment(it, constants.is_row) {
+      if flex_participates_in_baseline_slot(it, constants.is_row) {
         if it.baseline > max_baseline {
           max_baseline = it.baseline
         }
@@ -371,8 +415,6 @@ pub fn flex_align_items_cross(
           item.align_self.keyword()
         }
         let align_off = match effective_align {
-          // Writing-mode-relative keywords: the RTL column mirror in final
-          // placement already maps logical start to the physical right edge.
           Start | SelfStart => 0.0
           End | SelfEnd => free
           FlexStart => if flip_flex { free } else { 0.0 }
@@ -397,6 +439,24 @@ pub fn flex_align_items_cross(
       }
     }
   }
+}
+
+///|
+/// `flex_align_items_cross` layout helper: resolves cross-axis `margin: auto` first (CSS Flexbox §9.6 step 13),
+/// then aligns non-auto items along the cross axis (step 14) with full `wrap-reverse` and RTL-column support.
+pub fn flex_align_items_cross(
+  items : ArrayView[FlexItem],
+  lines : ArrayView[FlexLine],
+  constants : FlexAlgoConstants,
+) -> Unit {
+  let slots = flex_items_to_slots(items)
+  let line_slots = flex_lines_to_slots(lines)
+  flex_align_items_cross_slots(
+    slots[:],
+    line_slots[:],
+    flex_consts_from_public(constants),
+  )
+  flex_slots_copy_back(slots[:], items)
 }
 
 ///|
@@ -508,13 +568,10 @@ fn flex_compute_alignment_offset(
 }
 
 ///|
-/// taffy `handle_align_content_stretch` — grow line cross when free space > 0.
-pub fn flex_handle_align_content_stretch(
-  items : ArrayView[FlexItem],
-  lines : ArrayView[FlexLine],
-  constants : FlexAlgoConstants,
+fn flex_handle_align_content_stretch_slots(
+  lines : ArrayView[FlexLineSlot],
+  constants : FlexConsts,
 ) -> Unit {
-  ignore(items)
   if constants.align_content != AlignContent::Stretch &&
     constants.align_content != AlignContent::Normal {
     return
@@ -526,7 +583,7 @@ pub fn flex_handle_align_content_stretch(
   if n == 0 {
     return
   }
-  let total = flex_sum_line_cross(lines, constants.gap_cross)
+  let total = flex_sum_line_cross_slots(lines, constants.gap_cross)
   let free = constants.inner_cross - total
   if free <= 0.0 {
     return
@@ -538,16 +595,31 @@ pub fn flex_handle_align_content_stretch(
 }
 
 ///|
-/// taffy `align_flex_lines_per_align_content` — set each line's `offset_cross`.
-pub fn flex_align_flex_lines(
+/// taffy `handle_align_content_stretch` — grow line cross when free space > 0.
+pub fn flex_handle_align_content_stretch(
+  items : ArrayView[FlexItem],
   lines : ArrayView[FlexLine],
   constants : FlexAlgoConstants,
+) -> Unit {
+  ignore(items)
+  let line_slots = flex_lines_to_slots(lines)
+  flex_handle_align_content_stretch_slots(
+    line_slots[:],
+    flex_consts_from_public(constants),
+  )
+  flex_line_slots_copy_back(line_slots[:], lines)
+}
+
+///|
+fn flex_align_flex_lines_slots(
+  lines : ArrayView[FlexLineSlot],
+  constants : FlexConsts,
 ) -> Unit {
   let n = lines.length()
   if n == 0 {
     return
   }
-  let total = flex_sum_line_cross(lines, constants.gap_cross)
+  let total = flex_sum_line_cross_slots(lines, constants.gap_cross)
   let free = constants.inner_cross - total
   let mode = constants.align_content
   let rev = constants.is_wrap_reverse
@@ -579,11 +651,21 @@ pub fn flex_align_flex_lines(
 }
 
 ///|
-/// CSS Flexbox §9.5: distribute positive remaining main free space equally among main-axis `margin: auto`.
-pub fn flex_distribute_main_auto_margins(
-  items : ArrayView[FlexItem],
+/// taffy `align_flex_lines_per_align_content` — set each line's `offset_cross`.
+pub fn flex_align_flex_lines(
   lines : ArrayView[FlexLine],
   constants : FlexAlgoConstants,
+) -> Unit {
+  let line_slots = flex_lines_to_slots(lines)
+  flex_align_flex_lines_slots(line_slots[:], flex_consts_from_public(constants))
+  flex_line_slots_copy_back(line_slots[:], lines)
+}
+
+///|
+fn flex_distribute_main_auto_margins_slots(
+  items : ArrayView[FlexSlot],
+  lines : ArrayView[FlexLineSlot],
+  constants : FlexConsts,
 ) -> Unit {
   for li = 0; li < lines.length(); li = li + 1 {
     let line = lines[li]
@@ -615,4 +697,21 @@ pub fn flex_distribute_main_auto_margins(
       }
     }
   }
+}
+
+///|
+/// CSS Flexbox §9.5: distribute positive remaining main free space equally among main-axis `margin: auto`.
+pub fn flex_distribute_main_auto_margins(
+  items : ArrayView[FlexItem],
+  lines : ArrayView[FlexLine],
+  constants : FlexAlgoConstants,
+) -> Unit {
+  let slots = flex_items_to_slots(items)
+  let line_slots = flex_lines_to_slots(lines)
+  flex_distribute_main_auto_margins_slots(
+    slots[:],
+    line_slots[:],
+    flex_consts_from_public(constants),
+  )
+  flex_slots_copy_back(slots[:], items)
 }

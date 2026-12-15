@@ -286,7 +286,7 @@ fn block_compute_inner(
     reversed_y: false,
     padding: style.padding,
   }
-  let mut first_baseline : Double? = None
+  let mut first_baseline = OptF64::none()
   let mut i : Int32 = 0
   let n = tree.child_count(node)
   while i < n {
@@ -427,35 +427,21 @@ fn block_compute_inner(
     } else {
       content_w
     }
-    let child_avail : SizeSpace = {
-      width: Definite(child_avail_w),
-      height: MaxContent,
-    }
-    let child_in = if inputs.run_mode == ComputeSize {
-      {
-        ..LayoutInput::compute_size_axis(
-          child_avail,
-          Both,
-          known_width=child_known_w,
-          known_height=child_known_h,
-          parent_width=Some(content_w),
-          parent_height=content_h_basis,
-        ),
-        collapsible_top: same_bfc,
-        collapsible_bottom: same_bfc,
-      }
-    } else {
-      {
-        ..LayoutInput::perform_layout_known(
-          child_avail, child_known_w, child_known_h,
-        ),
-        parent_width: Some(content_w),
-        parent_height: content_h_basis,
-        collapsible_top: same_bfc,
-        collapsible_bottom: same_bfc,
-      }
-    }
-    let mut child_out = tree.compute_child_layout(child, child_in, measure)
+    let mut child_out = tree.compute_child_layout_fast(
+      child,
+      inputs.run_mode,
+      InherentSize,
+      Both,
+      OptF64::from_opt(child_known_w),
+      OptF64::from_opt(child_known_h),
+      OptF64::some(content_w),
+      OptF64::from_opt(content_h_basis),
+      CompactAvail::definite(child_avail_w),
+      CompactAvail::max_content(),
+      same_bfc,
+      same_bfc,
+      measure,
+    )
     let mut placed_w = match child_known_w {
       Some(v) => v
       None => child_out.width
@@ -618,7 +604,7 @@ fn block_compute_inner(
     // BFC child avoids overlapping floats when floats exist in this BFC.
     // An auto width narrows to the slot (re-laid out at the slot width);
     // a styled width must fit the slot or move below the floats.
-    let mut bfc_slot_x : Double? = None
+    let mut bfc_slot_x = OptF64::none()
     let mut bfc_slot_w = content_w
     let mut pushed_below_float = false
     if child_establishes_bfc && bands.has_floats() {
@@ -677,33 +663,21 @@ fn block_compute_inner(
           break
         }
         let target_w = if eff_target > 0.0 { eff_target } else { 0.0 }
-        let child_in2 = if inputs.run_mode == ComputeSize {
-          {
-            ..LayoutInput::compute_size_axis(
-              child_avail,
-              Both,
-              known_width=Some(target_w),
-              known_height=child_known_h,
-              parent_width=Some(content_w),
-              parent_height=content_h_basis,
-            ),
-            collapsible_top: same_bfc,
-            collapsible_bottom: same_bfc,
-          }
-        } else {
-          {
-            ..LayoutInput::perform_layout_known(
-              child_avail,
-              Some(target_w),
-              child_known_h,
-            ),
-            parent_width: Some(content_w),
-            parent_height: content_h_basis,
-            collapsible_top: same_bfc,
-            collapsible_bottom: same_bfc,
-          }
-        }
-        child_out = tree.compute_child_layout(child, child_in2, measure)
+        child_out = tree.compute_child_layout_fast(
+          child,
+          inputs.run_mode,
+          InherentSize,
+          Both,
+          OptF64::some(target_w),
+          OptF64::from_opt(child_known_h),
+          OptF64::some(content_w),
+          OptF64::from_opt(content_h_basis),
+          CompactAvail::definite(child_avail_w),
+          CompactAvail::max_content(),
+          same_bfc,
+          same_bfc,
+          measure,
+        )
         // The slot stretch width is the child's used width in the slot,
         // unless its own minimum size forces it wider.
         placed_w = if child_out.width > target_w {
@@ -723,7 +697,7 @@ fn block_compute_inner(
       }
       if slot_x > cbi_l + ml_for_stretch ||
         slot_w < content_w - ml_for_stretch - mr_for_stretch {
-        bfc_slot_x = Some(slot_x)
+        bfc_slot_x = OptF64::some(slot_x)
         bfc_slot_w = slot_w
       }
     }
@@ -739,21 +713,26 @@ fn block_compute_inner(
     } else {
       (ml_for_stretch, mr_for_stretch)
     }
-    let mut child_x0 = match bfc_slot_x {
-      Some(sx) if is_rtl => sx + bfc_slot_w - placed_w
-      Some(sx) => sx
-      None => inline_start_x(content_w, cbi_l, placed_w, ml, mr, is_rtl)
+    let mut child_x0 = if bfc_slot_x.is_some() {
+      if is_rtl {
+        bfc_slot_x.0 + bfc_slot_w - placed_w
+      } else {
+        bfc_slot_x.0
+      }
+    } else {
+      inline_start_x(content_w, cbi_l, placed_w, ml, mr, is_rtl)
     }
     // `justify-self` aligns the margin box in the containing block (or the
     // BFC slot beside floats) and takes precedence over legacy `text-align`;
     // auto margins, which already absorb the free space, take precedence
     // over `justify-self` (upstream block layout).
     if justify_non_stretch && !ma.left && !ma.right {
-      let (align_start, free_x) = match bfc_slot_x {
+      let (align_start, free_x) = if bfc_slot_x.is_some() {
         // `sx` is already the border-box slot edge (margin-inclusive slots
         // report `slot.x - margin.left` as their alignment container start).
-        Some(sx) => (sx - ml, bfc_slot_w - placed_w)
-        None => (cbi_l, content_w - placed_w - ml - mr)
+        (bfc_slot_x.0 - ml, bfc_slot_w - placed_w)
+      } else {
+        (cbi_l, content_w - placed_w - ml - mr)
       }
       let kw = if justify_is_safe && free_x < 0.0 {
         AlignItems::Start
@@ -766,7 +745,7 @@ fn block_compute_inner(
         _ => if is_rtl { free_x } else { 0.0 }
       }
       child_x0 = align_start + ml + offset
-    } else if bfc_slot_x is None && !ma.left && !ma.right {
+    } else if bfc_slot_x.is_none() && !ma.left && !ma.right {
       let free_x = content_w - placed_w - ml - mr
       if free_x > 0.0 {
         match (style.text_align, is_rtl) {
@@ -790,20 +769,21 @@ fn block_compute_inner(
     // Scroll-container children report a baseline clamped to their border
     // box, synthesized from their border-box bottom edge when they have
     // none (upstream `child_first_baseline`).
-    if first_baseline is None {
-      let child_baseline : Double? = if child_style.overflow_y.is_scroll_container() {
+    if first_baseline.is_none() {
+      if child_style.overflow_y.is_scroll_container() {
         let raw = match child_out.first_baseline {
           Some(b) => b
           None => placed_h
         }
         let clamped = if raw > placed_h { placed_h } else { raw }
-        Some(if clamped < 0.0 { 0.0 } else { clamped })
+        first_baseline = OptF64::some(
+          child_y0 + (if clamped < 0.0 { 0.0 } else { clamped }),
+        )
       } else {
-        child_out.first_baseline
-      }
-      match child_baseline {
-        Some(b) => first_baseline = Some(child_y0 + b)
-        None => ()
+        match child_out.first_baseline {
+          Some(b) => first_baseline = OptF64::some(child_y0 + b)
+          None => ()
+        }
       }
     }
     placed_children.push(child)
@@ -1050,10 +1030,7 @@ fn block_compute_inner(
       free_space,
     )
     if group_offset != 0.0 {
-      first_baseline = match first_baseline {
-        Some(b) => Some(b + group_offset)
-        None => None
-      }
+      first_baseline = first_baseline.add(group_offset)
       let mut oi : Int32 = 0
       while oi < oof_acc.length() {
         let c = oof_acc[oi]
@@ -1080,7 +1057,7 @@ fn block_compute_inner(
     ..layout_output_box(
       outer_w,
       outer_h,
-      first_baseline,
+      first_baseline.to_opt(),
       fov.left,
       fov.top,
       fov.right,

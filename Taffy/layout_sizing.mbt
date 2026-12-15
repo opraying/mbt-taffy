@@ -187,6 +187,7 @@ pub fn OverflowRect::union(
 
 ///|
 /// Container metadata for accumulating child scrollable overflow (Taffy `ScrollableOverflowContainer`).
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct ScrollableOverflowContainer {
   parent_is_scroll_container : Bool
@@ -283,6 +284,7 @@ pub fn compute_scrollable_overflow_contribution(
 
 ///|
 /// Zero-allocation mutable scrollable overflow accumulator used inside container layout hot loops.
+#unsafe_cycle_free
 priv struct OverflowAcc {
   mut left : Double
   mut top : Double

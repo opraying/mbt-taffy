@@ -480,6 +480,7 @@ priv struct OccupiedInterval {
 
 ///|
 /// Sparse per-track occupied intervals + auto-placement cursor (taffy `TrackIntervals`).
+#unsafe_cycle_free
 priv struct TrackIntervals {
   mut intervals : Array[OccupiedInterval]
   mut cursor : Int32?
@@ -572,6 +573,7 @@ fn TrackIntervals::collision_next(
 ///|
 /// Sparse OriginZero `CellOccupancyMatrix` supporting negative and positive implicit
 /// track expansion in all 4 directions (`taffy/compute/grid/types/cell_occupancy.rs`).
+#unsafe_cycle_free
 priv struct CellOccupancyMatrix {
   cols : GridTrackCounts
   rows : GridTrackCounts

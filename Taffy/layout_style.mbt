@@ -538,6 +538,7 @@ pub fn GridLine::named(name : String, occurrence~ : Int32 = 1) -> GridLine {
 
 ///|
 /// Rectangular named grid area from `grid-template-areas` (0-based track bounds `[start, end)`).
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct GridTemplateArea {
   name : String
@@ -560,6 +561,7 @@ pub fn GridTemplateArea::new(
 }
 
 ///|
+#unsafe_cycle_free
 #derive(Eq, Debug)
 pub(all) struct LayoutStyle {
   display : LayoutDisplay

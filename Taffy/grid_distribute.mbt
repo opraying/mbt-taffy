@@ -400,11 +400,19 @@ fn grid_resolve_item_baselines(
     for item in items {
       let st = tree.style(item.node)
       if item.row_start == row_id && item.participates_in_baseline(st) {
-        let out = tree.compute_child_layout(
+        let out = tree.compute_child_layout_fast(
           item.node,
-          LayoutInput::perform_layout({ width: MinContent, height: MinContent, }).with_parent_size(
-            inner_w, inner_h,
-          ),
+          PerformLayout,
+          InherentSize,
+          Both,
+          OptF64::none(),
+          OptF64::none(),
+          OptF64::from_opt(inner_w),
+          OptF64::from_opt(inner_h),
+          CompactAvail::min_content(),
+          CompactAvail::min_content(),
+          false,
+          false,
           measure,
         )
         let bl_raw = match out.first_baseline {

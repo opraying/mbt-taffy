@@ -240,6 +240,7 @@ pub fn grid_clamp_track_sizes(
 
 ///|
 /// Counts of negative-implicit, explicit, and positive-implicit grid tracks along one axis.
+#unsafe_cycle_free
 priv struct GridTrackCounts {
   mut negative_implicit : Int32
   explicit : Int32
@@ -290,6 +291,7 @@ priv enum GridTrackKind {
 
 ///|
 /// Internal grid track or gutter used by the §11.4-11.8 CSS Grid Track Sizing Algorithm.
+#unsafe_cycle_free
 priv struct GridTrack {
   kind : GridTrackKind
   mut is_collapsed : Bool
