@@ -1,56 +1,123 @@
 /// - **Overlay**: c-procedural — CSS Grid OriginZero `CellOccupancyMatrix`, named-line/area resolution, negative implicit track expansion, and §8.5 `Row`/`Column`/`RowDense`/`ColumnDense` auto-placement.
 
 ///|
-/// Resolved OriginZero placement for one axis (`start`/`end` line or indefinite `span`).
-priv enum OzPlacement {
-  OzAuto
-  OzLine(Int32)
-  OzSpan(Int32)
+/// Resolved OriginZero placement for one edge (`tag: 0=Auto, 1=Line, 2=Span`).
+#valtype
+priv struct OzPlacement {
+  tag : Int32
+  val : Int32
+}
+
+///|
+#inline
+fn OzPlacement::auto() -> OzPlacement {
+  { tag: 0, val: 0, }
+}
+
+///|
+#inline
+fn OzPlacement::line(v : Int32) -> OzPlacement {
+  { tag: 1, val: v, }
+}
+
+///|
+#inline
+fn OzPlacement::span(n : Int32) -> OzPlacement {
+  { tag: 2, val: n, }
+}
+
+///|
+#valtype
+priv struct OzSpanRange {
+  s : Int32
+  e : Int32
 }
 
 ///|
 #valtype
 priv struct OzAxisPair {
-  start : OzPlacement
-  end : OzPlacement
+  s_tag : Int32
+  s_val : Int32
+  e_tag : Int32
+  e_val : Int32
 }
 
 ///|
+#inline
+fn OzAxisPair::from_placements(s : OzPlacement, e : OzPlacement) -> OzAxisPair {
+  { s_tag: s.tag, s_val: s.val, e_tag: e.tag, e_val: e.val, }
+}
+
+///|
+#inline
 fn OzAxisPair::is_definite(self : OzAxisPair) -> Bool {
-  match (self.start, self.end) {
-    (OzLine(_), _) | (_, OzLine(_)) => true
-    _ => false
-  }
+  self.s_tag == 1 || self.e_tag == 1
 }
 
 ///|
+#inline
 fn OzAxisPair::indefinite_span(self : OzAxisPair) -> Int32 {
-  match (self.start, self.end) {
-    (OzSpan(n), _) => if n < 1 { 1 } else { n }
-    (_, OzSpan(n)) => if n < 1 { 1 } else { n }
-    _ => 1
+  if self.s_tag == 2 {
+    if self.s_val < 1 {
+      1
+    } else {
+      self.s_val
+    }
+  } else if self.e_tag == 2 {
+    if self.e_val < 1 {
+      1
+    } else {
+      self.e_val
+    }
+  } else {
+    1
   }
 }
 
 ///|
-/// Resolve a definite `OzAxisPair` (at least one `OzLine`) into OriginZero `[start, end)`.
-fn OzAxisPair::resolve_definite(self : OzAxisPair) -> (Int32, Int32) {
-  match (self.start, self.end) {
-    (OzLine(s), OzLine(e)) => {
-      let r = @TaffyKernel.grid_resolve_line_pair(s, e)
-      (r.first, r.last)
+/// Resolve a definite `OzAxisPair` (at least one Line) into OriginZero `[start, end)`.
+#inline
+fn OzAxisPair::resolve_definite_range(self : OzAxisPair) -> OzSpanRange {
+  if self.s_tag == 1 && self.e_tag == 1 {
+    let r = @TaffyKernel.grid_resolve_line_pair(self.s_val, self.e_val)
+    { s: r.first, e: r.last, }
+  } else if self.s_tag == 1 && self.e_tag == 2 {
+    let r = @TaffyKernel.grid_resolve_line_span_forward(self.s_val, self.e_val)
+    { s: r.first, e: r.last, }
+  } else if self.s_tag == 1 {
+    { s: self.s_val, e: self.s_val + 1, }
+  } else if self.s_tag == 2 && self.e_tag == 1 {
+    let r = @TaffyKernel.grid_resolve_line_span_backward(self.s_val, self.e_val)
+    { s: r.first, e: r.last, }
+  } else if self.e_tag == 1 {
+    { s: self.e_val - 1, e: self.e_val, }
+  } else {
+    { s: 0, e: 1, }
+  }
+}
+
+///|
+fn OzAxisPair::resolve_abs_bounds(self : OzAxisPair) -> (Int32?, Int32?) {
+  if self.s_tag == 1 && self.e_tag == 1 {
+    let a = self.s_val
+    let b = self.e_val
+    if a == b {
+      (Some(a), Some(a + 1))
+    } else if a < b {
+      (Some(a), Some(b))
+    } else {
+      (Some(b), Some(a))
     }
-    (OzLine(s), OzSpan(sp)) => {
-      let r = @TaffyKernel.grid_resolve_line_span_forward(s, sp)
-      (r.first, r.last)
-    }
-    (OzLine(s), OzAuto) => (s, s + 1)
-    (OzSpan(sp), OzLine(e)) => {
-      let r = @TaffyKernel.grid_resolve_line_span_backward(sp, e)
-      (r.first, r.last)
-    }
-    (OzAuto, OzLine(e)) => (e - 1, e)
-    _ => (0, 1)
+  } else if self.s_tag == 1 && self.e_tag == 2 {
+    (Some(self.s_val), Some(self.s_val + self.e_val))
+  } else if self.s_tag == 1 && self.e_tag == 0 {
+    (Some(self.s_val), None)
+  } else if self.s_tag == 2 && self.e_tag == 1 {
+    (Some(self.e_val - self.s_val), Some(self.e_val))
+  } else if self.s_tag == 0 && self.e_tag == 1 {
+    (None, Some(self.e_val))
+  } else {
+    (None, None)
   }
 }
 
@@ -272,15 +339,15 @@ fn grid_find_named_line(
 ) -> OzPlacement {
   if occ == 0 {
     match grid_area_edge_candidate(name, is_end, line_names, areas, is_col) {
-      Some(v) => return OzLine(grid_clamp_oz_line(v))
+      Some(v) => return OzPlacement::line(grid_clamp_oz_line(v))
       None => ()
     }
   }
   let lines = grid_lines_named(name, explicit_tracks, line_names, areas, is_col)
   if occ >= 0 {
-    OzLine(grid_nth_line_forwards(lines, 0, occ, explicit_tracks))
+    OzPlacement::line(grid_nth_line_forwards(lines, 0, occ, explicit_tracks))
   } else {
-    OzLine(
+    OzPlacement::line(
       grid_nth_line_backwards(lines, explicit_tracks, -occ, explicit_tracks),
     )
   }
@@ -302,18 +369,24 @@ fn grid_resolve_line_to_oz(
   is_end : Bool,
 ) -> OzPlacement {
   match line {
-    GridLineAuto => OzAuto
-    GridLineSpan(n) => OzSpan(if n < 1 { 1 } else { n })
-    GridLineNamedSpan(_, _) => OzSpan(1)
+    GridLineAuto => OzPlacement::auto()
+    GridLineSpan(n) => OzPlacement::span(if n < 1 { 1 } else { n })
+    GridLineNamedSpan(_, _) => OzPlacement::span(1)
     GridLineIndex(idx) =>
       if idx > 0 {
         let v = idx - 1
-        OzLine(if v > MAX_GRID_TRACKS { MAX_GRID_TRACKS } else { v })
+        OzPlacement::line(if v > MAX_GRID_TRACKS { MAX_GRID_TRACKS } else { v })
       } else if idx < 0 {
         let v = explicit_tracks + 1 + idx
-        OzLine(if v < -MAX_GRID_TRACKS { -MAX_GRID_TRACKS } else { v })
+        OzPlacement::line(
+          if v < -MAX_GRID_TRACKS {
+            -MAX_GRID_TRACKS
+          } else {
+            v
+          },
+        )
       } else {
-        OzAuto
+        OzPlacement::auto()
       }
     GridLineNamed(name, occ) =>
       grid_find_named_line(
@@ -336,7 +409,7 @@ fn grid_resolve_pair_to_oz(
   line_names : Array[Array[String]],
   areas : Array[GridTemplateArea],
   is_col : Bool,
-) -> (OzPlacement, OzPlacement) {
+) -> OzAxisPair {
   let mut s = grid_resolve_line_to_oz(
     start_line, explicit_tracks, line_names, areas, is_col, false,
   )
@@ -345,37 +418,33 @@ fn grid_resolve_pair_to_oz(
   )
   match start_line {
     GridLineNamedSpan(name, count) =>
-      match e {
-        OzLine(ev) =>
-          s = OzLine(
-            grid_nth_line_backwards(
-              grid_lines_named(name, explicit_tracks, line_names, areas, is_col),
-              ev - 1,
-              count,
-              explicit_tracks,
-            ),
-          )
-        _ => ()
+      if e.tag == 1 {
+        s = OzPlacement::line(
+          grid_nth_line_backwards(
+            grid_lines_named(name, explicit_tracks, line_names, areas, is_col),
+            e.val - 1,
+            count,
+            explicit_tracks,
+          ),
+        )
       }
     _ => ()
   }
   match end_line {
     GridLineNamedSpan(name, count) =>
-      match s {
-        OzLine(sv) =>
-          e = OzLine(
-            grid_nth_line_forwards(
-              grid_lines_named(name, explicit_tracks, line_names, areas, is_col),
-              sv + 1,
-              count,
-              explicit_tracks,
-            ),
-          )
-        _ => ()
+      if s.tag == 1 {
+        e = OzPlacement::line(
+          grid_nth_line_forwards(
+            grid_lines_named(name, explicit_tracks, line_names, areas, is_col),
+            s.val + 1,
+            count,
+            explicit_tracks,
+          ),
+        )
       }
     _ => ()
   }
-  (s, e)
+  OzAxisPair::from_placements(s, e)
 }
 
 ///|
@@ -395,8 +464,14 @@ fn grid_resolve_child_oz_axis(
           let s = if is_col { a.column_start } else { a.row_start }
           let e = if is_col { a.column_end } else { a.row_end }
           return {
-            start: OzLine(s),
-            end: OzLine(if e > s { e } else { s + 1 }),
+            s_tag: 1,
+            s_val: s,
+            e_tag: 1,
+            e_val: if e > s {
+              e
+            } else {
+              s + 1
+            },
           }
         }
       }
@@ -421,9 +496,8 @@ fn grid_resolve_child_oz_axis(
         is_col,
         true,
       )
-      match (s_oz, e_oz) {
-        (OzLine(_), OzLine(_)) => return { start: s_oz, end: e_oz, }
-        _ => ()
+      if s_oz.tag == 1 && e_oz.tag == 1 {
+        return OzAxisPair::from_placements(s_oz, e_oz)
       }
     }
     None => ()
@@ -443,11 +517,13 @@ fn grid_resolve_child_oz_axis(
   } else {
     container_style.grid_template_row_names
   }
-  let (s0, e0) = grid_resolve_pair_to_oz(
+  let pair = grid_resolve_pair_to_oz(
     start_line, end_line, explicit_tracks, line_names, areas, is_col,
   )
-  let mut s = s0
-  let mut e = e0
+  let mut s_tag = pair.s_tag
+  let mut s_val = pair.s_val
+  let mut e_tag = pair.e_tag
+  let mut e_val = pair.e_val
   // Support legacy colspan/rowspan when neither start nor end specifies a span.
   let legacy_span = if is_col {
     child_style.colspan
@@ -455,19 +531,23 @@ fn grid_resolve_child_oz_axis(
     child_style.rowspan
   }
   if legacy_span > 1 {
-    match (s, e) {
-      (OzAuto, OzAuto) => e = OzSpan(legacy_span)
-      (OzLine(_), OzAuto) => e = OzSpan(legacy_span)
-      (OzAuto, OzLine(_)) => s = OzSpan(legacy_span)
-      _ => ()
+    if s_tag == 0 && e_tag == 0 {
+      e_tag = 2
+      e_val = legacy_span
+    } else if s_tag == 1 && e_tag == 0 {
+      e_tag = 2
+      e_val = legacy_span
+    } else if s_tag == 0 && e_tag == 1 {
+      s_tag = 2
+      s_val = legacy_span
     }
   }
   // CSS Grid §8.3: if both start and end are spans, discard the end span.
-  match (s, e) {
-    (OzSpan(_), OzSpan(_)) => e = OzAuto
-    _ => ()
+  if s_tag == 2 && e_tag == 2 {
+    e_tag = 0
+    e_val = 0
   }
-  { start: s, end: e, }
+  { s_tag, s_val, e_tag, e_val, }
 }
 
 ///|
@@ -489,6 +569,13 @@ priv struct TrackIntervals {
 ///|
 fn TrackIntervals::new() -> TrackIntervals {
   { intervals: [], cursor: None, }
+}
+
+///|
+#inline
+fn TrackIntervals::reset(self : TrackIntervals) -> Unit {
+  self.intervals.clear()
+  self.cursor = None
 }
 
 ///|
@@ -581,33 +668,85 @@ priv struct CellOccupancyMatrix {
   mut col_tracks : Array[TrackIntervals]
   /// Fast-path uniform occupancy (used when all items are 1x1 auto-placed):
   /// if `fast_count >= 0`, `fast_cols` is explicit_cols (or -explicit_rows for col flow).
-  fast_count : Int32
-  fast_stride : Int32
-  fast_col_major : Bool
+  mut fast_count : Int32
+  mut fast_stride : Int32
+  mut fast_col_major : Bool
 }
 
 ///|
-fn CellOccupancyMatrix::new(
-  cols : GridTrackCounts,
-  rows : GridTrackCounts,
-) -> CellOccupancyMatrix {
-  let row_tracks : Array[TrackIntervals] = []
-  for _ in 0..<rows.len() {
-    row_tracks.push(TrackIntervals::new())
-  }
-  let col_tracks : Array[TrackIntervals] = []
-  for _ in 0..<cols.len() {
-    col_tracks.push(TrackIntervals::new())
-  }
+fn CellOccupancyMatrix::blank() -> CellOccupancyMatrix {
   {
-    cols,
-    rows,
-    row_tracks,
-    col_tracks,
+    cols: { negative_implicit: 0, explicit: 0, positive_implicit: 0, },
+    rows: { negative_implicit: 0, explicit: 0, positive_implicit: 0, },
+    row_tracks: [],
+    col_tracks: [],
     fast_count: -1,
     fast_stride: 0,
     fast_col_major: false,
   }
+}
+
+///|
+fn acquire_track_intervals_into(
+  pool : Array[TrackIntervals],
+  out : Array[TrackIntervals],
+  count : Int32,
+) -> Unit {
+  out.clear()
+  for i = 0; i < count; i = i + 1 {
+    if i < pool.length() {
+      let ti = pool[i]
+      ti.reset()
+      out.push(ti)
+    } else {
+      let ti = TrackIntervals::new()
+      pool.push(ti)
+      out.push(ti)
+    }
+  }
+}
+
+///|
+fn CellOccupancyMatrix::reset_fast(
+  self : CellOccupancyMatrix,
+  cols : GridTrackCounts,
+  rows : GridTrackCounts,
+  fast_count : Int32,
+  fast_stride : Int32,
+  fast_col_major : Bool,
+) -> Unit {
+  self.cols.negative_implicit = cols.negative_implicit
+  self.cols.explicit = cols.explicit
+  self.cols.positive_implicit = cols.positive_implicit
+  self.rows.negative_implicit = rows.negative_implicit
+  self.rows.explicit = rows.explicit
+  self.rows.positive_implicit = rows.positive_implicit
+  self.row_tracks.clear()
+  self.col_tracks.clear()
+  self.fast_count = fast_count
+  self.fast_stride = fast_stride
+  self.fast_col_major = fast_col_major
+}
+
+///|
+fn CellOccupancyMatrix::reset_sparse(
+  self : CellOccupancyMatrix,
+  cols : GridTrackCounts,
+  rows : GridTrackCounts,
+  row_pool : Array[TrackIntervals],
+  col_pool : Array[TrackIntervals],
+) -> Unit {
+  self.cols.negative_implicit = cols.negative_implicit
+  self.cols.explicit = cols.explicit
+  self.cols.positive_implicit = cols.positive_implicit
+  self.rows.negative_implicit = rows.negative_implicit
+  self.rows.explicit = rows.explicit
+  self.rows.positive_implicit = rows.positive_implicit
+  acquire_track_intervals_into(row_pool, self.row_tracks, rows.len())
+  acquire_track_intervals_into(col_pool, self.col_tracks, cols.len())
+  self.fast_count = -1
+  self.fast_stride = 0
+  self.fast_col_major = false
 }
 
 ///|
@@ -791,26 +930,31 @@ fn CellOccupancyMatrix::row_is_occupied(
 ///|
 /// Estimate initial implicit track counts from explicit counts + item placements
 /// (CSS Grid §8.5 Step 3: accommodates definite placements and maximum indefinite span).
-fn grid_estimate_track_counts(
+fn grid_estimate_track_counts_into(
   explicit_cols : Int32,
   explicit_rows : Int32,
-  placements : Array[(OzAxisPair, OzAxisPair)],
-) -> (GridTrackCounts, GridTrackCounts) {
+  oz_col : Array[OzAxisPair],
+  oz_row : Array[OzAxisPair],
+  est_cols : GridTrackCounts,
+  est_rows : GridTrackCounts,
+) -> Unit {
   let mut neg_c = 0
   let mut pos_c = 0
   let mut neg_r = 0
   let mut pos_r = 0
   let mut max_span_c = 1
   let mut max_span_r = 1
-  for pair in placements {
-    let (cp, rp) = pair
+  let n = oz_col.length()
+  for i = 0; i < n; i = i + 1 {
+    let cp = oz_col[i]
+    let rp = oz_row[i]
     if cp.is_definite() {
-      let (s, e) = cp.resolve_definite()
-      if s < 0 && -s > neg_c {
-        neg_c = -s
+      let r = cp.resolve_definite_range()
+      if r.s < 0 && -r.s > neg_c {
+        neg_c = -r.s
       }
-      if e > explicit_cols && e - explicit_cols > pos_c {
-        pos_c = e - explicit_cols
+      if r.e > explicit_cols && r.e - explicit_cols > pos_c {
+        pos_c = r.e - explicit_cols
       }
     } else {
       let sp = cp.indefinite_span()
@@ -819,12 +963,12 @@ fn grid_estimate_track_counts(
       }
     }
     if rp.is_definite() {
-      let (s, e) = rp.resolve_definite()
-      if s < 0 && -s > neg_r {
-        neg_r = -s
+      let r = rp.resolve_definite_range()
+      if r.s < 0 && -r.s > neg_r {
+        neg_r = -r.s
       }
-      if e > explicit_rows && e - explicit_rows > pos_r {
-        pos_r = e - explicit_rows
+      if r.e > explicit_rows && r.e - explicit_rows > pos_r {
+        pos_r = r.e - explicit_rows
       }
     } else {
       let sp = rp.indefinite_span()
@@ -841,18 +985,12 @@ fn grid_estimate_track_counts(
   if max_span_r > total_r {
     pos_r = pos_r + (max_span_r - total_r)
   }
-  (
-    {
-      negative_implicit: neg_c,
-      explicit: explicit_cols,
-      positive_implicit: pos_c,
-    },
-    {
-      negative_implicit: neg_r,
-      explicit: explicit_rows,
-      positive_implicit: pos_r,
-    },
-  )
+  est_cols.negative_implicit = neg_c
+  est_cols.explicit = explicit_cols
+  est_cols.positive_implicit = pos_c
+  est_rows.negative_implicit = neg_r
+  est_rows.explicit = explicit_rows
+  est_rows.positive_implicit = pos_r
 }
 
 ///|
@@ -860,12 +998,12 @@ fn grid_estimate_track_counts(
 /// `[-MAX_GRID_TRACKS, MAX_GRID_TRACKS]` (CSS Grid §8.4 overlarge grids,
 /// Chrome behaviour): spans that would extend past the limit are shifted
 /// back so the end (or start) lands on the limit, preserving the span.
-fn grid_clamp_oz_span(s : Int32, e : Int32) -> (Int32, Int32) {
+fn grid_clamp_oz_span_range(s : Int32, e : Int32) -> OzSpanRange {
   // Runtime-identical to the former local logic; the span/bounds invariants
   // (non-empty, within ±10000, in-limit spans preserved) are proved in
   // `@TaffyKernel.grid_clamp_oz_span_range` (Milestone 6).
   let r = @TaffyKernel.grid_clamp_oz_span_range(s, e)
-  (r.first, r.last)
+  { s: r.first, e: r.last, }
 }
 
 ///|
@@ -879,28 +1017,27 @@ priv struct OzRect {
 
 ///|
 /// Full CSS Grid §8.5 Grid Item Placement Algorithm (`Row`, `Column`, `RowDense`, `ColumnDense`).
-/// Returns `(placed_oz_rects, final_col_counts, final_row_counts, matrix)` where each rect is
-/// `{ col_s, col_e, row_s, row_e }` in OriginZero coordinates matching `placements` order.
-fn grid_place_items_oz(
+/// Writes placed rects into `scratch.placed_rects`, updates `scratch.final_col_counts` /
+/// `scratch.final_row_counts`, and populates `scratch.occ_mat` in-place.
+fn grid_place_items_oz_into(
   explicit_cols : Int32,
   explicit_rows : Int32,
-  placements : Array[(OzAxisPair, OzAxisPair)],
   flow : GridAutoFlow,
-) -> (Array[OzRect], GridTrackCounts, GridTrackCounts, CellOccupancyMatrix) {
-  let n = placements.length()
-  let result : Array[OzRect] = Array::make(n, {
-    col_s: 0,
-    col_e: 1,
-    row_s: 0,
-    row_e: 1,
-  })
+  scratch : GridScratch,
+) -> Unit {
+  let oz_col = scratch.oz_col
+  let oz_row = scratch.oz_row
+  let result = scratch.placed_rects
+  let n = oz_col.length()
+  result.clear()
   let primary_is_col = flow.is_column()
   // Fast path: all items are 1x1 auto-placed with positive explicit primary tracks.
   let fast_stride = if primary_is_col { explicit_rows } else { explicit_cols }
   if fast_stride > 0 {
     let mut all_auto_1x1 = true
     for i in 0..<n {
-      let (cp, rp) = placements[i]
+      let cp = oz_col[i]
+      let rp = oz_row[i]
       if cp.is_definite() ||
         rp.is_definite() ||
         cp.indefinite_span() != 1 ||
@@ -914,9 +1051,9 @@ fn grid_place_items_oz(
         let p = i % fast_stride
         let s = i / fast_stride
         if primary_is_col {
-          result[i] = { col_s: s, col_e: s + 1, row_s: p, row_e: p + 1, }
+          result.push({ col_s: s, col_e: s + 1, row_s: p, row_e: p + 1, })
         } else {
-          result[i] = { col_s: p, col_e: p + 1, row_s: s, row_e: s + 1, }
+          result.push({ col_s: p, col_e: p + 1, row_s: s, row_e: s + 1, })
         }
       }
       let needed_sec = if n == 0 {
@@ -924,69 +1061,73 @@ fn grid_place_items_oz(
       } else {
         (n + fast_stride - 1) / fast_stride
       }
-      let final_cols : GridTrackCounts = if primary_is_col {
-        let pos_c = if needed_sec > explicit_cols {
-          needed_sec - explicit_cols
-        } else {
-          0
-        }
-        {
-          negative_implicit: 0,
-          explicit: explicit_cols,
-          positive_implicit: pos_c,
-        }
+      scratch.final_col_counts.negative_implicit = 0
+      scratch.final_col_counts.explicit = explicit_cols
+      scratch.final_col_counts.positive_implicit = if primary_is_col &&
+        needed_sec > explicit_cols {
+        needed_sec - explicit_cols
       } else {
-        { negative_implicit: 0, explicit: explicit_cols, positive_implicit: 0, }
+        0
       }
-      let final_rows : GridTrackCounts = if primary_is_col {
-        { negative_implicit: 0, explicit: explicit_rows, positive_implicit: 0, }
+      scratch.final_row_counts.negative_implicit = 0
+      scratch.final_row_counts.explicit = explicit_rows
+      scratch.final_row_counts.positive_implicit = if !primary_is_col &&
+        needed_sec > explicit_rows {
+        needed_sec - explicit_rows
       } else {
-        let pos_r = if needed_sec > explicit_rows {
-          needed_sec - explicit_rows
-        } else {
-          0
-        }
-        {
-          negative_implicit: 0,
-          explicit: explicit_rows,
-          positive_implicit: pos_r,
-        }
+        0
       }
-      let fast_mat : CellOccupancyMatrix = {
-        cols: final_cols,
-        rows: final_rows,
-        row_tracks: [],
-        col_tracks: [],
-        fast_count: n,
+      scratch.occ_mat.reset_fast(
+        scratch.final_col_counts,
+        scratch.final_row_counts,
+        n,
         fast_stride,
-        fast_col_major: primary_is_col,
-      }
-      return (result, final_cols, final_rows, fast_mat)
+        primary_is_col,
+      )
+      return
     }
   }
-  let (est_cols, est_rows) = grid_estimate_track_counts(
-    explicit_cols, explicit_rows, placements,
+  for _ in 0..<n {
+    result.push({ col_s: 0, col_e: 1, row_s: 0, row_e: 1, })
+  }
+  grid_estimate_track_counts_into(
+    explicit_cols,
+    explicit_rows,
+    oz_col,
+    oz_row,
+    scratch.est_col_counts,
+    scratch.est_row_counts,
   )
-  let mat = CellOccupancyMatrix::new(est_cols, est_rows)
+  let mat = scratch.occ_mat
+  mat.reset_sparse(
+    scratch.est_col_counts,
+    scratch.est_row_counts,
+    scratch.occ_row_pool,
+    scratch.occ_col_pool,
+  )
   let is_dense = flow.is_dense()
   // Step 1: Place items with definite positions on BOTH axes.
   for i in 0..<n {
-    let (cp, rp) = placements[i]
+    let cp = oz_col[i]
+    let rp = oz_row[i]
     if cp.is_definite() && rp.is_definite() {
-      let (cs, ce) = cp.resolve_definite()
-      let (rs, re) = rp.resolve_definite()
-      result[i] = { col_s: cs, col_e: ce, row_s: rs, row_e: re, }
-      mat.mark_area(cs, ce, rs, re, false, primary_is_col)
+      let cr = cp.resolve_definite_range()
+      let rr = rp.resolve_definite_range()
+      result[i] = { col_s: cr.s, col_e: cr.e, row_s: rr.s, row_e: rr.e, }
+      mat.mark_area(cr.s, cr.e, rr.s, rr.e, false, primary_is_col)
     }
   }
   // Step 2: Place items with definite SECONDARY axis only (row in Row flow, col in Column flow).
   for i in 0..<n {
-    let (cp, rp) = placements[i]
+    let cp = oz_col[i]
+    let rp = oz_row[i]
     let (pri, sec) = if primary_is_col { (rp, cp) } else { (cp, rp) }
     if !sec.is_definite() || pri.is_definite() {
       continue
     }
-    let (sec_s, sec_e) = sec.resolve_definite()
+    let sr = sec.resolve_definite_range()
+    let sec_s = sr.s
+    let sec_e = sr.e
     let pri_span = pri.indefinite_span()
     let pri_start_grid = if primary_is_col {
       mat.rows.implicit_start_line()
@@ -1053,7 +1194,8 @@ fn grid_place_items_oz(
   let mut cur_pri = pri_grid_start
   let mut cur_sec = sec_grid_start
   for i in 0..<n {
-    let (cp, rp) = placements[i]
+    let cp = oz_col[i]
+    let rp = oz_row[i]
     let (pri, sec) = if primary_is_col { (rp, cp) } else { (cp, rp) }
     if sec.is_definite() {
       continue
@@ -1070,7 +1212,9 @@ fn grid_place_items_oz(
       mat.cols.implicit_end_line()
     }
     if pri.is_definite() {
-      let (pri_s, pri_e) = pri.resolve_definite()
+      let pr = pri.resolve_definite_range()
+      let pri_s = pr.s
+      let pri_e = pr.e
       let mut s_pos = if is_dense {
         sec_grid_start
       } else if pri_s < cur_pri {
@@ -1158,21 +1302,25 @@ fn grid_place_items_oz(
   // Clamp placements into the limited grid (overlarge grids): definite
   // lines past `MAX_GRID_TRACKS` resolve to the last in-limit tracks
   // instead of creating implicit tracks beyond the limit.
-  let mut clamped_cols = mat.cols
-  let mut clamped_rows = mat.rows
+  scratch.final_col_counts.negative_implicit = mat.cols.negative_implicit
+  scratch.final_col_counts.explicit = mat.cols.explicit
+  scratch.final_col_counts.positive_implicit = mat.cols.positive_implicit
+  scratch.final_row_counts.negative_implicit = mat.rows.negative_implicit
+  scratch.final_row_counts.explicit = mat.rows.explicit
+  scratch.final_row_counts.positive_implicit = mat.rows.positive_implicit
   let mut col_clamped_any = false
   let mut row_clamped_any = false
   for i in 0..<result.length() {
     let r = result[i]
-    let (ncs, nce) = grid_clamp_oz_span(r.col_s, r.col_e)
-    let (nrs, nre) = grid_clamp_oz_span(r.row_s, r.row_e)
-    if ncs != r.col_s || nce != r.col_e {
+    let nc = grid_clamp_oz_span_range(r.col_s, r.col_e)
+    let nr = grid_clamp_oz_span_range(r.row_s, r.row_e)
+    if nc.s != r.col_s || nc.e != r.col_e {
       col_clamped_any = true
     }
-    if nrs != r.row_s || nre != r.row_e {
+    if nr.s != r.row_s || nr.e != r.row_e {
       row_clamped_any = true
     }
-    result[i] = { col_s: ncs, col_e: nce, row_s: nrs, row_e: nre, }
+    result[i] = { col_s: nc.s, col_e: nc.e, row_s: nr.s, row_e: nr.e, }
   }
   if col_clamped_any {
     let mut neg_c = 0
@@ -1186,14 +1334,12 @@ fn grid_place_items_oz(
         max_end_c = r.col_e
       }
     }
-    clamped_cols = {
-      negative_implicit: neg_c,
-      explicit: explicit_cols,
-      positive_implicit: if max_end_c > explicit_cols {
-        max_end_c - explicit_cols
-      } else {
-        0
-      },
+    scratch.final_col_counts.negative_implicit = neg_c
+    scratch.final_col_counts.explicit = explicit_cols
+    scratch.final_col_counts.positive_implicit = if max_end_c > explicit_cols {
+      max_end_c - explicit_cols
+    } else {
+      0
     }
   }
   if row_clamped_any {
@@ -1208,15 +1354,12 @@ fn grid_place_items_oz(
         max_end_r = r.row_e
       }
     }
-    clamped_rows = {
-      negative_implicit: neg_r,
-      explicit: explicit_rows,
-      positive_implicit: if max_end_r > explicit_rows {
-        max_end_r - explicit_rows
-      } else {
-        0
-      },
+    scratch.final_row_counts.negative_implicit = neg_r
+    scratch.final_row_counts.explicit = explicit_rows
+    scratch.final_row_counts.positive_implicit = if max_end_r > explicit_rows {
+      max_end_r - explicit_rows
+    } else {
+      0
     }
   }
-  (result, clamped_cols, clamped_rows, mat)
 }

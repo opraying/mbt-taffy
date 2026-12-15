@@ -182,7 +182,7 @@ fn DetailedGridTracksInfo::resolve_absolute_axis(
   // absolutize the pair (sort swapped lines, equal lines span 1, spans
   // resolve against the definite edge), then filter lines outside the final
   // implicit grid to `auto`.
-  let (s_ozp, e_ozp) = grid_resolve_pair_to_oz(
+  let pair = grid_resolve_pair_to_oz(
     start_line,
     end_line,
     self.explicit,
@@ -190,21 +190,7 @@ fn DetailedGridTracksInfo::resolve_absolute_axis(
     areas,
     is_col,
   )
-  let (s_oz, e_oz) : (Int32?, Int32?) = match (s_ozp, e_ozp) {
-    (OzLine(a), OzLine(b)) =>
-      if a == b {
-        (Some(a), Some(a + 1))
-      } else if a < b {
-        (Some(a), Some(b))
-      } else {
-        (Some(b), Some(a))
-      }
-    (OzLine(a), OzSpan(sp)) => (Some(a), Some(a + sp))
-    (OzLine(a), OzAuto) => (Some(a), None)
-    (OzSpan(sp), OzLine(b)) => (Some(b - sp), Some(b))
-    (OzAuto, OzLine(b)) => (None, Some(b))
-    _ => (None, None)
-  }
+  let (s_oz, e_oz) = pair.resolve_abs_bounds()
   let min_line = -self.negative_implicit
   let max_line = self.explicit + self.positive_implicit
   let filt = fn(v : Int32?) -> Int32? {

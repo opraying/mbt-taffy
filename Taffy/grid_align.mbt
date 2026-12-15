@@ -218,7 +218,7 @@ fn grid_align_and_position_item_full(
   is_rtl : Bool,
   padding_box_inset_left : Double,
   padding_box_inset_top : Double,
-  overflow_container : ScrollableOverflowContainer,
+  overflow_container : OvContainerFast,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> OverflowRect {
   let style = tree.style(item.node)
@@ -589,21 +589,22 @@ fn grid_align_and_position_item_full(
     content_height: child_ch,
     clip: iclip,
   })
-  compute_scrollable_overflow_contribution(
+  compute_scrollable_overflow_contribution_fast(
     x - padding_box_inset_left,
     y - padding_box_inset_top,
     final_w,
     final_h,
-    {
-      left: child_out.overflow_left,
-      top: child_out.overflow_top,
-      right: child_out.overflow_right,
-      bottom: child_out.overflow_bottom,
-    },
+    child_out.overflow_left,
+    child_out.overflow_top,
+    child_out.overflow_right,
+    child_out.overflow_bottom,
     bdr,
     style.overflow_x,
     style.overflow_y,
     overflow_container,
-    { left: ml, right: mr, top: mt0, bottom: mb, },
+    ml,
+    mt0,
+    mr,
+    mb,
   )
 }

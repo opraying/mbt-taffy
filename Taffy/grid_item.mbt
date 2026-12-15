@@ -41,8 +41,8 @@ fn OptF64::unwrap_or(self : OptF64, default : Double) -> Double {
 /// Per-item state for one CSS Grid layout pass (mirroring Taffy 0.16.0 `GridItem`).
 #unsafe_cycle_free
 priv struct GridItemState {
-  node : NodeId
-  source_order : UInt32
+  mut node : NodeId
+  mut source_order : UInt32
   mut col_start : Int32
   mut col_end : Int32
   mut row_start : Int32
@@ -55,8 +55,8 @@ priv struct GridItemState {
   mut crosses_intrinsic_col : Bool
   mut crosses_flex_row : Bool
   mut crosses_intrinsic_row : Bool
-  align_self : AlignItems
-  justify_self : AlignItems
+  mut align_self : AlignItems
+  mut justify_self : AlignItems
   mut baseline : OptF64
   mut baseline_shim : Double
   mut min_content_w : OptF64
@@ -70,6 +70,75 @@ priv struct GridItemState {
 }
 
 ///|
+fn GridItemState::blank() -> GridItemState {
+  {
+    node: NodeId::from_index(0),
+    source_order: 0U,
+    col_start: 0,
+    col_end: 1,
+    row_start: 0,
+    row_end: 1,
+    col_idx_start: 0,
+    col_idx_end: 0,
+    row_idx_start: 0,
+    row_idx_end: 0,
+    crosses_flex_col: false,
+    crosses_intrinsic_col: false,
+    crosses_flex_row: false,
+    crosses_intrinsic_row: false,
+    align_self: Stretch,
+    justify_self: Stretch,
+    baseline: OptF64::none(),
+    baseline_shim: 0.0,
+    min_content_w: OptF64::none(),
+    min_content_h: OptF64::none(),
+    max_content_w: OptF64::none(),
+    max_content_h: OptF64::none(),
+    minimum_w: OptF64::none(),
+    minimum_h: OptF64::none(),
+    y_position: 0.0,
+    oof_candidates: empty_oof_candidates,
+  }
+}
+
+///|
+#inline
+fn GridItemState::reset(
+  self : GridItemState,
+  node : NodeId,
+  source_order : UInt32,
+  align_self : AlignItems,
+  justify_self : AlignItems,
+) -> Unit {
+  self.node = node
+  self.source_order = source_order
+  self.col_start = 0
+  self.col_end = 1
+  self.row_start = 0
+  self.row_end = 1
+  self.col_idx_start = 0
+  self.col_idx_end = 0
+  self.row_idx_start = 0
+  self.row_idx_end = 0
+  self.crosses_flex_col = false
+  self.crosses_intrinsic_col = false
+  self.crosses_flex_row = false
+  self.crosses_intrinsic_row = false
+  self.align_self = align_self
+  self.justify_self = justify_self
+  self.baseline = OptF64::none()
+  self.baseline_shim = 0.0
+  self.min_content_w = OptF64::none()
+  self.min_content_h = OptF64::none()
+  self.max_content_w = OptF64::none()
+  self.max_content_h = OptF64::none()
+  self.minimum_w = OptF64::none()
+  self.minimum_h = OptF64::none()
+  self.y_position = 0.0
+  self.oof_candidates = empty_oof_candidates
+}
+
+///|
 fn GridItemState::span(self : GridItemState, is_inline : Bool) -> Int32 {
   if is_inline {
     self.col_end - self.col_start
@@ -79,14 +148,22 @@ fn GridItemState::span(self : GridItemState, is_inline : Bool) -> Int32 {
 }
 
 ///|
-fn GridItemState::idx_range(
-  self : GridItemState,
-  is_inline : Bool,
-) -> (Int32, Int32) {
+#inline
+fn GridItemState::idx_start(self : GridItemState, is_inline : Bool) -> Int32 {
   if is_inline {
-    (self.col_idx_start + 1, self.col_idx_end)
+    self.col_idx_start + 1
   } else {
-    (self.row_idx_start + 1, self.row_idx_end)
+    self.row_idx_start + 1
+  }
+}
+
+///|
+#inline
+fn GridItemState::idx_end(self : GridItemState, is_inline : Bool) -> Int32 {
+  if is_inline {
+    self.col_idx_end
+  } else {
+    self.row_idx_end
   }
 }
 
@@ -179,7 +256,8 @@ fn grid_item_area_estimate(
   use_base_size : Bool,
 ) -> OptF64Pair {
   let other_parent = if is_inline { inner_h } else { inner_w }
-  let (os, oe) = item.idx_range(!is_inline)
+  let os = item.idx_start(!is_inline)
+  let oe = item.idx_end(!is_inline)
   let mut sum = 0.0
   let mut all_known = true
   let mut i = os
@@ -233,18 +311,16 @@ fn grid_item_measure_contribution(
   tree : LayoutTree,
   item : GridItemState,
   is_inline : Bool,
-  avail_axis : AvailableSpace,
+  avail_axis : CompactAvail,
   other_tracks : Array[GridTrack],
-  inner_w : Double?,
-  inner_h : Double?,
+  inner_w : OptF64,
+  inner_h : OptF64,
   use_base_size : Bool,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double {
   let style = tree.style(item.node)
-  let inner_w_opt = OptF64::from_opt(inner_w)
-  let inner_h_opt = OptF64::from_opt(inner_h)
   let area = grid_item_area_estimate(
-    item, is_inline, other_tracks, inner_w_opt, inner_h_opt, use_base_size,
+    item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
   )
   let area_w = area.a
   let area_h = area.b
@@ -327,14 +403,14 @@ fn grid_item_measure_contribution(
     MaxContent => CompactAvail::max_content()
     FitContent(px) => CompactAvail::definite(px)
     FitContentPercent(p) => {
-      let b_opt = if is_inline { inner_w_opt } else { inner_h_opt }
+      let b_opt = if is_inline { inner_w } else { inner_h }
       if b_opt.is_some() {
         CompactAvail::definite(b_opt.0 * p)
       } else {
-        avail_to_compact(avail_axis)
+        avail_axis
       }
     }
-    _ => avail_to_compact(avail_axis)
+    _ => avail_axis
   }
   let known_axis = if is_inline { known_w } else { known_h }
   let pb_axis = if is_inline { pb_w } else { pb_h }
@@ -388,8 +464,8 @@ fn grid_item_min_content_contrib(
   item : GridItemState,
   is_inline : Bool,
   other_tracks : Array[GridTrack],
-  inner_w : Double?,
-  inner_h : Double?,
+  inner_w : OptF64,
+  inner_h : OptF64,
   use_base_size : Bool,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double {
@@ -401,7 +477,7 @@ fn grid_item_min_content_contrib(
     tree,
     item,
     is_inline,
-    MinContent,
+    CompactAvail::min_content(),
     other_tracks,
     inner_w,
     inner_h,
@@ -422,8 +498,8 @@ fn grid_item_max_content_contrib(
   item : GridItemState,
   is_inline : Bool,
   other_tracks : Array[GridTrack],
-  inner_w : Double?,
-  inner_h : Double?,
+  inner_w : OptF64,
+  inner_h : OptF64,
   use_base_size : Bool,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double {
@@ -435,7 +511,7 @@ fn grid_item_max_content_contrib(
     tree,
     item,
     is_inline,
-    MaxContent,
+    CompactAvail::max_content(),
     other_tracks,
     inner_w,
     inner_h,
@@ -458,9 +534,10 @@ fn grid_item_use_content_based_minimum(
   item : GridItemState,
   is_inline : Bool,
   axis_tracks : Array[GridTrack],
-  axis_parent : Double?,
+  axis_parent : OptF64,
 ) -> Bool {
-  let (s_idx, e_idx) = item.idx_range(is_inline)
+  let s_idx = item.idx_start(is_inline)
+  let e_idx = item.idx_end(is_inline)
   let mut spanned_count = 0
   let mut spans_auto_min = false
   let mut spans_flex = false
@@ -469,7 +546,7 @@ fn grid_item_use_content_based_minimum(
     let trk = axis_tracks[i]
     if trk.kind is Track {
       spanned_count = spanned_count + 1
-      if grid_dim_behaves_as_auto(trk.min_fn, axis_parent) {
+      if grid_dim_behaves_as_auto_opt(trk.min_fn, axis_parent) {
         spans_auto_min = true
       }
       if trk.is_flexible() {
@@ -489,8 +566,8 @@ fn grid_item_minimum_contrib(
   is_inline : Bool,
   axis_tracks : Array[GridTrack],
   other_tracks : Array[GridTrack],
-  inner_w : Double?,
-  inner_h : Double?,
+  inner_w : OptF64,
+  inner_h : OptF64,
   use_base_size : Bool,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double {
@@ -499,10 +576,8 @@ fn grid_item_minimum_contrib(
     return cached.get()
   }
   let style = tree.style(item.node)
-  let inner_w_opt = OptF64::from_opt(inner_w)
-  let inner_h_opt = OptF64::from_opt(inner_h)
   let area = grid_item_area_estimate(
-    item, is_inline, other_tracks, inner_w_opt, inner_h_opt, use_base_size,
+    item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
   )
   let area_w = area.a
   let area_h = area.b
@@ -530,10 +605,10 @@ fn grid_item_minimum_contrib(
   // tracks (and internal gutters) estimated by definite max sizing function
   // in pass 1, or by base size on re-runs. A percentage minimum size against
   // an indefinite grid area resolves against zero (cyclic percentage).
-  let axis_parent = if is_inline { inner_w } else { inner_h }
-  let axis_parent_opt = OptF64::from_opt(axis_parent)
+  let axis_parent_opt = if is_inline { inner_w } else { inner_h }
   let axis_estimate : OptF64 = {
-    let (s_idx, e_idx) = item.idx_range(is_inline)
+    let s_idx = item.idx_start(is_inline)
+    let e_idx = item.idx_end(is_inline)
     let mut sum = 0.0
     let mut all_known = e_idx > s_idx
     let mut i = s_idx
@@ -604,7 +679,7 @@ fn grid_item_minimum_contrib(
     // Auto minimum size: scroll containers have automatic minimum size 0 (floored by pb).
     pb_axis + margin_sum
   } else if !grid_item_use_content_based_minimum(
-      item, is_inline, axis_tracks, axis_parent,
+      item, is_inline, axis_tracks, axis_parent_opt,
     ) {
     // Automatic minimum is zero unless the item spans an auto-min
     // track and (spans a single track or no flexible track).
@@ -686,7 +761,8 @@ fn grid_spanned_fixed_track_limit(
   axis_tracks : Array[GridTrack],
   axis_inner : OptF64,
 ) -> OptF64 {
-  let (s, e) = item.idx_range(is_inline)
+  let s = item.idx_start(is_inline)
+  let e = item.idx_end(is_inline)
   let mut sum = 0.0
   let mut i = s
   while i < e && i < axis_tracks.length() {
@@ -706,17 +782,19 @@ fn grid_spanned_track_limit(
   item : GridItemState,
   is_inline : Bool,
   axis_tracks : Array[GridTrack],
-  axis_inner : Double?,
-) -> Double? {
-  let (s, e) = item.idx_range(is_inline)
+  axis_inner : OptF64,
+) -> OptF64 {
+  let s = item.idx_start(is_inline)
+  let e = item.idx_end(is_inline)
   let mut sum = 0.0
   let mut i = s
   while i < e && i < axis_tracks.length() {
-    match grid_dim_definite_limit(axis_tracks[i].max_fn, axis_inner) {
-      Some(lim) => sum = sum + lim
-      None => return None
+    let lim = grid_dim_definite_limit_opt(axis_tracks[i].max_fn, axis_inner)
+    if lim.is_none() {
+      return OptF64::none()
     }
+    sum = sum + lim.0
     i = i + 1
   }
-  Some(sum)
+  OptF64::some(sum)
 }

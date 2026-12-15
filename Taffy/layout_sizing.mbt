@@ -199,24 +199,58 @@ pub(all) struct ScrollableOverflowContainer {
 }
 
 ///|
-/// Compute one child's physical scrollable overflow contribution in the parent's padding-box frame
-/// (Taffy `compute_scrollable_overflow_contribution`).
-pub fn compute_scrollable_overflow_contribution(
+#valtype
+priv struct OvContainerFast {
+  parent_is_scroll_container : Bool
+  parent_width : Double
+  parent_height : Double
+  reversed_x : Bool
+  reversed_y : Bool
+  pad_l : Double
+  pad_r : Double
+  pad_t : Double
+  pad_b : Double
+}
+
+///|
+#inline
+fn ov_container_from_public(c : ScrollableOverflowContainer) -> OvContainerFast {
+  {
+    parent_is_scroll_container: c.parent_is_scroll_container,
+    parent_width: c.parent_width,
+    parent_height: c.parent_height,
+    reversed_x: c.reversed_x,
+    reversed_y: c.reversed_y,
+    pad_l: c.padding.left,
+    pad_r: c.padding.right,
+    pad_t: c.padding.top,
+    pad_b: c.padding.bottom,
+  }
+}
+
+///|
+fn compute_scrollable_overflow_contribution_fast(
   loc_x : Double,
   loc_y : Double,
   size_w : Double,
   size_h : Double,
-  child_overflow : OverflowRect,
+  ov_left : Double,
+  ov_top : Double,
+  ov_right : Double,
+  ov_bottom : Double,
   child_border : Edges,
   child_overflow_x : LayoutOverflow,
   child_overflow_y : LayoutOverflow,
-  container : ScrollableOverflowContainer,
-  child_margin : Edges,
+  container : OvContainerFast,
+  ml : Double,
+  mt : Double,
+  mr : Double,
+  mb : Double,
 ) -> OverflowRect {
-  let c_left = child_overflow.left + child_border.left
-  let c_right = child_overflow.right + child_border.left
-  let c_top = child_overflow.top + child_border.top
-  let c_bottom = child_overflow.bottom + child_border.top
+  let c_left = ov_left + child_border.left
+  let c_right = ov_right + child_border.left
+  let c_top = ov_top + child_border.top
+  let c_bottom = ov_bottom + child_border.top
   let child_is_sc = child_overflow_x.is_scroll_container() ||
     child_overflow_y.is_scroll_container()
   let prop_x = !child_is_sc && child_overflow_x == Visible
@@ -251,26 +285,26 @@ pub fn compute_scrollable_overflow_contribution(
     let mut p_top = top
     let mut p_bottom = bottom
     if container.reversed_x {
-      let pad_m = container.padding.left + child_margin.left
+      let pad_m = container.pad_l + ml
       let cand = loc_x - (if pad_m > 0.0 { pad_m } else { 0.0 })
       if cand < p_left {
         p_left = cand
       }
     } else {
-      let pad_m = container.padding.right + child_margin.right
+      let pad_m = container.pad_r + mr
       let cand = loc_x + size_w + (if pad_m > 0.0 { pad_m } else { 0.0 })
       if cand > p_right {
         p_right = cand
       }
     }
     if container.reversed_y {
-      let pad_m = container.padding.top + child_margin.top
+      let pad_m = container.pad_t + mt
       let cand = loc_y - (if pad_m > 0.0 { pad_m } else { 0.0 })
       if cand < p_top {
         p_top = cand
       }
     } else {
-      let pad_m = container.padding.bottom + child_margin.bottom
+      let pad_m = container.pad_b + mb
       let cand = loc_y + size_h + (if pad_m > 0.0 { pad_m } else { 0.0 })
       if cand > p_bottom {
         p_bottom = cand
@@ -280,6 +314,41 @@ pub fn compute_scrollable_overflow_contribution(
   } else {
     { left, top, right, bottom, }
   }
+}
+
+///|
+/// Compute one child's physical scrollable overflow contribution in the parent's padding-box frame
+/// (Taffy `compute_scrollable_overflow_contribution`).
+pub fn compute_scrollable_overflow_contribution(
+  loc_x : Double,
+  loc_y : Double,
+  size_w : Double,
+  size_h : Double,
+  child_overflow : OverflowRect,
+  child_border : Edges,
+  child_overflow_x : LayoutOverflow,
+  child_overflow_y : LayoutOverflow,
+  container : ScrollableOverflowContainer,
+  child_margin : Edges,
+) -> OverflowRect {
+  compute_scrollable_overflow_contribution_fast(
+    loc_x,
+    loc_y,
+    size_w,
+    size_h,
+    child_overflow.left,
+    child_overflow.top,
+    child_overflow.right,
+    child_overflow.bottom,
+    child_border,
+    child_overflow_x,
+    child_overflow_y,
+    ov_container_from_public(container),
+    child_margin.left,
+    child_margin.top,
+    child_margin.right,
+    child_margin.bottom,
+  )
 }
 
 ///|
@@ -303,7 +372,7 @@ fn OverflowAcc::to_rect(self : OverflowAcc) -> OverflowRect {
 }
 
 ///|
-fn OverflowAcc::accumulate_child(
+fn OverflowAcc::accumulate_child_fast(
   self : OverflowAcc,
   loc_x : Double,
   loc_y : Double,
@@ -316,7 +385,7 @@ fn OverflowAcc::accumulate_child(
   child_border : Edges,
   child_overflow_x : LayoutOverflow,
   child_overflow_y : LayoutOverflow,
-  container : ScrollableOverflowContainer,
+  container : OvContainerFast,
   m_l : Double,
   m_t : Double,
   m_r : Double,
@@ -356,26 +425,26 @@ fn OverflowAcc::accumulate_child(
       return
     }
     if container.reversed_x {
-      let pad_m = container.padding.left + m_l
+      let pad_m = container.pad_l + m_l
       let cand = loc_x - (if pad_m > 0.0 { pad_m } else { 0.0 })
       if cand < left {
         left = cand
       }
     } else {
-      let pad_m = container.padding.right + m_r
+      let pad_m = container.pad_r + m_r
       let cand = loc_x + size_w + (if pad_m > 0.0 { pad_m } else { 0.0 })
       if cand > right {
         right = cand
       }
     }
     if container.reversed_y {
-      let pad_m = container.padding.top + m_t
+      let pad_m = container.pad_t + m_t
       let cand = loc_y - (if pad_m > 0.0 { pad_m } else { 0.0 })
       if cand < top {
         top = cand
       }
     } else {
-      let pad_m = container.padding.bottom + m_b
+      let pad_m = container.pad_b + m_b
       let cand = loc_y + size_h + (if pad_m > 0.0 { pad_m } else { 0.0 })
       if cand > bottom {
         bottom = cand

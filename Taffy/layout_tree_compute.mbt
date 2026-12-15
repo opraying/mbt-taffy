@@ -882,6 +882,62 @@ fn LayoutTree::measure_child_size_fast(
   if hit.is_hit() {
     return hit
   }
+  let style = n.style
+  let has_children = n.children.length() > 0
+  if has_children && (style.display == Flex || style.display == Grid) {
+    let prev_calc = active_calc_resolver.val
+    let swap_calc = !physical_equal(prev_calc, self.calc_resolver)
+    if swap_calc {
+      active_calc_resolver.val = self.calc_resolver
+    }
+    let mut eff_kw = known_width
+    let mut eff_kh = known_height
+    if style.contain.size || style.contain.inline_size {
+      let pw = parent_width.or_else(avail_width.definite_opt())
+      let pb = resolve_padding_border_axes_opt(style, pw, self.calc_resolver)
+      if (style.contain.size || style.contain.inline_size) &&
+        eff_kw.is_none() &&
+        style.width == Auto {
+        eff_kw = OptF64::some(pb.a)
+      }
+      if style.contain.size && eff_kh.is_none() && style.height == Auto {
+        eff_kh = OptF64::some(pb.b)
+      }
+    }
+    let raw_res = if style.display == Flex {
+      compute_flexbox_size_fast(
+        self, node, sizing_mode, eff_kw, eff_kh, parent_width, parent_height, avail_width,
+        avail_height, measure,
+      )
+    } else {
+      compute_grid_size_fast(
+        self, node, sizing_mode, axis, eff_kw, eff_kh, parent_width, parent_height,
+        avail_width, avail_height, measure,
+      )
+    }
+    if swap_calc {
+      active_calc_resolver.val = prev_calc
+    }
+    let bl_opt = if style.contain.suppresses_baseline() {
+      OptF64::none()
+    } else {
+      OptF64(raw_res.baseline)
+    }
+    let store_parent_key = if axis != Both && style.display != Grid {
+      cache_parent_key_with_both(parent_key)
+    } else {
+      parent_key
+    }
+    n.cache.store_measure_scalars(
+      mode,
+      kd_key,
+      store_parent_key,
+      raw_res.width,
+      raw_res.height,
+      bl_opt,
+    )
+    return { width: raw_res.width, height: raw_res.height, baseline: bl_opt.0, }
+  }
   let inputs = make_layout_input_from_fast(
     ComputeSize,
     sizing_mode,

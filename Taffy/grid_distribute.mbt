@@ -29,17 +29,72 @@ fn grid_flush_planned_growth(
 }
 
 ///|
+#inline
+fn grid_track_base_affected(
+  t : GridTrack,
+  aff_kind : Int32,
+  is_flex : Bool,
+  axis_inner : OptF64,
+) -> Bool {
+  let raw = match aff_kind {
+    0 => grid_dim_definite_opt(t.min_fn, axis_inner).is_none()
+    1 => grid_dim_is_min_content(t.min_fn) || grid_dim_is_max_content(t.min_fn)
+    2 => grid_dim_is_max_content(t.min_fn)
+    _ => grid_dim_is_auto(t.min_fn) && !grid_dim_is_min_content(t.max_fn)
+  }
+  if is_flex {
+    t.is_flexible() && raw
+  } else {
+    raw
+  }
+}
+
+///|
+#inline
+fn grid_track_base_limit(t : GridTrack, limit_kind : Int32) -> Double {
+  match limit_kind {
+    0 => t.fit_content_limited_growth_limit()
+    1 => t.growth_limit
+    _ => GRID_INF
+  }
+}
+
+///|
+#inline
+fn grid_track_growth_affected(
+  t : GridTrack,
+  aff_kind : Int32,
+  axis_inner : OptF64,
+) -> Bool {
+  if aff_kind == 0 {
+    grid_dim_definite_opt(t.max_fn, axis_inner).is_none()
+  } else {
+    grid_dim_is_max_content_alike(t.max_fn) ||
+    (grid_dim_uses_percentage(t.max_fn) && axis_inner.is_none())
+  }
+}
+
+///|
 /// CSS Grid §11.5.1 core water-filling space distributor (`distribute_space_up_to_limits`).
-#locals(is_affected)
+/// `dist_mode`:
+/// - `0`: maximise tracks (§11.6: all tracks, weight 1, prop=base_size, lim=fit_content_limited_growth_limit)
+/// - `1`: base-size pass (uses `is_flex`/`flex_sum`/`aff_kind`/`limit_kind`/`axis_inner`)
+/// - `2`: base-size overflow pass (same, limited to intrinsic/max-or-fit tracks when `filter_beyond=true`, lim=fit_content_limit)
+/// - `3`: growth-limit pass 1 (infinitely_growable || is_inf(growth_limit), weight 1, prop=gl_or_base, lim=fit_content_limit)
+/// - `4`: growth-limit pass 2 (all growth-affected tracks, weight 1, prop=gl_or_base, lim=fit_content_limit)
 fn grid_distribute_up_to_limits(
   space_in : Double,
   tracks : Array[GridTrack],
   range_s : Int32,
   range_e : Int32,
-  is_affected : (GridTrack) -> Bool,
-  proportion : (GridTrack) -> Double,
-  get_prop : (GridTrack) -> Double,
-  get_limit : (GridTrack) -> Double,
+  dist_mode : Int32,
+  is_flex : Bool,
+  use_flex_prop : Bool,
+  aff_kind : Int32,
+  limit_kind : Int32,
+  axis_inner : OptF64,
+  filter_beyond : Bool,
+  is_minimum_contrib : Bool,
 ) -> Double {
   let threshold = 0.001
   let mut space = space_in
@@ -57,11 +112,42 @@ fn grid_distribute_up_to_limits(
     let mut i = range_s
     while i < range_e && i < tracks.length() {
       let trk = tracks[i]
-      if is_affected(trk) {
-        let cur = get_prop(trk) + trk.item_incurred_increase
-        let lim = get_limit(trk)
+      let affected = match dist_mode {
+        0 => true
+        1 => grid_track_base_affected(trk, aff_kind, is_flex, axis_inner)
+        2 =>
+          grid_track_base_affected(trk, aff_kind, is_flex, axis_inner) &&
+          (
+            !filter_beyond ||
+            (if is_minimum_contrib {
+              grid_dim_is_intrinsic(trk.max_fn)
+            } else {
+              grid_dim_is_max_or_fit_content(trk.max_fn)
+            })
+          )
+        3 =>
+          grid_track_growth_affected(trk, aff_kind, axis_inner) &&
+          (trk.infinitely_growable || grid_is_inf(trk.growth_limit))
+        _ => grid_track_growth_affected(trk, aff_kind, axis_inner)
+      }
+      if affected {
+        let base_val = if dist_mode >= 3 {
+          if grid_is_inf(trk.growth_limit) {
+            trk.base_size
+          } else {
+            trk.growth_limit
+          }
+        } else {
+          trk.base_size
+        }
+        let cur = base_val + trk.item_incurred_increase
+        let lim = match dist_mode {
+          0 => trk.fit_content_limited_growth_limit()
+          1 => grid_track_base_limit(trk, limit_kind)
+          _ => trk.fit_content_limit
+        }
         if cur < lim {
-          let w = proportion(trk)
+          let w = if use_flex_prop { trk.flex_factor() } else { 1.0 }
           if w > 0.0 {
             prop_sum = prop_sum + w
             let room = (lim - cur) / w
@@ -84,13 +170,46 @@ fn grid_distribute_up_to_limits(
     let mut j = range_s
     while j < range_e && j < tracks.length() {
       let trk = tracks[j]
-      if is_affected(trk) {
-        let inc = step * proportion(trk)
-        if inc > 0.0 &&
-          get_prop(trk) + trk.item_incurred_increase + inc <=
-          get_limit(trk) + threshold {
-          trk.item_incurred_increase = trk.item_incurred_increase + inc
-          space = space - inc
+      let affected = match dist_mode {
+        0 => true
+        1 => grid_track_base_affected(trk, aff_kind, is_flex, axis_inner)
+        2 =>
+          grid_track_base_affected(trk, aff_kind, is_flex, axis_inner) &&
+          (
+            !filter_beyond ||
+            (if is_minimum_contrib {
+              grid_dim_is_intrinsic(trk.max_fn)
+            } else {
+              grid_dim_is_max_or_fit_content(trk.max_fn)
+            })
+          )
+        3 =>
+          grid_track_growth_affected(trk, aff_kind, axis_inner) &&
+          (trk.infinitely_growable || grid_is_inf(trk.growth_limit))
+        _ => grid_track_growth_affected(trk, aff_kind, axis_inner)
+      }
+      if affected {
+        let w = if use_flex_prop { trk.flex_factor() } else { 1.0 }
+        let inc = step * w
+        if inc > 0.0 {
+          let base_val = if dist_mode >= 3 {
+            if grid_is_inf(trk.growth_limit) {
+              trk.base_size
+            } else {
+              trk.growth_limit
+            }
+          } else {
+            trk.base_size
+          }
+          let lim = match dist_mode {
+            0 => trk.fit_content_limited_growth_limit()
+            1 => grid_track_base_limit(trk, limit_kind)
+            _ => trk.fit_content_limit
+          }
+          if base_val + trk.item_incurred_increase + inc <= lim + threshold {
+            trk.item_incurred_increase = trk.item_incurred_increase + inc
+            space = space - inc
+          }
         }
       }
       j = j + 1
@@ -107,19 +226,13 @@ fn grid_distribute_to_base_size(
   tracks : Array[GridTrack],
   range_s : Int32,
   range_e : Int32,
-  track_affected : (GridTrack) -> Bool,
-  track_limit : (GridTrack) -> Double,
+  aff_kind : Int32,
+  limit_kind : Int32,
+  axis_inner : OptF64,
   is_minimum_contrib : Bool,
 ) -> Unit {
   if space <= 0.0 {
     return
-  }
-  let eff_affected = fn(t : GridTrack) -> Bool {
-    if is_flex {
-      t.is_flexible() && track_affected(t)
-    } else {
-      track_affected(t)
-    }
   }
   let mut any_aff = false
   let mut flex_sum = 0.0
@@ -128,7 +241,7 @@ fn grid_distribute_to_base_size(
   while i < range_e && i < tracks.length() {
     let t = tracks[i]
     base_sum = base_sum + t.base_size
-    if eff_affected(t) {
+    if grid_track_base_affected(t, aff_kind, is_flex, axis_inner) {
       any_aff = true
       if is_flex {
         flex_sum = flex_sum + t.flex_factor()
@@ -143,29 +256,17 @@ fn grid_distribute_to_base_size(
   if extra <= 0.0 {
     return
   }
-  let prop_fn = fn(t : GridTrack) -> Double {
-    if is_flex && flex_sum > 0.0 {
-      t.flex_factor()
-    } else {
-      1.0
-    }
-  }
+  let use_flex_prop = is_flex && flex_sum > 0.0
   let rem = grid_distribute_up_to_limits(
-    extra,
-    tracks,
-    range_s,
-    range_e,
-    eff_affected,
-    prop_fn,
-    fn(t) { t.base_size },
-    track_limit,
+    extra, tracks, range_s, range_e, 1, is_flex, use_flex_prop, aff_kind, limit_kind,
+    axis_inner, false, is_minimum_contrib,
   )
   if rem > 0.000001 {
     let mut beyond_count = 0
     let mut j = range_s
     while j < range_e && j < tracks.length() {
       let t = tracks[j]
-      if eff_affected(t) {
+      if grid_track_base_affected(t, aff_kind, is_flex, axis_inner) {
         let ok = if is_minimum_contrib {
           grid_dim_is_intrinsic(t.max_fn)
         } else {
@@ -177,28 +278,20 @@ fn grid_distribute_to_base_size(
       }
       j = j + 1
     }
-    let beyond_filter = fn(t : GridTrack) -> Bool {
-      if !eff_affected(t) {
-        return false
-      }
-      if beyond_count == 0 {
-        true
-      } else if is_minimum_contrib {
-        grid_dim_is_intrinsic(t.max_fn)
-      } else {
-        grid_dim_is_max_or_fit_content(t.max_fn)
-      }
-    }
     ignore(
       grid_distribute_up_to_limits(
         rem,
         tracks,
         range_s,
         range_e,
-        beyond_filter,
-        prop_fn,
-        fn(t) { t.base_size },
-        fn(t) { t.fit_content_limit },
+        2,
+        is_flex,
+        use_flex_prop,
+        aff_kind,
+        limit_kind,
+        axis_inner,
+        beyond_count != 0,
+        is_minimum_contrib,
       ),
     )
   }
@@ -220,7 +313,8 @@ fn grid_distribute_to_growth_limit(
   tracks : Array[GridTrack],
   range_s : Int32,
   range_e : Int32,
-  track_affected : (GridTrack) -> Bool,
+  aff_kind : Int32,
+  axis_inner : OptF64,
 ) -> Unit {
   if space <= 0.0 {
     return
@@ -232,7 +326,7 @@ fn grid_distribute_to_growth_limit(
     let t = tracks[i]
     cur_sum = cur_sum +
       (if grid_is_inf(t.growth_limit) { t.base_size } else { t.growth_limit })
-    if track_affected(t) {
+    if grid_track_growth_affected(t, aff_kind, axis_inner) {
       any_aff = true
     }
     i = i + 1
@@ -244,37 +338,15 @@ fn grid_distribute_to_growth_limit(
   if extra <= 0.0 {
     return
   }
-  let gl_or_base = fn(t : GridTrack) -> Double {
-    if grid_is_inf(t.growth_limit) {
-      t.base_size
-    } else {
-      t.growth_limit
-    }
-  }
   let rem = grid_distribute_up_to_limits(
-    extra,
-    tracks,
-    range_s,
-    range_e,
-    fn(t) {
-      track_affected(t) &&
-      (t.infinitely_growable || grid_is_inf(t.growth_limit))
-    },
-    fn(_) { 1.0 },
-    gl_or_base,
-    fn(t) { t.fit_content_limit },
+    extra, tracks, range_s, range_e, 3, false, false, aff_kind, 0, axis_inner, false,
+    false,
   )
   if rem > 0.0 {
     ignore(
       grid_distribute_up_to_limits(
-        rem,
-        tracks,
-        range_s,
-        range_e,
-        track_affected,
-        fn(_) { 1.0 },
-        gl_or_base,
-        fn(t) { t.fit_content_limit },
+        rem, tracks, range_s, range_e, 4, false, false, aff_kind, 0, axis_inner,
+        false, false,
       ),
     )
   }
@@ -348,10 +420,10 @@ fn grid_find_size_of_fr(
 #inline(never)
 fn grid_item_margin_top(
   st : LayoutStyle,
-  inner_w : Double?,
+  inner_w : OptF64,
   calc_resolver : ((Int32, Double) -> Double)?,
 ) -> Double {
-  let m = resolve_style_margin(st, inner_w, calc_resolver)
+  let m = resolve_style_margin_opt(st, inner_w, calc_resolver)
   if st.margin_auto.top {
     0.0
   } else {
@@ -364,12 +436,13 @@ fn grid_item_margin_top(
 fn grid_resolve_item_baselines(
   tree : LayoutTree,
   items : Array[GridItemState],
-  inner_w : Double?,
-  inner_h : Double?,
+  inner_w : OptF64,
+  inner_h : OptF64,
+  row_ids : Array[Int32],
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Unit {
   // Group items by `row_start`.
-  let row_ids : Array[Int32] = []
+  row_ids.clear()
   for item in items {
     let st = tree.style(item.node)
     if item.participates_in_baseline(st) {
@@ -407,8 +480,8 @@ fn grid_resolve_item_baselines(
           Both,
           OptF64::none(),
           OptF64::none(),
-          OptF64::from_opt(inner_w),
-          OptF64::from_opt(inner_h),
+          inner_w,
+          inner_h,
           CompactAvail::min_content(),
           CompactAvail::min_content(),
           false,

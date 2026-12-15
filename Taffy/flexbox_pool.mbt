@@ -320,12 +320,20 @@ let flex_line_pools : Array[Array[FlexLineSlot]] = []
 let flex_consts_pool : Array[FlexConsts] = []
 
 ///|
+let flex_collapsed_pools : Array[Array[(NodeId, UInt32, Double)]] = []
+
+///|
 let flex_pool_depth : Ref[Int32] = Ref(0)
 
 ///|
 fn acquire_flex_pools(
   depth : Int32,
-) -> (Array[FlexSlot], Array[FlexLineSlot], FlexConsts) {
+) -> (
+  Array[FlexSlot],
+  Array[FlexLineSlot],
+  FlexConsts,
+  Array[(NodeId, UInt32, Double)],
+) {
   if depth < FLEX_POOL_MAX_DEPTH {
     while flex_item_pools.length() <= depth {
       flex_item_pools.push([])
@@ -336,9 +344,18 @@ fn acquire_flex_pools(
     while flex_consts_pool.length() <= depth {
       flex_consts_pool.push(FlexConsts::blank())
     }
-    (flex_item_pools[depth], flex_line_pools[depth], flex_consts_pool[depth])
+    while flex_collapsed_pools.length() <= depth {
+      flex_collapsed_pools.push([])
+    }
+    flex_collapsed_pools[depth].clear()
+    (
+      flex_item_pools[depth],
+      flex_line_pools[depth],
+      flex_consts_pool[depth],
+      flex_collapsed_pools[depth],
+    )
   } else {
-    ([], [], FlexConsts::blank())
+    ([], [], FlexConsts::blank(), [])
   }
 }
 
@@ -352,6 +369,13 @@ fn release_flex_pools(depth : Int32) -> Unit {
     if depth < flex_line_pools.length() &&
       flex_line_pools[depth].length() > FLEX_POOL_MAX_RETAIN {
       flex_line_pools[depth] = []
+    }
+    if depth < flex_collapsed_pools.length() {
+      if flex_collapsed_pools[depth].length() > FLEX_POOL_MAX_RETAIN {
+        flex_collapsed_pools[depth] = []
+      } else {
+        flex_collapsed_pools[depth].clear()
+      }
     }
   }
 }

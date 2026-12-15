@@ -572,6 +572,114 @@ pub fn LayoutCache::store(
 }
 
 ///|
+
+///|
+/// Store bare scalar measurement results into the 8-slot measure cache without
+/// allocating a `LayoutOutput` or `Double?`.
+fn LayoutCache::store_measure_scalars(
+  self : LayoutCache,
+  mode : UInt32,
+  kd_key : UInt64,
+  parent_key : UInt64,
+  width : Double,
+  height : Double,
+  baseline : OptF64,
+) -> Unit {
+  self.is_empty_flag = false
+  let valid = self.measure_valid_mask
+  // Check existing exact-key + mode match on slot 0.
+  if (valid & 1U) != 0U &&
+    (self.measure_modes & 7U) == mode &&
+    self.m0_kd_key == kd_key &&
+    self.m0_parent_key == parent_key {
+    self.m0_w = width
+    self.m0_h = height
+    if baseline.is_some() {
+      self.measure_has_baseline = self.measure_has_baseline | 1U
+      self.m0_baseline = baseline.0
+    } else {
+      self.measure_has_baseline = self.measure_has_baseline & 1U.lnot()
+    }
+    self.recently_used = self.recently_used | 1U
+    return
+  }
+  // Check existing exact-key + mode match on overflow slots 1..7.
+  if (valid & 0xFEU) != 0U &&
+    self.overflow_keys.length() == 14 &&
+    self.overflow_vals.length() == 21 {
+    let mut i = 1
+    while i < CACHE_MEASURE_SLOTS {
+      let bit = 1U << i
+      let ko = @TaffyKernel.cache_overflow_key_offset(i)
+      // SAFETY: `1 <= i < 8` implies `0 <= ko <= 12` and `self.overflow_keys.length() == 14`.
+      if (valid & bit) != 0U &&
+        ((self.measure_modes >> @TaffyKernel.cache_mode_shift(i)) & 7U) == mode &&
+        self.overflow_keys.unsafe_get(ko) == kd_key &&
+        self.overflow_keys.unsafe_get(ko + 1) == parent_key {
+        let vo = @TaffyKernel.cache_overflow_val_offset(i)
+        // SAFETY: `1 <= i < 8` implies `0 <= vo <= 18` and `self.overflow_vals.length() == 21`.
+        self.overflow_vals.unsafe_set(vo, width)
+        self.overflow_vals.unsafe_set(vo + 1, height)
+        if baseline.is_some() {
+          self.measure_has_baseline = self.measure_has_baseline | bit
+          self.overflow_vals.unsafe_set(vo + 2, baseline.0)
+        } else {
+          self.measure_has_baseline = self.measure_has_baseline & bit.lnot()
+        }
+        self.recently_used = self.recently_used | bit
+        return
+      }
+      i = i + 1
+    }
+  }
+  // Second-chance clock eviction over the 8 measure slots.
+  while (self.recently_used & (1U << self.next_measure_entry)) != 0U {
+    let bit = 1U << self.next_measure_entry
+    self.recently_used = self.recently_used & bit.lnot()
+    self.next_measure_entry = @TaffyKernel.cache_clock_advance(
+      self.next_measure_entry,
+    )
+  }
+  let idx = self.next_measure_entry
+  let bit = 1U << idx
+  let shift = @TaffyKernel.cache_mode_shift(idx)
+  self.measure_modes = (self.measure_modes & (7U << shift).lnot()) |
+    ((mode & 7U) << shift)
+  if idx == 0 {
+    self.m0_kd_key = kd_key
+    self.m0_parent_key = parent_key
+    self.m0_w = width
+    self.m0_h = height
+    if baseline.is_some() {
+      self.measure_has_baseline = self.measure_has_baseline | 1U
+      self.m0_baseline = baseline.0
+    } else {
+      self.measure_has_baseline = self.measure_has_baseline & 1U.lnot()
+    }
+  } else {
+    self.ensure_overflow_slots()
+    if self.overflow_keys.length() == 14 && self.overflow_vals.length() == 21 {
+      let ko = @TaffyKernel.cache_overflow_key_offset(idx)
+      let vo = @TaffyKernel.cache_overflow_val_offset(idx)
+      // SAFETY: `1 <= idx < 8`, `overflow_keys.length() == 14`, `overflow_vals.length() == 21`.
+      self.overflow_keys.unsafe_set(ko, kd_key)
+      self.overflow_keys.unsafe_set(ko + 1, parent_key)
+      self.overflow_vals.unsafe_set(vo, width)
+      self.overflow_vals.unsafe_set(vo + 1, height)
+      if baseline.is_some() {
+        self.measure_has_baseline = self.measure_has_baseline | bit
+        self.overflow_vals.unsafe_set(vo + 2, baseline.0)
+      } else {
+        self.measure_has_baseline = self.measure_has_baseline & bit.lnot()
+      }
+    }
+  }
+  self.measure_valid_mask = self.measure_valid_mask | bit
+  self.recently_used = self.recently_used | bit
+  self.next_measure_entry = @TaffyKernel.cache_clock_advance(idx)
+}
+
+///|
 fn LayoutCache::store_keys(
   self : LayoutCache,
   run_mode : RunMode,
@@ -600,109 +708,14 @@ fn LayoutCache::store_keys(
         output.bottom_margin_neg != 0.0 {
         return
       }
-      self.is_empty_flag = false
-      let valid = self.measure_valid_mask
-      // Check existing exact-key + mode match on slot 0.
-      if (valid & 1U) != 0U &&
-        (self.measure_modes & 7U) == mode &&
-        self.m0_kd_key == kd_key &&
-        self.m0_parent_key == parent_key {
-        self.m0_w = output.width
-        self.m0_h = output.height
-        match output.first_baseline {
-          Some(b) => {
-            self.measure_has_baseline = self.measure_has_baseline | 1U
-            self.m0_baseline = b
-          }
-          None =>
-            self.measure_has_baseline = self.measure_has_baseline & 1U.lnot()
-        }
-        self.recently_used = self.recently_used | 1U
-        return
-      }
-      // Check existing exact-key + mode match on overflow slots 1..7.
-      if (valid & 0xFEU) != 0U &&
-        self.overflow_keys.length() == 14 &&
-        self.overflow_vals.length() == 21 {
-        let mut i = 1
-        while i < CACHE_MEASURE_SLOTS {
-          let bit = 1U << i
-          let ko = @TaffyKernel.cache_overflow_key_offset(i)
-          // SAFETY: `1 <= i < 8` implies `0 <= ko <= 12` and `self.overflow_keys.length() == 14`.
-          if (valid & bit) != 0U &&
-            ((self.measure_modes >> @TaffyKernel.cache_mode_shift(i)) & 7U) ==
-            mode &&
-            self.overflow_keys.unsafe_get(ko) == kd_key &&
-            self.overflow_keys.unsafe_get(ko + 1) == parent_key {
-            let vo = @TaffyKernel.cache_overflow_val_offset(i)
-            // SAFETY: `1 <= i < 8` implies `0 <= vo <= 18` and `self.overflow_vals.length() == 21`.
-            self.overflow_vals.unsafe_set(vo, output.width)
-            self.overflow_vals.unsafe_set(vo + 1, output.height)
-            match output.first_baseline {
-              Some(b) => {
-                self.measure_has_baseline = self.measure_has_baseline | bit
-                self.overflow_vals.unsafe_set(vo + 2, b)
-              }
-              None =>
-                self.measure_has_baseline = self.measure_has_baseline &
-                  bit.lnot()
-            }
-            self.recently_used = self.recently_used | bit
-            return
-          }
-          i = i + 1
-        }
-      }
-      // Second-chance clock eviction over the 8 measure slots.
-      while (self.recently_used & (1U << self.next_measure_entry)) != 0U {
-        let bit = 1U << self.next_measure_entry
-        self.recently_used = self.recently_used & bit.lnot()
-        self.next_measure_entry = @TaffyKernel.cache_clock_advance(
-          self.next_measure_entry,
-        )
-      }
-      let idx = self.next_measure_entry
-      let bit = 1U << idx
-      let shift = @TaffyKernel.cache_mode_shift(idx)
-      self.measure_modes = (self.measure_modes & (7U << shift).lnot()) |
-        ((mode & 7U) << shift)
-      if idx == 0 {
-        self.m0_kd_key = kd_key
-        self.m0_parent_key = parent_key
-        self.m0_w = output.width
-        self.m0_h = output.height
-        match output.first_baseline {
-          Some(b) => {
-            self.measure_has_baseline = self.measure_has_baseline | 1U
-            self.m0_baseline = b
-          }
-          None =>
-            self.measure_has_baseline = self.measure_has_baseline & 1U.lnot()
-        }
-      } else {
-        self.ensure_overflow_slots()
-        if self.overflow_keys.length() == 14 &&
-          self.overflow_vals.length() == 21 {
-          let ko = @TaffyKernel.cache_overflow_key_offset(idx)
-          let vo = @TaffyKernel.cache_overflow_val_offset(idx)
-          // SAFETY: `1 <= idx < 8`, `overflow_keys.length() == 14`, `overflow_vals.length() == 21`.
-          self.overflow_keys.unsafe_set(ko, kd_key)
-          self.overflow_keys.unsafe_set(ko + 1, parent_key)
-          self.overflow_vals.unsafe_set(vo, output.width)
-          self.overflow_vals.unsafe_set(vo + 1, output.height)
-          match output.first_baseline {
-            Some(b) => {
-              self.measure_has_baseline = self.measure_has_baseline | bit
-              self.overflow_vals.unsafe_set(vo + 2, b)
-            }
-            None =>
-              self.measure_has_baseline = self.measure_has_baseline & bit.lnot()
-          }
-        }
-      }
-      self.measure_valid_mask = self.measure_valid_mask | bit
-      self.recently_used = self.recently_used | bit
-      self.next_measure_entry = @TaffyKernel.cache_clock_advance(idx)
+      self.store_measure_scalars(
+        mode,
+        kd_key,
+        parent_key,
+        output.width,
+        output.height,
+        OptF64::from_opt(output.first_baseline),
+      )
     }
     PerformHiddenLayout => ()
   }

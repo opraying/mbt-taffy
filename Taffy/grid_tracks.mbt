@@ -22,6 +22,7 @@ pub impl Show for GridRepeatCount with fn output(self, logger) {
 ///|
 /// Grid track sizing function: plain `Dimension`, CSS `minmax(min, max)`, or `repeat(...)`.
 #derive(Eq, Debug)
+#unsafe_cycle_free
 pub(all) enum GridTrackSize {
   /// Auto / Length / Percent / Fr / MinContent / MaxContent / FitContent track.
   Simple(Dimension)
@@ -210,25 +211,23 @@ pub fn grid_clamp_track_sizes(
   while i < n && i < out.length() {
     match tracks[i] {
       MinMax(min_d, max_d) => {
-        let min_px = match grid_dim_definite(min_d, basis) {
-          Some(v) => v
-          None => 0.0
-        }
+        let basis_opt = OptF64::from_opt(basis)
+        let min_px = grid_dim_definite_opt(min_d, basis_opt).unwrap_or(0.0)
         if out[i] < min_px {
           out[i] = min_px
         }
         match max_d {
           Fr(_) => ()
-          _ =>
-            match grid_dim_definite(max_d, basis) {
-              Some(m) => {
-                let hi = if m < min_px { min_px } else { m }
-                if out[i] > hi {
-                  out[i] = hi
-                }
+          _ => {
+            let max_opt = grid_dim_definite_opt(max_d, basis_opt)
+            if max_opt.is_some() {
+              let m = max_opt.0
+              let hi = if m < min_px { min_px } else { m }
+              if out[i] > hi {
+                out[i] = hi
               }
-              None => ()
             }
+          }
         }
       }
       Simple(_) | Repeat(_, _) => ()
@@ -243,7 +242,7 @@ pub fn grid_clamp_track_sizes(
 #unsafe_cycle_free
 priv struct GridTrackCounts {
   mut negative_implicit : Int32
-  explicit : Int32
+  mut explicit : Int32
   mut positive_implicit : Int32
 }
 
@@ -293,14 +292,14 @@ priv enum GridTrackKind {
 /// Internal grid track or gutter used by the §11.4-11.8 CSS Grid Track Sizing Algorithm.
 #unsafe_cycle_free
 priv struct GridTrack {
-  kind : GridTrackKind
+  mut kind : GridTrackKind
   mut is_collapsed : Bool
   mut min_fn : Dimension
   mut max_fn : Dimension
   mut offset : Double
   mut base_size : Double
   mut growth_limit : Double
-  content_alignment_adjustment : Double
+  mut content_alignment_adjustment : Double
   mut item_incurred_increase : Double
   mut base_size_planned_increase : Double
   mut growth_limit_planned_increase : Double
@@ -336,22 +335,48 @@ fn GridTrack::new(min_fn : Dimension, max_fn : Dimension) -> GridTrack {
 }
 
 ///|
-fn GridTrack::gutter_dim(dim : Dimension) -> GridTrack {
-  {
-    kind: Gutter,
-    is_collapsed: false,
-    min_fn: dim,
-    max_fn: dim,
-    offset: 0.0,
-    base_size: 0.0,
-    growth_limit: 0.0,
-    content_alignment_adjustment: 0.0,
-    item_incurred_increase: 0.0,
-    base_size_planned_increase: 0.0,
-    growth_limit_planned_increase: 0.0,
-    infinitely_growable: false,
-    fit_content_limit: GRID_INF,
-  }
+fn GridTrack::blank() -> GridTrack {
+  GridTrack::new(Auto, Auto)
+}
+
+///|
+#inline
+fn GridTrack::reset_track(
+  self : GridTrack,
+  min_fn : Dimension,
+  max_fn : Dimension,
+) -> Unit {
+  self.kind = Track
+  self.is_collapsed = false
+  self.min_fn = min_fn
+  self.max_fn = max_fn
+  self.offset = 0.0
+  self.base_size = 0.0
+  self.growth_limit = 0.0
+  self.content_alignment_adjustment = 0.0
+  self.item_incurred_increase = 0.0
+  self.base_size_planned_increase = 0.0
+  self.growth_limit_planned_increase = 0.0
+  self.infinitely_growable = false
+  self.fit_content_limit = GRID_INF
+}
+
+///|
+#inline
+fn GridTrack::reset_gutter(self : GridTrack, dim : Dimension) -> Unit {
+  self.kind = Gutter
+  self.is_collapsed = false
+  self.min_fn = dim
+  self.max_fn = dim
+  self.offset = 0.0
+  self.base_size = 0.0
+  self.growth_limit = 0.0
+  self.content_alignment_adjustment = 0.0
+  self.item_incurred_increase = 0.0
+  self.base_size_planned_increase = 0.0
+  self.growth_limit_planned_increase = 0.0
+  self.infinitely_growable = false
+  self.fit_content_limit = GRID_INF
 }
 
 ///|
@@ -419,8 +444,47 @@ fn grid_dim_definite_opt(dim : Dimension, basis : OptF64) -> OptF64 {
 }
 
 ///|
-fn grid_dim_definite(dim : Dimension, basis : Double?) -> Double? {
-  grid_dim_definite_opt(dim, OptF64::from_opt(basis)).to_opt()
+fn grid_dim_behaves_as_auto_opt(dim : Dimension, basis : OptF64) -> Bool {
+  match dim {
+    Auto | Stretch | FitContentKeyword => true
+    Percent(_) | Calc(_) => basis.is_none()
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_is_intrinsic(dim : Dimension) -> Bool {
+  match dim {
+    Auto
+    | Content
+    | MinContent
+    | MaxContent
+    | FitContent(_)
+    | FitContentPercent(_)
+    | FitContentKeyword
+    | Stretch => true
+    Length(_) | Percent(_) | Fr(_) | Calc(_) => false
+  }
+}
+
+///|
+fn grid_dim_is_max_content_alike(dim : Dimension) -> Bool {
+  match dim {
+    Auto
+    | MaxContent
+    | FitContent(_)
+    | FitContentPercent(_)
+    | FitContentKeyword => true
+    _ => false
+  }
+}
+
+///|
+fn grid_dim_is_max_or_fit_content(dim : Dimension) -> Bool {
+  match dim {
+    MaxContent | FitContent(_) | FitContentPercent(_) => true
+    _ => false
+  }
 }
 
 ///|
@@ -480,94 +544,56 @@ fn grid_dim_uses_percentage(dim : Dimension) -> Bool {
 }
 
 ///|
-fn grid_dim_behaves_as_auto(dim : Dimension, basis : Double?) -> Bool {
-  match dim {
-    Auto | Stretch | FitContentKeyword => true
-    Percent(_) | Calc(_) => basis is None
-    _ => false
-  }
-}
-
-///|
-fn grid_dim_is_intrinsic(dim : Dimension) -> Bool {
-  match dim {
-    Auto
-    | Content
-    | MinContent
-    | MaxContent
-    | FitContent(_)
-    | FitContentPercent(_)
-    | FitContentKeyword
-    | Stretch => true
-    Length(_) | Percent(_) | Fr(_) | Calc(_) => false
-  }
-}
-
-///|
-fn grid_dim_is_max_content_alike(dim : Dimension) -> Bool {
-  match dim {
-    Auto
-    | MaxContent
-    | FitContent(_)
-    | FitContentPercent(_)
-    | FitContentKeyword => true
-    _ => false
-  }
-}
-
-///|
-fn grid_dim_is_max_or_fit_content(dim : Dimension) -> Bool {
-  match dim {
-    MaxContent | FitContent(_) | FitContentPercent(_) => true
-    _ => false
-  }
-}
-
-///|
-fn grid_dim_fit_content_limit(dim : Dimension, basis : Double?) -> Double {
+fn grid_dim_fit_content_limit_opt(dim : Dimension, basis : OptF64) -> Double {
   match dim {
     FitContent(px) => if px < 0.0 { 0.0 } else { px }
     FitContentPercent(p) =>
-      match basis {
-        Some(b) => {
-          let v = p * b
-          if v < 0.0 {
-            0.0
-          } else {
-            v
-          }
+      if basis.is_some() {
+        let v = p * basis.0
+        if v < 0.0 {
+          0.0
+        } else {
+          v
         }
-        None => GRID_INF
+      } else {
+        GRID_INF
       }
     _ => GRID_INF
   }
 }
 
 ///|
-fn grid_dim_definite_limit(dim : Dimension, basis : Double?) -> Double? {
+fn grid_dim_definite_limit_opt(dim : Dimension, basis : OptF64) -> OptF64 {
   match dim {
-    Length(v) => Some(if v < 0.0 { 0.0 } else { v })
+    Length(v) => OptF64::some(if v < 0.0 { 0.0 } else { v })
     Percent(p) =>
-      match basis {
-        Some(b) => Some(if p * b < 0.0 { 0.0 } else { p * b })
-        None => None
+      if basis.is_some() {
+        let v = p * basis.0
+        OptF64::some(if v < 0.0 { 0.0 } else { v })
+      } else {
+        OptF64::none()
       }
     Calc(id) =>
-      match (basis, active_calc_resolver.val) {
-        (Some(b), Some(f)) => {
-          let v = f(id, b)
-          Some(if v < 0.0 { 0.0 } else { v })
+      if basis.is_some() {
+        match active_calc_resolver.val {
+          Some(f) => {
+            let v = f(id, basis.0)
+            OptF64::some(if v < 0.0 { 0.0 } else { v })
+          }
+          None => OptF64::some(0.0)
         }
-        (Some(_), None) => Some(0.0)
-        (None, _) => None
+      } else {
+        OptF64::none()
       }
-    FitContent(px) => Some(if px < 0.0 { 0.0 } else { px })
+    FitContent(px) => OptF64::some(if px < 0.0 { 0.0 } else { px })
     FitContentPercent(p) =>
-      match basis {
-        Some(b) => Some(if p * b < 0.0 { 0.0 } else { p * b })
-        None => None
+      if basis.is_some() {
+        let v = p * basis.0
+        OptF64::some(if v < 0.0 { 0.0 } else { v })
+      } else {
+        OptF64::none()
       }
-    _ => None
+    _ => OptF64::none()
   }
 }
 
@@ -592,11 +618,11 @@ fn GridTrack::has_intrinsic_sizing(self : GridTrack) -> Bool {
 }
 
 ///|
-fn GridTrack::resolve_fit_content_limit(
+fn GridTrack::resolve_fit_content_limit_opt(
   self : GridTrack,
-  basis : Double?,
+  basis : OptF64,
 ) -> Unit {
-  self.fit_content_limit = grid_dim_fit_content_limit(self.max_fn, basis)
+  self.fit_content_limit = grid_dim_fit_content_limit_opt(self.max_fn, basis)
 }
 
 ///|

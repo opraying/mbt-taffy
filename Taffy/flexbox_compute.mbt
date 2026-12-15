@@ -6,9 +6,6 @@
 /// Full preliminary / line collect / flexible lengths still TODO.
 
 ///|
-let empty_collapsed_items : Array[(NodeId, UInt32, Double)] = []
-
-///|
 /// Intermediate flex item (subset of taffy `FlexItem`).
 #unsafe_cycle_free
 #derive(Debug)
@@ -277,38 +274,40 @@ pub fn flex_available_definite(space : AvailableSpace) -> Double? {
 }
 
 ///|
-/// taffy `compute_flexbox_layout` entry — short-circuit when both axes known
-/// under ComputeSize; empty flex uses style/available; non-empty runs base /
-/// lines / flexible / cross / place (slice 2–4).
-pub fn compute_flexbox_layout(
+#valtype
+priv struct FlexMeasured {
+  width : Double
+  height : Double
+  item_count : Int32
+  line_count : Int32
+  cbi_l : Double
+  cbi_r : Double
+  cbi_t : Double
+  cbi_b : Double
+}
+
+///|
+fn flex_run_sizing_phase(
   tree : LayoutTree,
   node : NodeId,
-  inputs : LayoutInput,
+  style : LayoutStyle,
+  item_pool : Array[FlexSlot],
+  line_pool : Array[FlexLineSlot],
+  constants : FlexConsts,
+  collapsed_items : Array[(NodeId, UInt32, Double)],
+  known_w_opt : OptF64,
+  known_h_opt : OptF64,
+  parent_w_opt : OptF64,
+  parent_h_opt : OptF64,
+  avail_w : CompactAvail,
+  avail_h : CompactAvail,
+  pb_w : Double,
+  pb_h : Double,
+  adj_w : Double,
+  adj_h : Double,
+  is_perform_layout : Bool,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
-) -> LayoutOutput {
-  let style = tree.style(node)
-  let parent_w_opt = if inputs.parent_width is Some(w) {
-    OptF64::some(w)
-  } else {
-    avail_definite_opt(inputs.available.width)
-  }
-  let parent_h_opt = if inputs.parent_height is Some(h) {
-    OptF64::some(h)
-  } else {
-    avail_definite_opt(inputs.available.height)
-  }
-  let sized = if inputs.sizing_mode == InherentSize {
-    style_sized_axes_opt(style, parent_w_opt, parent_h_opt)
-  } else {
-    { a: OptF64::none(), b: OptF64::none(), }
-  }
-  let pb = resolve_padding_border_axes_opt(
-    style,
-    parent_w_opt,
-    tree.calc_resolver,
-  )
-  let pb_w = pb.a
-  let pb_h = pb.b
+) -> FlexMeasured {
   let cbi = resolve_content_box_inset_opt(
     style,
     parent_w_opt,
@@ -320,122 +319,6 @@ pub fn compute_flexbox_layout(
   let cbi_b = cbi.b
   let cbi_w = cbi_l + cbi_r
   let cbi_h = cbi_t + cbi_b
-  let adj = resolve_box_sizing_adjustment_opt(
-    style,
-    parent_w_opt,
-    tree.calc_resolver,
-  )
-  let adj_w = adj.a
-  let adj_h = adj.b
-  let known_w_opt = match inputs.known_width {
-    Some(v) => OptF64::some(if v < pb_w { pb_w } else { v })
-    None => sized.a.max_floor(pb_w)
-  }
-  let known_h_opt = match inputs.known_height {
-    Some(v) => OptF64::some(if v < pb_h { pb_h } else { v })
-    None => sized.b.max_floor(pb_h)
-  }
-  if known_w_opt.is_none() {
-    let cap0 = flex_resolve_dim_opt(style.max_width, parent_w_opt)
-    if cap0.is_some() {
-      let cap = cap0.0 + adj_w
-      if cap > 0.0 && style.flex_direction.is_row() && style.flex_wrap.is_wrap() {
-        let capped = {
-          ..inputs,
-          known_width: Some(cap),
-          available: { ..inputs.available, width: Definite(cap), },
-        }
-        return compute_flexbox_layout(tree, node, capped, measure)
-      }
-      if cap > 0.0 {
-        let over = match inputs.available.width {
-          Definite(a) => a > cap
-          MaxContent => true
-          MinContent => false
-        }
-        if over {
-          let capped = {
-            ..inputs,
-            parent_width: parent_w_opt.to_opt(),
-            parent_height: parent_h_opt.to_opt(),
-            available: { ..inputs.available, width: Definite(cap), },
-          }
-          return compute_flexbox_layout(tree, node, capped, measure)
-        }
-      }
-    }
-  }
-  if inputs.run_mode == ComputeSize &&
-    known_w_opt.is_some() &&
-    known_h_opt.is_some() {
-    return LayoutOutput::new(width=known_w_opt.0, height=known_h_opt.0)
-  }
-  let child_count = tree.child_count(node)
-  if child_count == 0 {
-    let width = if known_w_opt.is_some() {
-      known_w_opt.0
-    } else if parent_w_opt.is_some() {
-      parent_w_opt.0
-    } else {
-      pb_w
-    }
-    let height = if known_h_opt.is_some() {
-      known_h_opt.0
-    } else if parent_h_opt.is_some() {
-      parent_h_opt.0
-    } else {
-      pb_h
-    }
-    let (gx, gy) = style_scrollbar_gutter(style)
-    let cw = if width - style.border.horizontal() - gx > 0.0 {
-      width - style.border.horizontal() - gx
-    } else {
-      0.0
-    }
-    let ch = if height - style.border.vertical() - gy > 0.0 {
-      height - style.border.vertical() - gy
-    } else {
-      0.0
-    }
-    let out = layout_output_box(
-      width,
-      height,
-      None,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      cw,
-      ch,
-      empty_oof_candidates[:],
-    )
-    if inputs.run_mode == PerformLayout {
-      let fclip : ClipRect? = if layout_style_clips(style) {
-        Some({ x: 0.0, y: 0.0, w: width, h: height, })
-      } else {
-        None
-      }
-      tree.set_unrounded_layout(node, {
-        order: 0U,
-        z_index: style.z_index,
-        x: 0.0,
-        y: 0.0,
-        width,
-        height,
-        content_width: cw,
-        content_height: ch,
-        clip: fclip,
-      })
-    }
-    return out
-  }
-  let pool_depth = flex_pool_depth.val
-  flex_pool_depth.val = pool_depth + 1
-  defer {
-    release_flex_pools(pool_depth)
-    flex_pool_depth.val = pool_depth
-  }
-  let (item_pool, line_pool, constants) = acquire_flex_pools(pool_depth)
   constants.init_from_style(
     style,
     known_w_opt,
@@ -453,22 +336,15 @@ pub fn compute_flexbox_layout(
   )
   let mut items_view = item_pool[:item_count]
   flex_apply_base_sizes_slots(
-    tree,
-    items_view,
-    constants,
-    inputs.available,
-    measure,
+    tree, items_view, constants, avail_w, avail_h, measure,
   )
-  let main_avail = if constants.is_row {
-    inputs.available.width
-  } else {
-    inputs.available.height
-  }
+  let main_avail = if constants.is_row { avail_w } else { avail_h }
   let wrap_limit : CompactAvail = if constants.max_main.is_some() {
     let max_size = constants.max_main.0
-    let available = match main_avail {
-      Definite(v) => v - constants.content_box_main
-      MinContent | MaxContent => max_size - constants.content_box_main
+    let available = if main_avail.is_definite() {
+      main_avail.val - constants.content_box_main
+    } else {
+      max_size - constants.content_box_main
     }
     let available = if constants.has_definite_main {
       constants.inner_main
@@ -489,21 +365,18 @@ pub fn compute_flexbox_layout(
     }
     CompactAvail::definite(if limited < 0.0 { 0.0 } else { limited })
   } else if !constants.is_row && !constants.known_main_size_is_definite {
-    match main_avail {
-      Definite(_) | MaxContent => CompactAvail::max_content()
-      MinContent => CompactAvail::min_content()
+    if main_avail.is_min_content() {
+      CompactAvail::min_content()
+    } else {
+      CompactAvail::max_content()
     }
   } else if constants.known_main_size_is_definite {
     CompactAvail::definite(constants.inner_main)
+  } else if main_avail.is_definite() {
+    let inner = main_avail.val - constants.content_box_main
+    CompactAvail::definite(if inner > 0.0 { inner } else { 0.0 })
   } else {
-    match main_avail {
-      Definite(v) => {
-        let inner = v - constants.content_box_main
-        CompactAvail::definite(if inner > 0.0 { inner } else { 0.0 })
-      }
-      MinContent => CompactAvail::min_content()
-      MaxContent => CompactAvail::max_content()
-    }
+    main_avail
   }
   let mut line_count = if style.flex_wrap.is_balanced() {
     flex_collect_balanced_lines_slots_into(
@@ -531,10 +404,12 @@ pub fn compute_flexbox_layout(
   } else {
     let cbi_main = if constants.is_row { cbi_w } else { cbi_h }
     let pb_m = if constants.is_row { pb_w } else { pb_h }
-    let use_intrinsic_p = match main_avail {
-      MaxContent => true
-      MinContent => !constants.is_wrap
-      Definite(_) => false
+    let use_intrinsic_p = if main_avail.is_max_content() {
+      true
+    } else if main_avail.is_min_content() {
+      !constants.is_wrap
+    } else {
+      false
     }
     let mut longest_line = 0.0
     if use_intrinsic_p {
@@ -557,14 +432,13 @@ pub fn compute_flexbox_layout(
         items_view,
         constants.gap_main,
       )
-      // `flex_sum_outer_main_intrinsic` uses target_main; at this point
-      // target_main == hypothetical_main, so it matches the hypo sum.
     }
     let mut raw_outer = longest_line + cbi_main
-    if line_count > 1 && !style.flex_wrap.is_balanced() {
-      match main_avail {
-        Definite(av) => if av > raw_outer { raw_outer = av }
-        _ => ()
+    if line_count > 1 &&
+      !style.flex_wrap.is_balanced() &&
+      main_avail.is_definite() {
+      if main_avail.val > raw_outer {
+        raw_outer = main_avail.val
       }
     }
     let clamped0 = flex_clamp_f64_opt(
@@ -614,15 +488,8 @@ pub fn compute_flexbox_layout(
   }
   flex_refresh_targets_as_outer_slots(items_view)
   flex_determine_hypothetical_cross_slots(
-    tree,
-    items_view,
-    lines_view,
-    constants,
-    inputs.available,
-    measure,
+    tree, items_view, lines_view, constants, avail_w, avail_h, measure,
   )
-  // CSS Flexbox §4.4: `visibility: collapse` items act as cross-axis struts (preserving their
-  // line's cross size) and are then removed from main-axis layout.
   let mut any_collapsed = false
   for it in items_view {
     if tree.style(it.node).visibility == Collapse {
@@ -630,10 +497,9 @@ pub fn compute_flexbox_layout(
       break
     }
   }
-  let mut collapsed_items : Array[(NodeId, UInt32, Double)] = empty_collapsed_items
+  collapsed_items.clear()
   if any_collapsed {
     let mut strut_cross = 0.0
-    let col : Array[(NodeId, UInt32, Double)] = []
     let mut vis_count = 0
     for k = 0; k < item_count; k = k + 1 {
       let it = item_pool[k]
@@ -642,7 +508,7 @@ pub fn compute_flexbox_layout(
         if c > strut_cross {
           strut_cross = c
         }
-        col.push((it.node, it.order, it.target_cross))
+        collapsed_items.push((it.node, it.order, it.target_cross))
       } else {
         if vis_count != k {
           let tmp = item_pool[vis_count]
@@ -652,7 +518,6 @@ pub fn compute_flexbox_layout(
         vis_count = vis_count + 1
       }
     }
-    collapsed_items = col
     item_count = vis_count
     items_view = item_pool[:item_count]
     line_count = if style.flex_wrap.is_balanced() {
@@ -700,12 +565,7 @@ pub fn compute_flexbox_layout(
     lines_view = line_pool[:line_count]
   }
   flex_calculate_children_base_lines_slots(
-    tree,
-    items_view,
-    lines_view,
-    constants,
-    inputs.run_mode == PerformLayout,
-    measure,
+    tree, items_view, lines_view, constants, is_perform_layout, measure,
   )
   flex_determine_line_cross_sizes_slots(items_view, lines_view, constants)
   let known_main_opt = if constants.is_row { known_w_opt } else { known_h_opt }
@@ -739,10 +599,12 @@ pub fn compute_flexbox_layout(
   let main_outer = if known_main_opt.is_some() {
     known_main_opt.0
   } else {
-    let use_intrinsic = match main_avail {
-      MaxContent => true
-      MinContent => !constants.is_wrap
-      Definite(_) => false
+    let use_intrinsic = if main_avail.is_max_content() {
+      true
+    } else if main_avail.is_min_content() {
+      !constants.is_wrap
+    } else {
+      false
     }
     let mut longest_line = 0.0
     if use_intrinsic {
@@ -777,10 +639,11 @@ pub fn compute_flexbox_layout(
       )
     }
     let mut raw_main = longest_line + cbi_main
-    if line_count > 1 && !style.flex_wrap.is_balanced() {
-      match main_avail {
-        Definite(av) => if av > raw_main { raw_main = av }
-        _ => ()
+    if line_count > 1 &&
+      !style.flex_wrap.is_balanced() &&
+      main_avail.is_definite() {
+      if main_avail.val > raw_main {
+        raw_main = main_avail.val
       }
     }
     let clamped = flex_clamp_f64_opt(
@@ -834,6 +697,317 @@ pub fn compute_flexbox_layout(
   } else {
     (cross_outer, main_outer)
   }
+  { width, height, item_count, line_count, cbi_l, cbi_r, cbi_t, cbi_b, }
+}
+
+///|
+/// Zero-alloc `ComputeSize` Flexbox measurement taking bare scalars (`OptF64`,
+/// `CompactAvail`) and returning `#valtype MeasureSize` (0 `LayoutInput`,
+/// 0 `LayoutOutput`, 0 `Double?`, 0 OOF collection).
+fn compute_flexbox_size_fast(
+  tree : LayoutTree,
+  node : NodeId,
+  sizing_mode : SizingMode,
+  known_w_in : OptF64,
+  known_h_in : OptF64,
+  parent_w_in : OptF64,
+  parent_h_in : OptF64,
+  avail_w : CompactAvail,
+  avail_h : CompactAvail,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> MeasureSize {
+  let style = tree.style(node)
+  let parent_w_opt = parent_w_in.or_else(avail_w.definite_opt())
+  let parent_h_opt = parent_h_in.or_else(avail_h.definite_opt())
+  let sized = if sizing_mode == InherentSize {
+    style_sized_axes_opt(style, parent_w_opt, parent_h_opt)
+  } else {
+    { a: OptF64::none(), b: OptF64::none(), }
+  }
+  let pb = resolve_padding_border_axes_opt(
+    style,
+    parent_w_opt,
+    tree.calc_resolver,
+  )
+  let pb_w = pb.a
+  let pb_h = pb.b
+  let adj = resolve_box_sizing_adjustment_opt(
+    style,
+    parent_w_opt,
+    tree.calc_resolver,
+  )
+  let adj_w = adj.a
+  let adj_h = adj.b
+  let known_w_opt = known_w_in.max_floor(pb_w).or_else(sized.a.max_floor(pb_w))
+  let known_h_opt = known_h_in.max_floor(pb_h).or_else(sized.b.max_floor(pb_h))
+  if known_w_opt.is_none() {
+    let cap0 = flex_resolve_dim_opt(style.max_width, parent_w_opt)
+    if cap0.is_some() {
+      let cap = cap0.0 + adj_w
+      if cap > 0.0 && style.flex_direction.is_row() && style.flex_wrap.is_wrap() {
+        return compute_flexbox_size_fast(
+          tree,
+          node,
+          sizing_mode,
+          OptF64::some(cap),
+          known_h_in,
+          parent_w_in,
+          parent_h_in,
+          CompactAvail::definite(cap),
+          avail_h,
+          measure,
+        )
+      }
+      if cap > 0.0 {
+        let over = if avail_w.is_definite() {
+          avail_w.val > cap
+        } else {
+          avail_w.is_max_content()
+        }
+        if over {
+          return compute_flexbox_size_fast(
+            tree,
+            node,
+            sizing_mode,
+            known_w_in,
+            known_h_in,
+            parent_w_opt,
+            parent_h_opt,
+            CompactAvail::definite(cap),
+            avail_h,
+            measure,
+          )
+        }
+      }
+    }
+  }
+  if known_w_opt.is_some() && known_h_opt.is_some() {
+    return { width: known_w_opt.0, height: known_h_opt.0, baseline: 0.0 / 0.0, }
+  }
+  let child_count = tree.child_count(node)
+  if child_count == 0 {
+    let width = if known_w_opt.is_some() {
+      known_w_opt.0
+    } else if parent_w_opt.is_some() {
+      parent_w_opt.0
+    } else {
+      pb_w
+    }
+    let height = if known_h_opt.is_some() {
+      known_h_opt.0
+    } else if parent_h_opt.is_some() {
+      parent_h_opt.0
+    } else {
+      pb_h
+    }
+    return { width, height, baseline: 0.0 / 0.0, }
+  }
+  let pool_depth = flex_pool_depth.val
+  flex_pool_depth.val = pool_depth + 1
+  let (item_pool, line_pool, constants, collapsed_pool) = acquire_flex_pools(
+    pool_depth,
+  )
+  let res = flex_run_sizing_phase(
+    tree, node, style, item_pool, line_pool, constants, collapsed_pool, known_w_opt,
+    known_h_opt, parent_w_opt, parent_h_opt, avail_w, avail_h, pb_w, pb_h, adj_w,
+    adj_h, false, measure,
+  )
+  let bl = flex_compute_container_baseline_opt(
+    tree,
+    item_pool[:res.item_count],
+    line_pool[:res.line_count],
+    constants,
+    res.cbi_t,
+    false,
+  )
+  release_flex_pools(pool_depth)
+  flex_pool_depth.val = pool_depth
+  { width: res.width, height: res.height, baseline: bl.0, }
+}
+
+///|
+/// Bare-scalar `compute_flexbox_layout` entrypoint so `max-width` recursion
+/// allocates 0 `LayoutInput` structs.
+fn compute_flexbox_layout_fast(
+  tree : LayoutTree,
+  node : NodeId,
+  run_mode : RunMode,
+  sizing_mode : SizingMode,
+  known_w_in : OptF64,
+  known_h_in : OptF64,
+  parent_w_in : OptF64,
+  parent_h_in : OptF64,
+  avail_w : CompactAvail,
+  avail_h : CompactAvail,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> LayoutOutput {
+  if run_mode == ComputeSize {
+    let m = compute_flexbox_size_fast(
+      tree, node, sizing_mode, known_w_in, known_h_in, parent_w_in, parent_h_in,
+      avail_w, avail_h, measure,
+    )
+    return LayoutOutput::with_baseline(
+      width=m.width,
+      height=m.height,
+      OptF64(m.baseline).to_opt(),
+    )
+  }
+  let style = tree.style(node)
+  let parent_w_opt = parent_w_in.or_else(avail_w.definite_opt())
+  let parent_h_opt = parent_h_in.or_else(avail_h.definite_opt())
+  let sized = if sizing_mode == InherentSize {
+    style_sized_axes_opt(style, parent_w_opt, parent_h_opt)
+  } else {
+    { a: OptF64::none(), b: OptF64::none(), }
+  }
+  let pb = resolve_padding_border_axes_opt(
+    style,
+    parent_w_opt,
+    tree.calc_resolver,
+  )
+  let pb_w = pb.a
+  let pb_h = pb.b
+  let adj = resolve_box_sizing_adjustment_opt(
+    style,
+    parent_w_opt,
+    tree.calc_resolver,
+  )
+  let adj_w = adj.a
+  let adj_h = adj.b
+  let known_w_opt = known_w_in.max_floor(pb_w).or_else(sized.a.max_floor(pb_w))
+  let known_h_opt = known_h_in.max_floor(pb_h).or_else(sized.b.max_floor(pb_h))
+  if known_w_opt.is_none() {
+    let cap0 = flex_resolve_dim_opt(style.max_width, parent_w_opt)
+    if cap0.is_some() {
+      let cap = cap0.0 + adj_w
+      if cap > 0.0 && style.flex_direction.is_row() && style.flex_wrap.is_wrap() {
+        return compute_flexbox_layout_fast(
+          tree,
+          node,
+          run_mode,
+          sizing_mode,
+          OptF64::some(cap),
+          known_h_in,
+          parent_w_in,
+          parent_h_in,
+          CompactAvail::definite(cap),
+          avail_h,
+          measure,
+        )
+      }
+      if cap > 0.0 {
+        let over = if avail_w.is_definite() {
+          avail_w.val > cap
+        } else {
+          avail_w.is_max_content()
+        }
+        if over {
+          return compute_flexbox_layout_fast(
+            tree,
+            node,
+            run_mode,
+            sizing_mode,
+            known_w_in,
+            known_h_in,
+            parent_w_opt,
+            parent_h_opt,
+            CompactAvail::definite(cap),
+            avail_h,
+            measure,
+          )
+        }
+      }
+    }
+  }
+  let child_count = tree.child_count(node)
+  if child_count == 0 {
+    let width = if known_w_opt.is_some() {
+      known_w_opt.0
+    } else if parent_w_opt.is_some() {
+      parent_w_opt.0
+    } else {
+      pb_w
+    }
+    let height = if known_h_opt.is_some() {
+      known_h_opt.0
+    } else if parent_h_opt.is_some() {
+      parent_h_opt.0
+    } else {
+      pb_h
+    }
+    let (gx, gy) = style_scrollbar_gutter(style)
+    let cw = if width - style.border.horizontal() - gx > 0.0 {
+      width - style.border.horizontal() - gx
+    } else {
+      0.0
+    }
+    let ch = if height - style.border.vertical() - gy > 0.0 {
+      height - style.border.vertical() - gy
+    } else {
+      0.0
+    }
+    let out = layout_output_box(
+      width,
+      height,
+      None,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      cw,
+      ch,
+      empty_oof_candidates[:],
+    )
+    if run_mode == PerformLayout {
+      let fclip : ClipRect? = if layout_style_clips(style) {
+        Some({ x: 0.0, y: 0.0, w: width, h: height, })
+      } else {
+        None
+      }
+      tree.set_unrounded_layout(node, {
+        order: 0U,
+        z_index: style.z_index,
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+        content_width: cw,
+        content_height: ch,
+        clip: fclip,
+      })
+    }
+    return out
+  }
+  let pool_depth = flex_pool_depth.val
+  flex_pool_depth.val = pool_depth + 1
+  let (item_pool, line_pool, constants, collapsed_items) = acquire_flex_pools(
+    pool_depth,
+  )
+  let res = flex_run_sizing_phase(
+    tree,
+    node,
+    style,
+    item_pool,
+    line_pool,
+    constants,
+    collapsed_items,
+    known_w_opt,
+    known_h_opt,
+    parent_w_opt,
+    parent_h_opt,
+    avail_w,
+    avail_h,
+    pb_w,
+    pb_h,
+    adj_w,
+    adj_h,
+    run_mode == PerformLayout,
+    measure,
+  )
+  let items_view = item_pool[:res.item_count]
+  let lines_view = line_pool[:res.line_count]
+  let width = res.width
+  let height = res.height
   let (gx, gy) = style_scrollbar_gutter(style)
   let is_sc = style.overflow_x.is_scroll_container() ||
     style.overflow_y.is_scroll_container()
@@ -869,8 +1043,8 @@ pub fn compute_flexbox_layout(
   let mut scroll_cw = client_w
   let mut scroll_ch = client_h
   let mut bubbled_oof : Array[OofCandidate] = empty_oof_candidates
-  if inputs.run_mode == PerformLayout {
-    if item_count < child_count {
+  if run_mode == PerformLayout {
+    if res.item_count < child_count {
       for ci in 0..<child_count {
         let child = tree.get_child_id(node, ci)
         if tree.style(child).display == DisplayNone {
@@ -879,17 +1053,29 @@ pub fn compute_flexbox_layout(
       }
     }
     flex_distribute_main_auto_margins_slots(items_view, lines_view, constants)
-    let ov_c : ScrollableOverflowContainer = {
+    let ov_c : OvContainerFast = {
       parent_is_scroll_container: is_sc,
       parent_width: client_w,
       parent_height: client_h,
       reversed_x: rev_x,
       reversed_y: rev_y,
-      padding: style.padding,
+      pad_l: style.padding.left,
+      pad_r: style.padding.right,
+      pad_t: style.padding.top,
+      pad_b: style.padding.bottom,
     }
     let (ov_acc, bubbled) = flex_place_items_slots(
-      tree, items_view, lines_view, constants, cbi_l, cbi_t, cbi_r, pb_inset_l, pb_inset_t,
-      ov_c, measure,
+      tree,
+      items_view,
+      lines_view,
+      constants,
+      res.cbi_l,
+      res.cbi_t,
+      res.cbi_r,
+      pb_inset_l,
+      pb_inset_t,
+      ov_c,
+      measure,
     )
     bubbled_oof = bubbled
     // Zero-main boxes for visibility: collapse items.
@@ -929,15 +1115,14 @@ pub fn compute_flexbox_layout(
       },
     })
   }
-  ignore(child_count)
   let oof = flex_collect_oof_candidates(
     tree,
     node,
     constants,
-    cbi_l,
-    cbi_r,
-    cbi_t,
-    cbi_b,
+    res.cbi_l,
+    res.cbi_r,
+    res.cbi_t,
+    res.cbi_b,
     width,
     height,
     bubbled_oof[:],
@@ -947,9 +1132,11 @@ pub fn compute_flexbox_layout(
     items_view,
     lines_view,
     constants,
-    cbi_t,
-    inputs.run_mode == PerformLayout,
+    res.cbi_t,
+    run_mode == PerformLayout,
   )
+  release_flex_pools(pool_depth)
+  flex_pool_depth.val = pool_depth
   layout_output_box(
     width,
     height,
@@ -965,6 +1152,31 @@ pub fn compute_flexbox_layout(
 }
 
 ///|
+/// taffy `compute_flexbox_layout` entry — short-circuit when both axes known
+/// under ComputeSize; empty flex uses style/available; non-empty runs base /
+/// lines / flexible / cross / place (slice 2–4).
+pub fn compute_flexbox_layout(
+  tree : LayoutTree,
+  node : NodeId,
+  inputs : LayoutInput,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> LayoutOutput {
+  compute_flexbox_layout_fast(
+    tree,
+    node,
+    inputs.run_mode,
+    inputs.sizing_mode,
+    OptF64::from_opt(inputs.known_width),
+    OptF64::from_opt(inputs.known_height),
+    OptF64::from_opt(inputs.parent_width),
+    OptF64::from_opt(inputs.parent_height),
+    avail_to_compact(inputs.available.width),
+    avail_to_compact(inputs.available.height),
+    measure,
+  )
+}
+
+///|
 /// taffy `determine_container_main_size` intrinsic branch: content
 /// contributions + flex fractions (§9.9.1), returning inner main size.
 fn flex_intrinsic_main_size_slots(
@@ -972,7 +1184,7 @@ fn flex_intrinsic_main_size_slots(
   items : ArrayView[FlexSlot],
   lines : ArrayView[FlexLineSlot],
   constants : FlexConsts,
-  main_avail : AvailableSpace,
+  main_avail : CompactAvail,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double {
   let mut intrinsic_main = 0.0
@@ -1078,7 +1290,7 @@ fn flex_intrinsic_main_size_slots(
         } else {
           OptF64::none()
         }
-        let main_avail_c = avail_to_compact(main_avail)
+        let main_avail_c = main_avail
         let (aw2, ah2) = if constants.is_row {
           (main_avail_c, avail_cross2)
         } else {

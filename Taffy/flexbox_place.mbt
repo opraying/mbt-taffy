@@ -428,7 +428,7 @@ fn flex_place_items_slots(
   cbi_right : Double,
   pb_inset_left : Double,
   pb_inset_top : Double,
-  overflow_container : ScrollableOverflowContainer,
+  overflow_container : OvContainerFast,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> (OverflowRect, Array[OofCandidate]) {
   let pad_main_start = if constants.is_row { cbi_left } else { cbi_top }
@@ -652,7 +652,7 @@ fn flex_place_items_slots(
           },
         )
       }
-      ov_acc.accumulate_child(
+      ov_acc.accumulate_child_fast(
         x - pb_inset_left,
         y - pb_inset_top,
         w,
@@ -689,7 +689,7 @@ pub fn flex_place_items(
 ) -> Unit {
   let slots = flex_items_to_slots(items)
   let line_slots = flex_lines_to_slots(lines)
-  let ov_c : ScrollableOverflowContainer = {
+  let ov_c : OvContainerFast = {
     parent_is_scroll_container: false,
     parent_width: if constants.is_row {
       constants.container_main
@@ -703,7 +703,10 @@ pub fn flex_place_items(
     },
     reversed_x: constants.is_rtl,
     reversed_y: false,
-    padding,
+    pad_l: padding.left,
+    pad_r: padding.right,
+    pad_t: padding.top,
+    pad_b: padding.bottom,
   }
   ignore(
     flex_place_items_slots(
@@ -988,22 +991,22 @@ fn flex_column_item0_placed_y(
 }
 
 ///|
-/// Compute the Flexbox container's first baseline from its first line / item.
-fn flex_compute_container_baseline(
+/// Compute the Flexbox container's first baseline from its first line / item (unboxed `OptF64`).
+fn flex_compute_container_baseline_opt(
   tree : LayoutTree,
   items : ArrayView[FlexSlot],
   lines : ArrayView[FlexLineSlot],
   constants : FlexConsts,
   cbi_t : Double,
   is_perform_layout : Bool,
-) -> Double? {
+) -> OptF64 {
   if items.length() == 0 || lines.length() == 0 {
-    return None
+    return OptF64::none()
   }
   let line_idx = if constants.is_wrap_reverse { lines.length() - 1 } else { 0 }
   let line0 = lines[line_idx]
   if line0.count == 0 {
-    return None
+    return OptF64::none()
   }
   if constants.is_row {
     let end0 = line0.start + line0.count
@@ -1040,7 +1043,7 @@ fn flex_compute_container_baseline(
     let placed_y = flex_row_line0_item_y(
       tree, lines, it, line_idx, constants, cbi_t,
     )
-    Some(placed_y + inner_b)
+    OptF64::some(placed_y + inner_b)
   } else {
     let end0 = line0.start + line0.count
     let idx = if constants.dir.is_reverse() { end0 - 1 } else { line0.start }
@@ -1069,6 +1072,21 @@ fn flex_compute_container_baseline(
     } else {
       raw_b
     }
-    Some(placed_y + child_b)
+    OptF64::some(placed_y + child_b)
   }
+}
+
+///|
+/// Compute the Flexbox container's first baseline from its first line / item.
+fn flex_compute_container_baseline(
+  tree : LayoutTree,
+  items : ArrayView[FlexSlot],
+  lines : ArrayView[FlexLineSlot],
+  constants : FlexConsts,
+  cbi_t : Double,
+  is_perform_layout : Bool,
+) -> Double? {
+  flex_compute_container_baseline_opt(
+    tree, items, lines, constants, cbi_t, is_perform_layout,
+  ).to_opt()
 }

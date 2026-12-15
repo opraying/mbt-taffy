@@ -665,6 +665,28 @@ fn CompactAvail::is_definite(self : CompactAvail) -> Bool {
 
 ///|
 #inline
+fn CompactAvail::definite_opt(self : CompactAvail) -> OptF64 {
+  if self.tag == 0 {
+    OptF64::some(self.val)
+  } else {
+    OptF64::none()
+  }
+}
+
+///|
+#inline
+fn CompactAvail::is_min_content(self : CompactAvail) -> Bool {
+  self.tag == 1
+}
+
+///|
+#inline
+fn CompactAvail::is_max_content(self : CompactAvail) -> Bool {
+  self.tag == 2
+}
+
+///|
+#inline
 fn avail_to_compact(a : AvailableSpace) -> CompactAvail {
   match a {
     Definite(v) => { tag: 0, val: v, }

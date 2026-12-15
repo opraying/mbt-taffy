@@ -37,7 +37,8 @@ fn flex_apply_base_sizes_slots(
   tree : LayoutTree,
   items : ArrayView[FlexSlot],
   constants : FlexConsts,
-  available : SizeSpace,
+  avail_w : CompactAvail,
+  avail_h : CompactAvail,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Unit {
   let percent_main_opt = if constants.known_main_size_is_definite {
@@ -176,23 +177,14 @@ fn flex_apply_base_sizes_slots(
       if ar_main_opt.is_some() {
         (ar_main_opt.0, true)
       } else {
-        let offered_main = if constants.is_row {
-          available.width
-        } else {
-          available.height
-        }
-        let offered_cross = if constants.is_row {
-          available.height
-        } else {
-          available.width
-        }
+        let offered_main = if constants.is_row { avail_w } else { avail_h }
+        let offered_cross = if constants.is_row { avail_h } else { avail_w }
         let avail_main : CompactAvail = if kw_res.tag >= 2 {
           kw_res.measure_avail()
+        } else if offered_main.is_min_content() {
+          CompactAvail::min_content()
         } else {
-          match offered_main {
-            MinContent => CompactAvail::min_content()
-            _ => CompactAvail::max_content()
-          }
+          CompactAvail::max_content()
         }
         let (pw_b, ph_b) = if constants.is_row {
           (percent_main_opt, cross_opt)
@@ -248,7 +240,7 @@ fn flex_apply_base_sizes_slots(
           )
           CompactAvail::definite(clamped_av3)
         } else {
-          avail_to_compact(offered_cross)
+          offered_cross
         }
         let (aw_b, ah_b) = if constants.is_row {
           (avail_main, avail_cross)
@@ -496,7 +488,8 @@ pub fn flex_apply_base_sizes(
     tree,
     slots[:],
     flex_consts_from_public(constants),
-    available,
+    avail_to_compact(available.width),
+    avail_to_compact(available.height),
     measure,
   )
   flex_slots_copy_back(slots[:], items)
@@ -781,21 +774,18 @@ fn flex_determine_hypothetical_cross_slots(
   items : ArrayView[FlexSlot],
   lines : ArrayView[FlexLineSlot],
   constants : FlexConsts,
-  available_space : SizeSpace,
+  avail_w : CompactAvail,
+  avail_h : CompactAvail,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Unit {
   // The parent's definite cross size is a cap even when this container's
   // own cross size is auto. Otherwise a column item reports its
   // max-content width and paints wider than the column.
-  let offered_cross = if constants.is_row {
-    available_space.height
-  } else {
-    available_space.width
-  }
+  let offered_cross = if constants.is_row { avail_h } else { avail_w }
   let container_cross_opt : OptF64 = if constants.has_definite_cross {
     OptF64::some(constants.inner_cross)
   } else {
-    avail_definite_opt(offered_cross)
+    offered_cross.definite_opt()
   }
   for line in lines {
     let end = line.start + line.count
@@ -938,9 +928,10 @@ fn flex_determine_hypothetical_cross_slots(
       let avail_cross : CompactAvail = if kw_cross.tag >= 2 {
         kw_cross.measure_avail()
       } else if cross_indefinite_avail {
-        match offered_cross {
-          MinContent => CompactAvail::min_content()
-          _ => CompactAvail::max_content()
+        if offered_cross.is_min_content() {
+          CompactAvail::min_content()
+        } else {
+          CompactAvail::max_content()
         }
       } else if container_cross_opt.is_some() {
         let avail_v = flex_divided_cross_space_fast(
@@ -961,7 +952,7 @@ fn flex_determine_hypothetical_cross_slots(
           ),
         )
       } else {
-        avail_to_compact(offered_cross)
+        offered_cross
       }
       let (aw_c, ah_c) = if constants.is_row {
         (CompactAvail::definite(item.target_main), avail_cross)
@@ -1026,7 +1017,8 @@ pub fn flex_determine_hypothetical_cross(
     slots[:],
     line_slots[:],
     flex_consts_from_public(constants),
-    available_space,
+    avail_to_compact(available_space.width),
+    avail_to_compact(available_space.height),
     measure,
   )
   flex_slots_copy_back(slots[:], items)

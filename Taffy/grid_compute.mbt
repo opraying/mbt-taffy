@@ -22,21 +22,7 @@ fn grid_abs_resolve_axis(
   pair : OzAxisPair,
   counts : GridTrackCounts,
 ) -> (Int32?, Int32?) {
-  let (s_oz, e_oz) : (Int32?, Int32?) = match (pair.start, pair.end) {
-    (OzLine(a), OzLine(b)) =>
-      if a == b {
-        (Some(a), Some(a + 1))
-      } else if a < b {
-        (Some(a), Some(b))
-      } else {
-        (Some(b), Some(a))
-      }
-    (OzLine(a), OzSpan(sp)) => (Some(a), Some(a + sp))
-    (OzLine(a), OzAuto) => (Some(a), None)
-    (OzSpan(sp), OzLine(b)) => (Some(b - sp), Some(b))
-    (OzAuto, OzLine(b)) => (None, Some(b))
-    _ => (None, None)
-  }
+  let (s_oz, e_oz) = pair.resolve_abs_bounds()
   let s_vec = match s_oz {
     Some(v) => grid_abs_line_to_vec_index(v, counts)
     None => None
@@ -254,30 +240,432 @@ fn grid_adjust_hoisted_oof(
 }
 
 ///|
-/// Full CSS Grid Level 1 layout engine with custom leaf `measure` callback
-/// (Taffy 0.16.0 `compute/grid/mod.rs` parity).
-pub fn compute_grid_layout_with_measure(
+#valtype
+priv struct GridSizingResult {
+  width : Double
+  height : Double
+  inner_min_w_opt : OptF64
+  inner_max_w_opt : OptF64
+  inner_min_h_opt : OptF64
+  inner_max_h_opt : OptF64
+  inner_w_opt : OptF64
+  avail_grid_w : CompactAvail
+  avail_grid_h : CompactAvail
+  explicit_cols : Int32
+  explicit_rows : Int32
+  has_baseline_item : Bool
+}
+
+///|
+fn grid_run_sizing_phase(
   tree : LayoutTree,
   node : NodeId,
-  inputs : LayoutInput,
+  style : LayoutStyle,
+  is_perform_layout : Bool,
+  axis : RequestedAxis,
+  pb_w : Double,
+  pb_h : Double,
+  cbi_l : Double,
+  cbi_r : Double,
+  cbi_t : Double,
+  cbi_b : Double,
+  min_w : OptF64,
+  max_w : OptF64,
+  min_h : OptF64,
+  max_h : OptF64,
+  outer_w : OptF64,
+  outer_h : OptF64,
+  avail_w : CompactAvail,
+  avail_h : CompactAvail,
+  scratch : GridScratch,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> GridSizingResult {
+  let cbi_w = cbi_l + cbi_r
+  let cbi_h = cbi_t + cbi_b
+  let inner_min_w_opt = min_w.sub_floor0(cbi_w)
+  let inner_min_h_opt = min_h.sub_floor0(cbi_h)
+  let inner_max_w_opt = max_w.sub_floor0(cbi_w)
+  let inner_max_h_opt = max_h.sub_floor0(cbi_h)
+  let mut inner_w_opt = outer_w.sub_floor0(cbi_w)
+  let inner_h_opt = outer_h.sub_floor0(cbi_h)
+  let col_gap = resolve_style_column_gap_opt(
+    style,
+    inner_w_opt,
+    tree.calc_resolver,
+  )
+  let row_gap = resolve_style_row_gap_opt(
+    style,
+    inner_h_opt,
+    tree.calc_resolver,
+  )
+  let avail_grid_w : CompactAvail = if outer_w.is_some() {
+    CompactAvail::definite(
+      if outer_w.0 > cbi_w {
+        outer_w.0 - cbi_w
+      } else {
+        0.0
+      },
+    )
+  } else if avail_w.is_definite() {
+    let c = flex_clamp_f64_opt(avail_w.val, min_w, max_w)
+    let f = if c < pb_w { pb_w } else { c }
+    CompactAvail::definite(if f > cbi_w { f - cbi_w } else { 0.0 })
+  } else {
+    avail_w
+  }
+  let avail_grid_h : CompactAvail = if outer_h.is_some() {
+    CompactAvail::definite(
+      if outer_h.0 > cbi_h {
+        outer_h.0 - cbi_h
+      } else {
+        0.0
+      },
+    )
+  } else if avail_h.is_definite() {
+    let c = flex_clamp_f64_opt(avail_h.val, min_h, max_h)
+    let f = if c < pb_h { pb_h } else { c }
+    CompactAvail::definite(if f > cbi_h { f - cbi_h } else { 0.0 })
+  } else {
+    avail_h
+  }
+  let af_w_outer = outer_w.or_else(max_w.or_else(min_w))
+  let af_h_outer = outer_h.or_else(max_h.or_else(min_h))
+  let af_w = flex_clamp_opt(af_w_outer, min_w, max_w)
+    .max_floor(pb_w)
+    .sub_floor0(cbi_w)
+  let af_h = flex_clamp_opt(af_h_outer, min_h, max_h)
+    .max_floor(pb_h)
+    .sub_floor0(cbi_h)
+  let col_exp = grid_compute_explicit_size(
+    style.grid_template_columns,
+    af_w,
+    outer_w.is_some() || max_w.is_some(),
+    col_gap,
+  )
+  let row_exp = grid_compute_explicit_size(
+    style.grid_template_rows,
+    af_h,
+    outer_h.is_some() || max_h.is_some(),
+    row_gap,
+  )
+  let mut explicit_cols = col_exp.total
+  let mut explicit_rows = row_exp.total
+  for a in style.grid_template_areas {
+    if a.column_end > explicit_cols {
+      explicit_cols = a.column_end
+    }
+    if a.row_end > explicit_rows {
+      explicit_rows = a.row_end
+    }
+  }
+  if explicit_cols > MAX_GRID_TRACKS {
+    explicit_cols = MAX_GRID_TRACKS
+  }
+  if explicit_rows > MAX_GRID_TRACKS {
+    explicit_rows = MAX_GRID_TRACKS
+  }
+  let child_n = tree.child_count(node)
+  let items = scratch.items
+  let oz_col = scratch.oz_col
+  let oz_row = scratch.oz_row
+  let mut order_i : UInt32 = 0U
+  for ci in 0..<child_n {
+    let child = tree.get_child_id(node, ci)
+    let cs = tree.style(child)
+    if cs.display == DisplayNone {
+      if is_perform_layout {
+        let _ = compute_hidden_layout(tree, child, measure)
+      }
+      continue
+    }
+    if grid_child_skips_auto_place(cs) {
+      continue
+    }
+    oz_col.push(grid_resolve_child_oz_axis(cs, style, explicit_cols, true))
+    oz_row.push(grid_resolve_child_oz_axis(cs, style, explicit_rows, false))
+    scratch.push_item(
+      child,
+      order_i,
+      match cs.align_self {
+        Some(a) => a
+        None => style.align_items
+      },
+      match cs.justify_self {
+        Some(j) => j
+        None => style.justify_items
+      },
+    )
+    order_i = order_i + 1U
+  }
+  grid_place_items_oz_into(
+    explicit_cols,
+    explicit_rows,
+    style.grid_auto_flow,
+    scratch,
+  )
+  for i in 0..<items.length() {
+    let r = scratch.placed_rects[i]
+    let it = items[i]
+    it.col_start = r.col_s
+    it.col_end = r.col_e
+    it.row_start = r.row_s
+    it.row_end = r.row_e
+  }
+  let columns = scratch.columns
+  let rows = scratch.rows
+  grid_initialize_tracks_into(
+    scratch.final_col_counts,
+    style.grid_template_columns,
+    style.grid_auto_columns,
+    match style.column_gap_dim {
+      Some(d) => d
+      None => Length(col_gap)
+    },
+    col_exp.auto_reps,
+    scratch.occ_mat,
+    true,
+    scratch.col_pool,
+    columns,
+  )
+  grid_initialize_tracks_into(
+    scratch.final_row_counts,
+    style.grid_template_rows,
+    style.grid_auto_rows,
+    match style.row_gap_dim {
+      Some(d) => d
+      None => Length(row_gap)
+    },
+    row_exp.auto_reps,
+    scratch.occ_mat,
+    false,
+    scratch.row_pool,
+    rows,
+  )
+  grid_resolve_item_indexes(
+    items,
+    scratch.final_col_counts,
+    scratch.final_row_counts,
+    columns,
+    rows,
+  )
+  let mut has_baseline_item = false
+  for item in items {
+    if item.participates_in_baseline(tree.style(item.node)) {
+      has_baseline_item = true
+      break
+    }
+  }
+  let justify_content = style.justify_content
+  let align_content = style.align_content
+  grid_track_sizing_algorithm(
+    tree, true, inner_min_w_opt, inner_max_w_opt, justify_content, avail_grid_w,
+    inner_w_opt, inner_h_opt, columns, rows, items, false, has_baseline_item, scratch,
+    measure,
+  )
+  let mut col_sum = 0.0
+  for trk in columns {
+    col_sum = col_sum + trk.base_size
+  }
+  if inner_w_opt.is_none() {
+    inner_w_opt = OptF64::some(col_sum)
+  }
+  if !is_perform_layout && axis == Horizontal {
+    let w = flex_clamp_f64_opt(col_sum + cbi_w, min_w, max_w)
+    return {
+      width: if w < pb_w {
+        pb_w
+      } else {
+        w
+      },
+      height: 0.0,
+      inner_min_w_opt,
+      inner_max_w_opt,
+      inner_min_h_opt,
+      inner_max_h_opt,
+      inner_w_opt,
+      avail_grid_w,
+      avail_grid_h,
+      explicit_cols,
+      explicit_rows,
+      has_baseline_item,
+    }
+  }
+  grid_track_sizing_algorithm(
+    tree, false, inner_min_h_opt, inner_max_h_opt, align_content, avail_grid_h, inner_w_opt,
+    inner_h_opt, rows, columns, items, true, false, scratch, measure,
+  )
+  let mut row_sum = 0.0
+  for trk in rows {
+    row_sum = row_sum + trk.base_size
+  }
+  let width = if outer_w.is_some() {
+    outer_w.0
+  } else {
+    let c = flex_clamp_f64_opt(col_sum + cbi_w, min_w, max_w)
+    if c < pb_w {
+      pb_w
+    } else {
+      c
+    }
+  }
+  let height = if outer_h.is_some() {
+    outer_h.0
+  } else {
+    let c = flex_clamp_f64_opt(row_sum + cbi_h, min_h, max_h)
+    if c < pb_h {
+      pb_h
+    } else {
+      c
+    }
+  }
+  {
+    width,
+    height,
+    inner_min_w_opt,
+    inner_max_w_opt,
+    inner_min_h_opt,
+    inner_max_h_opt,
+    inner_w_opt,
+    avail_grid_w,
+    avail_grid_h,
+    explicit_cols,
+    explicit_rows,
+    has_baseline_item,
+  }
+}
+
+///|
+/// Zero-alloc `ComputeSize` CSS Grid measurement taking bare scalars (`OptF64`,
+/// `CompactAvail`) and pooled `GridScratch`.
+fn compute_grid_size_fast(
+  tree : LayoutTree,
+  node : NodeId,
+  sizing_mode : SizingMode,
+  axis : RequestedAxis,
+  known_w_in : OptF64,
+  known_h_in : OptF64,
+  parent_w_in : OptF64,
+  parent_h_in : OptF64,
+  avail_w : CompactAvail,
+  avail_h : CompactAvail,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> MeasureSize {
+  let style = tree.style(node)
+  let parent_w_opt = parent_w_in.or_else(avail_w.definite_opt())
+  let parent_h_opt = parent_h_in.or_else(avail_h.definite_opt())
+  let pb = resolve_padding_border_axes_opt(
+    style,
+    parent_w_opt,
+    tree.calc_resolver,
+  )
+  let pb_w = pb.a
+  let pb_h = pb.b
+  let cbi = resolve_content_box_inset_opt(
+    style,
+    parent_w_opt,
+    tree.calc_resolver,
+  )
+  let adj = resolve_box_sizing_adjustment_opt(
+    style,
+    parent_w_opt,
+    tree.calc_resolver,
+  )
+  let adj_w = adj.a
+  let adj_h = adj.b
+  let min_ar = size_apply_aspect_ratio_opt(
+    flex_resolve_dim_opt(style.min_width, parent_w_opt),
+    flex_resolve_dim_opt(style.min_height, parent_h_opt),
+    style.aspect_ratio,
+  )
+  let max_ar = size_apply_aspect_ratio_opt(
+    flex_resolve_dim_opt(style.max_width, parent_w_opt),
+    flex_resolve_dim_opt(style.max_height, parent_h_opt),
+    style.aspect_ratio,
+  )
+  let min_w = min_ar.a.add(adj_w)
+  let min_h = min_ar.b.add(adj_h)
+  let max_w = max_ar.a.add(adj_w)
+  let max_h = max_ar.b.add(adj_h)
+  let pref : OptF64Pair = if sizing_mode == InherentSize {
+    let p0 = size_apply_aspect_ratio_opt(
+      flex_resolve_dim_opt(style.width, parent_w_opt),
+      flex_resolve_dim_opt(style.height, parent_h_opt),
+      style.aspect_ratio,
+    )
+    { a: p0.a.add(adj_w), b: p0.b.add(adj_h), }
+  } else {
+    { a: OptF64::none(), b: OptF64::none(), }
+  }
+  let outer_w = flex_clamp_opt(known_w_in.or_else(pref.a), min_w, max_w).max_floor(
+    pb_w,
+  )
+  let outer_h = flex_clamp_opt(known_h_in.or_else(pref.b), min_h, max_h).max_floor(
+    pb_h,
+  )
+  if outer_w.is_some() && outer_h.is_some() {
+    return { width: outer_w.0, height: outer_h.0, baseline: 0.0 / 0.0, }
+  }
+  if outer_w.is_some() && axis == Horizontal {
+    return { width: outer_w.0, height: 0.0, baseline: 0.0 / 0.0, }
+  }
+  let pool_depth = grid_pool_depth.val
+  grid_pool_depth.val = pool_depth + 1
+  let scratch = acquire_grid_scratch(pool_depth)
+  let res = grid_run_sizing_phase(
+    tree,
+    node,
+    style,
+    false,
+    axis,
+    pb_w,
+    pb_h,
+    cbi.l,
+    cbi.r,
+    cbi.t,
+    cbi.b,
+    min_w,
+    max_w,
+    min_h,
+    max_h,
+    outer_w,
+    outer_h,
+    avail_w,
+    avail_h,
+    scratch,
+    measure,
+  )
+  release_grid_scratch(pool_depth)
+  grid_pool_depth.val = pool_depth
+  { width: res.width, height: res.height, baseline: 0.0 / 0.0, }
+}
+
+///|
+/// Core CSS Grid layout engine with pooled `GridScratch` and zero `Double?`/closure heap allocs.
+fn compute_grid_layout_core(
+  tree : LayoutTree,
+  node : NodeId,
+  run_mode : RunMode,
+  sizing_mode : SizingMode,
+  axis : RequestedAxis,
+  known_w_in : OptF64,
+  known_h_in : OptF64,
+  parent_w_in : OptF64,
+  parent_h_in : OptF64,
+  avail_w : CompactAvail,
+  avail_h : CompactAvail,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
-  let prev_calc = active_calc_resolver.val
-  let swap_calc = !physical_equal(prev_calc, tree.calc_resolver)
-  if swap_calc {
-    active_calc_resolver.val = tree.calc_resolver
+  if run_mode == ComputeSize {
+    let m = compute_grid_size_fast(
+      tree, node, sizing_mode, axis, known_w_in, known_h_in, parent_w_in, parent_h_in,
+      avail_w, avail_h, measure,
+    )
+    return LayoutOutput::new(width=m.width, height=m.height)
   }
-  defer (if swap_calc { active_calc_resolver.val = prev_calc })
   let style = tree.style(node)
   let is_rtl = style.writing_direction.is_rtl()
-  let parent_w_opt = match inputs.parent_width {
-    Some(w) => OptF64::some(w)
-    None => avail_definite_opt(inputs.available.width)
-  }
-  let parent_h_opt = match inputs.parent_height {
-    Some(h) => OptF64::some(h)
-    None => avail_definite_opt(inputs.available.height)
-  }
+  let parent_w_opt = parent_w_in.or_else(avail_w.definite_opt())
+  let parent_h_opt = parent_h_in.or_else(avail_h.definite_opt())
   let pb = resolve_padding_border_axes_opt(
     style,
     parent_w_opt,
@@ -317,7 +705,7 @@ pub fn compute_grid_layout_with_measure(
   let min_h = min_ar.b.add(adj_h)
   let max_w = max_ar.a.add(adj_w)
   let max_h = max_ar.b.add(adj_h)
-  let pref : OptF64Pair = if inputs.sizing_mode == InherentSize {
+  let pref : OptF64Pair = if sizing_mode == InherentSize {
     let p0 = size_apply_aspect_ratio_opt(
       flex_resolve_dim_opt(style.width, parent_w_opt),
       flex_resolve_dim_opt(style.height, parent_h_opt),
@@ -327,267 +715,38 @@ pub fn compute_grid_layout_with_measure(
   } else {
     { a: OptF64::none(), b: OptF64::none(), }
   }
-  let pref_w = pref.a
-  let pref_h = pref.b
-  let known_w_in = OptF64::from_opt(inputs.known_width)
-  let known_h_in = OptF64::from_opt(inputs.known_height)
-  let outer_w = flex_clamp_opt(known_w_in.or_else(pref_w), min_w, max_w).max_floor(
+  let outer_w = flex_clamp_opt(known_w_in.or_else(pref.a), min_w, max_w).max_floor(
     pb_w,
   )
-  let outer_h = flex_clamp_opt(known_h_in.or_else(pref_h), min_h, max_h).max_floor(
+  let outer_h = flex_clamp_opt(known_h_in.or_else(pref.b), min_h, max_h).max_floor(
     pb_h,
   )
-  // Short-circuit ComputeSize when outer size is already fully known.
-  if inputs.run_mode == ComputeSize {
-    if outer_w.is_some() && outer_h.is_some() {
-      return LayoutOutput::new(width=outer_w.0, height=outer_h.0)
-    }
-    if outer_w.is_some() && inputs.axis == Horizontal {
-      return LayoutOutput::new(width=outer_w.0, height=0.0)
-    }
-  }
-  let inner_min_w_opt = min_w.sub_floor0(cbi_w)
-  let inner_min_h_opt = min_h.sub_floor0(cbi_h)
-  let inner_max_w_opt = max_w.sub_floor0(cbi_w)
-  let inner_max_h_opt = max_h.sub_floor0(cbi_h)
-  let mut inner_w_opt = outer_w.sub_floor0(cbi_w)
-  let inner_h_opt = outer_h.sub_floor0(cbi_h)
-  let col_gap = resolve_style_column_gap_opt(
-    style,
-    inner_w_opt,
-    tree.calc_resolver,
+  let pool_depth = grid_pool_depth.val
+  grid_pool_depth.val = pool_depth + 1
+  let scratch = acquire_grid_scratch(pool_depth)
+  let res = grid_run_sizing_phase(
+    tree, node, style, true, axis, pb_w, pb_h, cbi_l, cbi_r, cbi_t, cbi_b, min_w,
+    max_w, min_h, max_h, outer_w, outer_h, avail_w, avail_h, scratch, measure,
   )
-  let row_gap = resolve_style_row_gap_opt(
-    style,
-    inner_h_opt,
-    tree.calc_resolver,
-  )
-  let avail_grid_w : AvailableSpace = if outer_w.is_some() {
-    Definite(if outer_w.0 > cbi_w { outer_w.0 - cbi_w } else { 0.0 })
-  } else {
-    match inputs.available.width {
-      Definite(v) => {
-        let c = flex_clamp_f64_opt(v, min_w, max_w)
-        let f = if c < pb_w { pb_w } else { c }
-        Definite(if f > cbi_w { f - cbi_w } else { 0.0 })
-      }
-      other => other
-    }
-  }
-  let avail_grid_h : AvailableSpace = if outer_h.is_some() {
-    Definite(if outer_h.0 > cbi_h { outer_h.0 - cbi_h } else { 0.0 })
-  } else {
-    match inputs.available.height {
-      Definite(v) => {
-        let c = flex_clamp_f64_opt(v, min_h, max_h)
-        let f = if c < pb_h { pb_h } else { c }
-        Definite(if f > cbi_h { f - cbi_h } else { 0.0 })
-      }
-      other => other
-    }
-  }
-  // 2. Resolve explicit grid sizes (including `repeat(auto-fill)` / `repeat(auto-fit)`).
-  let af_w_outer = outer_w.or_else(max_w.or_else(min_w))
-  let af_h_outer = outer_h.or_else(max_h.or_else(min_h))
-  let af_w = flex_clamp_opt(af_w_outer, min_w, max_w)
-    .max_floor(pb_w)
-    .sub_floor0(cbi_w)
-  let af_h = flex_clamp_opt(af_h_outer, min_h, max_h)
-    .max_floor(pb_h)
-    .sub_floor0(cbi_h)
-  let (col_auto_reps, tpl_cols) = grid_compute_explicit_size(
-    style.grid_template_columns,
-    af_w.to_opt(),
-    outer_w.is_some() || max_w.is_some(),
-    col_gap,
-  )
-  let (row_auto_reps, tpl_rows) = grid_compute_explicit_size(
-    style.grid_template_rows,
-    af_h.to_opt(),
-    outer_h.is_some() || max_h.is_some(),
-    row_gap,
-  )
-  let mut explicit_cols = tpl_cols
-  let mut explicit_rows = tpl_rows
-  for a in style.grid_template_areas {
-    if a.column_end > explicit_cols {
-      explicit_cols = a.column_end
-    }
-    if a.row_end > explicit_rows {
-      explicit_rows = a.row_end
-    }
-  }
-  if explicit_cols > MAX_GRID_TRACKS {
-    explicit_cols = MAX_GRID_TRACKS
-  }
-  if explicit_rows > MAX_GRID_TRACKS {
-    explicit_rows = MAX_GRID_TRACKS
-  }
-  // 3. Collect in-flow grid items and resolve their OriginZero placements.
+  let columns = scratch.columns
+  let rows = scratch.rows
+  let items = scratch.items
+  let final_col_counts = scratch.final_col_counts
+  let final_row_counts = scratch.final_row_counts
   let child_n = tree.child_count(node)
-  // Pre-sized to the child count (upper bound of in-flow items).
-  let items : Array[GridItemState] = Array(capacity=child_n)
-  let oz_placements : Array[(OzAxisPair, OzAxisPair)] = Array(capacity=child_n)
-  let mut order_i : UInt32 = 0U
-  for ci in 0..<child_n {
-    let child = tree.get_child_id(node, ci)
-    let cs = tree.style(child)
-    if cs.display == DisplayNone {
-      if inputs.run_mode == PerformLayout {
-        let _ = compute_hidden_layout(tree, child, measure)
-      }
-      continue
-    }
-    if grid_child_skips_auto_place(cs) {
-      continue
-    }
-    let cp = grid_resolve_child_oz_axis(cs, style, explicit_cols, true)
-    let rp = grid_resolve_child_oz_axis(cs, style, explicit_rows, false)
-    oz_placements.push((cp, rp))
-    items.push({
-      node: child,
-      source_order: order_i,
-      col_start: 0,
-      col_end: 1,
-      row_start: 0,
-      row_end: 1,
-      col_idx_start: 0,
-      col_idx_end: 0,
-      row_idx_start: 0,
-      row_idx_end: 0,
-      crosses_flex_col: false,
-      crosses_intrinsic_col: false,
-      crosses_flex_row: false,
-      crosses_intrinsic_row: false,
-      align_self: match cs.align_self {
-        Some(a) => a
-        None => style.align_items
-      },
-      justify_self: match cs.justify_self {
-        Some(j) => j
-        None => style.justify_items
-      },
-      baseline: OptF64::none(),
-      baseline_shim: 0.0,
-      min_content_w: OptF64::none(),
-      min_content_h: OptF64::none(),
-      max_content_w: OptF64::none(),
-      max_content_h: OptF64::none(),
-      minimum_w: OptF64::none(),
-      minimum_h: OptF64::none(),
-      y_position: 0.0,
-      oof_candidates: empty_oof_candidates,
-    })
-    order_i = order_i + 1U
-  }
-  // 4. Grid Item Placement (OriginZero + CellOccupancyMatrix).
-  let (placed_rects, final_col_counts, final_row_counts, occ_mat) = grid_place_items_oz(
-    explicit_cols,
-    explicit_rows,
-    oz_placements,
-    style.grid_auto_flow,
-  )
-  for i in 0..<items.length() {
-    let r = placed_rects[i]
-    let it = items[i]
-    it.col_start = r.col_s
-    it.col_end = r.col_e
-    it.row_start = r.row_s
-    it.row_end = r.row_e
-  }
-  // 5. Initialize Tracks (explicit + implicit + auto-fit collapse).
-  let columns = grid_initialize_tracks(
-    final_col_counts,
-    style.grid_template_columns,
-    style.grid_auto_columns,
-    match style.column_gap_dim {
-      Some(d) => d
-      None => Length(col_gap)
-    },
-    col_auto_reps,
-    fn(ci) { occ_mat.column_is_occupied(ci) },
-  )
-  let rows = grid_initialize_tracks(
-    final_row_counts,
-    style.grid_template_rows,
-    style.grid_auto_rows,
-    match style.row_gap_dim {
-      Some(d) => d
-      None => Length(row_gap)
-    },
-    row_auto_reps,
-    fn(ri) { occ_mat.row_is_occupied(ri) },
-  )
-  grid_resolve_item_indexes(
-    items, final_col_counts, final_row_counts, columns, rows,
-  )
-  let mut has_baseline_item = false
-  for item in items {
-    if item.participates_in_baseline(tree.style(item.node)) {
-      has_baseline_item = true
-      break
-    }
-  }
-  // 6. Track Sizing (Inline -> Block).
   let justify_content = style.justify_content
   let align_content = style.align_content
-  let inner_min_w = inner_min_w_opt.to_opt()
-  let inner_max_w = inner_max_w_opt.to_opt()
-  let inner_min_h = inner_min_h_opt.to_opt()
-  let inner_max_h = inner_max_h_opt.to_opt()
-  let mut inner_w = inner_w_opt.to_opt()
-  let inner_h = inner_h_opt.to_opt()
-  grid_track_sizing_algorithm(
-    tree, true, inner_min_w, inner_max_w, justify_content, avail_grid_w, inner_w,
-    inner_h, columns, rows, items, false, has_baseline_item, measure,
-  )
-  let mut col_sum = 0.0
-  for trk in columns {
-    col_sum = col_sum + trk.base_size
-  }
-  if inner_w_opt.is_none() {
-    inner_w_opt = OptF64::some(col_sum)
-    inner_w = Some(col_sum)
-  }
-  if inputs.run_mode == ComputeSize && inputs.axis == Horizontal {
-    let w = flex_clamp_f64_opt(col_sum + cbi_w, min_w, max_w)
-    return LayoutOutput::new(width=if w < pb_w { pb_w } else { w }, height=0.0)
-  }
-  grid_track_sizing_algorithm(
-    tree, false, inner_min_h, inner_max_h, align_content, avail_grid_h, inner_w,
-    inner_h, rows, columns, items, true, false, measure,
-  )
-  let mut row_sum = 0.0
-  for trk in rows {
-    row_sum = row_sum + trk.base_size
-  }
-  let mut width = if outer_w.is_some() {
-    outer_w.0
-  } else {
-    let c = flex_clamp_f64_opt(col_sum + cbi_w, min_w, max_w)
-    if c < pb_w {
-      pb_w
-    } else {
-      c
-    }
-  }
-  let mut height = if outer_h.is_some() {
-    outer_h.0
-  } else {
-    let c = flex_clamp_f64_opt(row_sum + cbi_h, min_h, max_h)
-    if c < pb_h {
-      pb_h
-    } else {
-      c
-    }
-  }
-  if inputs.run_mode == ComputeSize {
-    return LayoutOutput::new(width~, height~)
-  }
+  let explicit_cols = res.explicit_cols
+  let explicit_rows = res.explicit_rows
+  let avail_grid_w = res.avail_grid_w
+  let avail_grid_h = res.avail_grid_h
+  let has_baseline_item = res.has_baseline_item
+  let mut width = res.width
+  let mut height = res.height
   let mut content_w = if width > cbi_w { width - cbi_w } else { 0.0 }
   let mut content_h = if height > cbi_h { height - cbi_h } else { 0.0 }
-  inner_w = Some(content_w)
-  let inner_h_box = Some(content_h)
+  let inner_w = res.inner_w_opt
+  let inner_h_box = OptF64::some(content_h)
   let mut has_pct_col = false
   for t in columns {
     if t.uses_percentage() {
@@ -618,13 +777,13 @@ pub fn compute_grid_layout_with_measure(
   }
   let flex_col_rerun = outer_w.is_none() &&
     has_flex_col &&
-    !(avail_grid_w == MinContent)
+    !avail_grid_w.is_min_content()
   let flex_row_rerun = outer_h.is_none() &&
     has_flex_row &&
-    !(avail_grid_h == MinContent)
+    !avail_grid_h.is_min_content()
   let flex_basis_w_opt : OptF64 = if outer_w.is_none() &&
     style.flex_grow > 0.0 &&
-    !(avail_grid_w == MinContent) {
+    !avail_grid_w.is_min_content() {
     match tree.parent(node) {
       Some(par) => {
         let ps = tree.style(par)
@@ -652,7 +811,7 @@ pub fn compute_grid_layout_with_measure(
   }
   let flex_basis_h_opt : OptF64 = if outer_h.is_none() &&
     style.flex_grow > 0.0 &&
-    !(avail_grid_h == MinContent) {
+    !avail_grid_h.is_min_content() {
     match tree.parent(node) {
       Some(par) => {
         let ps = tree.style(par)
@@ -678,27 +837,27 @@ pub fn compute_grid_layout_with_measure(
   } else {
     OptF64::none()
   }
-  let rerun_avail_w : AvailableSpace = if flex_basis_w_opt.is_some() {
-    Definite(flex_basis_w_opt.0)
+  let rerun_avail_w : CompactAvail = if flex_basis_w_opt.is_some() {
+    CompactAvail::definite(flex_basis_w_opt.0)
   } else if flex_col_rerun {
-    Definite(content_w)
+    CompactAvail::definite(content_w)
   } else {
     avail_grid_w
   }
-  let rerun_avail_h : AvailableSpace = if flex_basis_h_opt.is_some() {
-    Definite(flex_basis_h_opt.0)
+  let rerun_avail_h : CompactAvail = if flex_basis_h_opt.is_some() {
+    CompactAvail::definite(flex_basis_h_opt.0)
   } else if flex_row_rerun {
-    Definite(content_h)
+    CompactAvail::definite(content_h)
   } else {
     avail_grid_h
   }
-  let rerun_inner_w : Double? = if flex_basis_w_opt.is_some() {
-    flex_basis_w_opt.to_opt()
+  let rerun_inner_w = if flex_basis_w_opt.is_some() {
+    flex_basis_w_opt
   } else {
     inner_w
   }
-  let rerun_inner_h : Double? = if flex_basis_h_opt.is_some() {
-    flex_basis_h_opt.to_opt()
+  let rerun_inner_h = if flex_basis_h_opt.is_some() {
+    flex_basis_h_opt
   } else {
     inner_h_box
   }
@@ -738,8 +897,21 @@ pub fn compute_grid_layout_with_measure(
   }
   if rerun_col {
     grid_track_sizing_algorithm(
-      tree, true, inner_min_w, inner_max_w, justify_content, rerun_avail_w, rerun_inner_w,
-      rerun_inner_h, columns, rows, items, true, has_baseline_item, measure,
+      tree,
+      true,
+      res.inner_min_w_opt,
+      res.inner_max_w_opt,
+      justify_content,
+      rerun_avail_w,
+      rerun_inner_w,
+      rerun_inner_h,
+      columns,
+      rows,
+      items,
+      true,
+      has_baseline_item,
+      scratch,
+      measure,
     )
   }
   let mut intrinsic_row_changed = false
@@ -763,8 +935,21 @@ pub fn compute_grid_layout_with_measure(
   }
   if rerun_row {
     grid_track_sizing_algorithm(
-      tree, false, inner_min_h, inner_max_h, align_content, rerun_avail_h, rerun_inner_w,
-      rerun_inner_h, rows, columns, items, true, false, measure,
+      tree,
+      false,
+      res.inner_min_h_opt,
+      res.inner_max_h_opt,
+      align_content,
+      rerun_avail_h,
+      rerun_inner_w,
+      rerun_inner_h,
+      rows,
+      columns,
+      items,
+      true,
+      false,
+      scratch,
+      measure,
     )
   }
   if intrinsic_col_changed && !has_pct_col {
@@ -838,13 +1023,16 @@ pub fn compute_grid_layout_with_measure(
   } else {
     0.0
   }
-  let ov_container : ScrollableOverflowContainer = {
+  let ov_container : OvContainerFast = {
     parent_is_scroll_container: is_sc,
     parent_width: client_w,
     parent_height: client_h,
     reversed_x: is_rtl,
     reversed_y: false,
-    padding: pad,
+    pad_l: pad.left,
+    pad_r: pad.right,
+    pad_t: pad.top,
+    pad_b: pad.bottom,
   }
   let mut ov_rect = OverflowRect::zero()
   let mut oof_list : Array[OofCandidate] = empty_oof_candidates
@@ -1126,7 +1314,7 @@ pub fn compute_grid_layout_with_measure(
       }
     }
   }
-  layout_output_box(
+  let out = layout_output_box(
     width,
     height,
     grid_baseline.to_opt(),
@@ -1138,6 +1326,43 @@ pub fn compute_grid_layout_with_measure(
     scroll_ch,
     oof_list,
   )
+  release_grid_scratch(pool_depth)
+  grid_pool_depth.val = pool_depth
+  out
+}
+
+///|
+/// Full CSS Grid Level 1 layout engine with custom leaf `measure` callback
+/// (Taffy 0.16.0 `compute/grid/mod.rs` parity).
+pub fn compute_grid_layout_with_measure(
+  tree : LayoutTree,
+  node : NodeId,
+  inputs : LayoutInput,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> LayoutOutput {
+  let prev_calc = active_calc_resolver.val
+  let swap_calc = !physical_equal(prev_calc, tree.calc_resolver)
+  if swap_calc {
+    active_calc_resolver.val = tree.calc_resolver
+  }
+  let out = compute_grid_layout_core(
+    tree,
+    node,
+    inputs.run_mode,
+    inputs.sizing_mode,
+    inputs.axis,
+    OptF64::from_opt(inputs.known_width),
+    OptF64::from_opt(inputs.known_height),
+    OptF64::from_opt(inputs.parent_width),
+    OptF64::from_opt(inputs.parent_height),
+    avail_to_compact(inputs.available.width),
+    avail_to_compact(inputs.available.height),
+    measure,
+  )
+  if swap_calc {
+    active_calc_resolver.val = prev_calc
+  }
+  out
 }
 
 ///|
