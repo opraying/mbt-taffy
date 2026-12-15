@@ -2,6 +2,11 @@
 /// Package-private unboxed `Double?` (`OptF64`, NaN sentinel) and `#valtype` pair
 /// helpers to eliminate `Option[Double]::Some` and tuple heap boxing in hot
 /// Flex/Grid/Block/OOF layout routines without changing any public `.mbti` ABI.
+///
+/// NaN boundary invariant: CSS `<length>`/`<percentage>`/`calc()` dimensions in
+/// `Taffy` treat `NaN` identically to `Auto` (`OptF64::none()`), so `NaN` can
+/// never represent a valid `Some(v)` length and `OptF64::some(v)` maps any
+/// IEEE-754 `NaN` cleanly to `Auto` without changing CSS layout conformance.
 
 ///|
 #valtype
