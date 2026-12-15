@@ -998,7 +998,10 @@ fn LayoutTree::compute_child_layout_fast(
   match n.cache.get_keys(run_mode, mode, kd_key, parent_key) {
     Some(hit) => {
       if run_mode == PerformLayout &&
-        (n.cache.measure_modes & NODE_FLAG_LAST_SYNCED) == 0U {
+        (
+          (n.cache.measure_modes & NODE_FLAG_LAST_SYNCED) == 0U ||
+          self.is_boundary(node)
+        ) {
         let inputs = make_layout_input_from_fast(
           run_mode, sizing_mode, axis, known_width, known_height, parent_width, parent_height,
           avail_width, avail_height, collapsible_top, collapsible_bottom,

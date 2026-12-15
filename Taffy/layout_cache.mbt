@@ -699,6 +699,7 @@ fn LayoutCache::store_keys(
       self.final_kd_key = kd_key
       self.final_parent_key = parent_key
       self.final_output = Some(output)
+      self.measure_modes = self.measure_modes & NODE_LAST_SYNCED_CLEAR_MASK
     }
     ComputeSize => {
       if output.margins_can_collapse_through ||

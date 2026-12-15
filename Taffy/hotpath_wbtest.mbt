@@ -259,3 +259,48 @@ test "hot path: zero-alloc cache bit-key helpers match record clones" {
     }
   }
 }
+
+///|
+test "Wave4E: cache_store(PerformLayout) invalidates NODE_FLAG_LAST_SYNCED and updates n.last on fast hit" {
+  let tree = LayoutTree::new()
+  let a = tree.new_leaf(LayoutStyle::fixed(10.0, 10.0))
+  let b = tree.new_leaf({ ..LayoutStyle::default(), flex_grow: 1.0, })
+  let root = tree.new_with_children(
+    { ..LayoutStyle::flex_row(), width: Length(100.0), height: Length(20.0), },
+    [a, b],
+  )
+  let space = SizeSpace::definite(width=100.0, height=20.0)
+  let _ = tree.compute_layout_with_measure(root, space, default_leaf_measure)
+  let node_b = tree.require(b)
+  assert_true((node_b.cache.measure_modes & NODE_FLAG_LAST_SYNCED) != 0U)
+  let orig_in = match tree.get_last(b) {
+    Some((li, _)) => li
+    None => fail("expected recorded last layout on child b")
+  }
+  let override_out = LayoutOutput::new(width=90.0, height=20.0).with_first_baseline(
+    Some(13.0),
+  )
+  tree.cache_store(b, orig_in, override_out)
+  assert_true((node_b.cache.measure_modes & NODE_FLAG_LAST_SYNCED) == 0U)
+  let hit = tree.compute_child_layout_fast(
+    b,
+    orig_in.run_mode,
+    orig_in.sizing_mode,
+    orig_in.axis,
+    OptF64::from_opt(orig_in.known_width),
+    OptF64::from_opt(orig_in.known_height),
+    OptF64::from_opt(orig_in.parent_width),
+    OptF64::from_opt(orig_in.parent_height),
+    avail_to_compact(orig_in.available.width),
+    avail_to_compact(orig_in.available.height),
+    orig_in.collapsible_top,
+    orig_in.collapsible_bottom,
+    default_leaf_measure,
+  )
+  assert_eq(hit, override_out)
+  assert_true((node_b.cache.measure_modes & NODE_FLAG_LAST_SYNCED) != 0U)
+  match tree.get_last(b) {
+    Some((_, lo)) => assert_eq(lo, override_out)
+    None => fail("expected refreshed n.last on cache hit")
+  }
+}
