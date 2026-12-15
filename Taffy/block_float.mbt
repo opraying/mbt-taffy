@@ -598,16 +598,23 @@ fn block_child_known_axes(
   justify_fit : Bool,
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> (Double?, Double?, Bool) {
-  let (pb_w, pb_h) = resolve_padding_border_axes(
+  let content_w_opt = OptF64::some(content_w)
+  let content_h_opt = OptF64::from_opt(content_h)
+  let content_w_box : Double? = Some(content_w)
+  let pb = resolve_padding_border_axes_opt(
     child_style,
-    Some(content_w),
+    content_w_opt,
     tree.calc_resolver,
   )
-  let (adj_w, adj_h) = resolve_box_sizing_adjustment(
+  let pb_w = pb.a
+  let pb_h = pb.b
+  let adj = resolve_box_sizing_adjustment_opt(
     child_style,
-    Some(content_w),
+    content_w_opt,
     tree.calc_resolver,
   )
+  let adj_w = adj.a
+  let adj_h = adj.b
   let stretch_w = {
     let s = content_w - ml_for_stretch - mr_for_stretch
     if s > 0.0 {
@@ -616,25 +623,21 @@ fn block_child_known_axes(
       0.0
     }
   }
-  let resolved_w0 = flex_resolve_dimension(child_style.width, Some(content_w))
-  let resolved_h0 = flex_resolve_dimension(child_style.height, content_h)
-  let resolved_w = match resolved_w0 {
-    Some(v) => Some(v + adj_w)
-    None => None
-  }
-  let resolved_h = match resolved_h0 {
-    Some(v) => Some(v + adj_h)
-    None => None
-  }
-  let kw_w = if resolved_w is None && child_style.width.is_sizing_keyword() {
+  let resolved_w = flex_resolve_dim_opt(child_style.width, content_w_opt).add(
+    adj_w,
+  )
+  let resolved_h = flex_resolve_dim_opt(child_style.height, content_h_opt).add(
+    adj_h,
+  )
+  let kw_w = if resolved_w.is_none() && child_style.width.is_sizing_keyword() {
     match
-      resolve_sizing_keyword(
+      resolve_sizing_keyword_opt(
         child_style.width,
-        Some(stretch_w),
-        Some(content_w),
+        OptF64::some(stretch_w),
+        content_w_opt,
       ) {
-      None => None
-      Some(Exact(v)) => Some(v)
+      None => OptF64::none()
+      Some(Exact(v)) => OptF64::some(v)
       Some(Measure(space)) => {
         let out = tree.compute_child_layout(
           child,
@@ -642,7 +645,7 @@ fn block_child_known_axes(
             ..LayoutInput::compute_size_axis(
               { width: space, height: MaxContent, },
               Horizontal,
-              parent_width=Some(content_w),
+              parent_width=content_w_box,
               parent_height=content_h,
             ),
             collapsible_top: same_bfc,
@@ -650,124 +653,93 @@ fn block_child_known_axes(
           },
           measure,
         )
-        Some(out.width)
+        OptF64::some(out.width)
       }
     }
   } else {
-    None
+    OptF64::none()
   }
-  let kw_h = if resolved_h is None && child_style.height == Stretch {
-    match content_h {
-      Some(ch) => {
-        // Upstream `resolve_stretch_height`: a block-axis margin that could
-        // collapse through the container's edge (adjoining edge) is treated
-        // as zero when resolving `height: stretch`.
-        let mt = if adjoin_start || child_style.margin_auto.top {
-          0.0
-        } else {
-          child_style.margin.top
-        }
-        let mb = if adjoin_end || child_style.margin_auto.bottom {
-          0.0
-        } else {
-          child_style.margin.bottom
-        }
-        let v = ch - mt - mb
-        Some(if v > 0.0 { v } else { 0.0 })
+  let kw_h = if resolved_h.is_none() && child_style.height == Stretch {
+    if content_h_opt.is_some() {
+      let ch = content_h_opt.0
+      let mt = if adjoin_start || child_style.margin_auto.top {
+        0.0
+      } else {
+        child_style.margin.top
       }
-      None => None
+      let mb = if adjoin_end || child_style.margin_auto.bottom {
+        0.0
+      } else {
+        child_style.margin.bottom
+      }
+      let v = ch - mt - mb
+      OptF64::some(if v > 0.0 { v } else { 0.0 })
+    } else {
+      OptF64::none()
     }
   } else {
-    None
+    OptF64::none()
   }
-  // `justify-self` (non-normal/non-stretch) makes an auto width behave as
-  // `fit-content` (upstream `block_item_known_dimensions`).
   let justify_fit_w = if justify_fit &&
-    resolved_w is None &&
+    resolved_w.is_none() &&
     child_style.width == Auto &&
     tree.child_count(child) > 0 {
     let (ci_l, ci_r, _, _) = style_content_box_inset(child_style)
     let cw_in = block_content_based_width(tree, child, MaxContent, measure)
-    Some(cw_in + ci_l + ci_r)
+    OptF64::some(cw_in + ci_l + ci_r)
   } else {
-    None
+    OptF64::none()
   }
-  // Aspect-ratio transfer applies to the *style-resolved* sizes (and to
-  // min/max sizes) before stretch sizing; a stretch-derived width does not
-  // transfer, and a definite height transfers to an auto width.
-  let (ar_w, ar_h) = size_apply_aspect_ratio(
+  let ar = size_apply_aspect_ratio_opt(
     resolved_w,
     resolved_h,
     child_style.aspect_ratio,
   )
-  let width_from_style = ar_w is Some(_) ||
-    kw_w is Some(_) ||
-    justify_fit_w is Some(_)
-  let w0 = match ar_w {
-    Some(_) => ar_w
-    None =>
-      match justify_fit_w {
-        Some(_) => justify_fit_w
-        None =>
-          match kw_w {
-            Some(_) => kw_w
-            None =>
-              match child_style.width {
-                Auto | Content | Fr(_) | Percent(_) | Stretch | Calc(_) =>
-                  if is_float || justify_fit {
-                    None
-                  } else {
-                    Some(stretch_w)
-                  }
-                Length(_)
-                | MinContent
-                | MaxContent
-                | FitContent(_)
-                | FitContentPercent(_)
-                | FitContentKeyword => None
-              }
-          }
-      }
+  let width_from_style = ar.a.is_some() ||
+    kw_w.is_some() ||
+    justify_fit_w.is_some()
+  let w0 = if ar.a.is_some() {
+    ar.a
+  } else if justify_fit_w.is_some() {
+    justify_fit_w
+  } else if kw_w.is_some() {
+    kw_w
+  } else {
+    match child_style.width {
+      Auto | Content | Fr(_) | Percent(_) | Stretch | Calc(_) =>
+        if is_float || justify_fit {
+          OptF64::none()
+        } else {
+          OptF64::some(stretch_w)
+        }
+      Length(_)
+      | MinContent
+      | MaxContent
+      | FitContent(_)
+      | FitContentPercent(_)
+      | FitContentKeyword => OptF64::none()
+    }
   }
-  let h0 = match ar_h {
-    Some(_) => ar_h
-    None => kw_h
-  }
-  let (min_w_raw, min_h_raw) = size_apply_aspect_ratio(
-    match flex_resolve_dimension(child_style.min_width, Some(content_w)) {
-      Some(v) => Some(v + adj_w)
-      None => None
-    },
-    match flex_resolve_dimension(child_style.min_height, content_h) {
-      Some(v) => Some(v + adj_h)
-      None => None
-    },
+  let h0 = if ar.b.is_some() { ar.b } else { kw_h }
+  let min_raw = size_apply_aspect_ratio_opt(
+    flex_resolve_dim_opt(child_style.min_width, content_w_opt).add(adj_w),
+    flex_resolve_dim_opt(child_style.min_height, content_h_opt).add(adj_h),
     child_style.aspect_ratio,
   )
-  let (max_w_raw, max_h_raw) = size_apply_aspect_ratio(
-    match flex_resolve_dimension(child_style.max_width, Some(content_w)) {
-      Some(v) => Some(v + adj_w)
-      None => None
-    },
-    match flex_resolve_dimension(child_style.max_height, content_h) {
-      Some(v) => Some(v + adj_h)
-      None => None
-    },
+  let max_raw = size_apply_aspect_ratio_opt(
+    flex_resolve_dim_opt(child_style.max_width, content_w_opt).add(adj_w),
+    flex_resolve_dim_opt(child_style.max_height, content_h_opt).add(adj_h),
     child_style.aspect_ratio,
   )
-  let min_w = match min_w_raw {
-    Some(v) => Some(if v > pb_w { v } else { pb_w })
-    None => Some(pb_w)
-  }
-  let max_w = max_w_raw
-  let min_h = match min_h_raw {
-    Some(v) => Some(if v > pb_h { v } else { pb_h })
-    None => Some(pb_h)
-  }
-  let max_h = max_h_raw
-  let w2 = flex_clamp_size(w0, min_w, max_w)
-  let h2 = flex_clamp_size(h0, min_h, max_h)
-  (w2, h2, width_from_style)
+  let min_w = min_raw.a.max_floor(pb_w)
+  let min_w = if min_w.is_some() { min_w } else { OptF64::some(pb_w) }
+  let max_w = max_raw.a
+  let min_h = min_raw.b.max_floor(pb_h)
+  let min_h = if min_h.is_some() { min_h } else { OptF64::some(pb_h) }
+  let max_h = max_raw.b
+  let w2 = flex_clamp_opt(w0, min_w, max_w)
+  let h2 = flex_clamp_opt(h0, min_h, max_h)
+  (w2.to_opt(), h2.to_opt(), width_from_style)
 }
 
 ///|
@@ -799,50 +771,44 @@ fn block_content_based_width(
     let (adj_w, _) = style_box_sizing_adjustment(cs)
     let mx = (if cs.margin_auto.left { 0.0 } else { cs.margin.left }) +
       (if cs.margin_auto.right { 0.0 } else { cs.margin.right })
-    let w_child = match flex_resolve_dimension(cs.width, None) {
-      Some(v) => v + adj_w
-      None => {
-        let child_aw = match resolve_sizing_keyword(cs.width, None, None) {
-          Some(Measure(sp)) => sp
-          Some(Exact(v)) => Definite(v)
-          None =>
-            match available_width {
-              Definite(av) =>
-                Definite(if av - mx > 0.0 { av - mx } else { 0.0 })
-              other => other
-            }
-        }
-        let same_bfc = !block_establishes_new_bfc(cs)
-        let out = tree.compute_child_layout(
-          child,
-          {
-            ..LayoutInput::compute_size_axis(
-              { width: child_aw, height: MaxContent, },
-              Horizontal,
-            ),
-            collapsible_top: same_bfc,
-            collapsible_bottom: same_bfc,
-          },
-          measure,
-        )
-        out.width
+    let w_child_opt = flex_resolve_dim_opt(cs.width, OptF64::none())
+    let w_child = if w_child_opt.is_some() {
+      w_child_opt.0 + adj_w
+    } else {
+      let child_aw = match
+        resolve_sizing_keyword_opt(cs.width, OptF64::none(), OptF64::none()) {
+        Some(Measure(sp)) => sp
+        Some(Exact(v)) => Definite(v)
+        None =>
+          match available_width {
+            Definite(av) => Definite(if av - mx > 0.0 { av - mx } else { 0.0 })
+            other => other
+          }
       }
-    }
-    let clamped = match
-      flex_clamp_size(
-        Some(if w_child > pb_w { w_child } else { pb_w }),
-        match flex_resolve_dimension(cs.min_width, None) {
-          Some(v) => Some(v + adj_w)
-          None => None
+      let same_bfc = !block_establishes_new_bfc(cs)
+      let out = tree.compute_child_layout(
+        child,
+        {
+          ..LayoutInput::compute_size_axis(
+            { width: child_aw, height: MaxContent, },
+            Horizontal,
+          ),
+          collapsible_top: same_bfc,
+          collapsible_bottom: same_bfc,
         },
-        match flex_resolve_dimension(cs.max_width, None) {
-          Some(v) => Some(v + adj_w)
-          None => None
-        },
-      ) {
-      Some(v) => v
-      None => w_child
+        measure,
+      )
+      out.width
     }
+    let clamped = flex_clamp_f64_opt(
+      if w_child > pb_w {
+        w_child
+      } else {
+        pb_w
+      },
+      flex_resolve_dim_opt(cs.min_width, OptF64::none()).add(adj_w),
+      flex_resolve_dim_opt(cs.max_width, OptF64::none()).add(adj_w),
+    )
     // Padding+border floor overrides max-width (upstream `.maybe_max(pb)`).
     let clamped = if clamped < pb_w { pb_w } else { clamped }
     let total = clamped + mx

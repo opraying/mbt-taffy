@@ -181,28 +181,32 @@ fn block_compute_inner(
     inputs.collapsible_bottom &&
     style.padding.bottom == 0.0 &&
     style.border.bottom == 0.0
-  let parent_w = match inputs.parent_width {
-    Some(_) => inputs.parent_width
-    None => flex_available_definite(inputs.available.width)
+  let parent_w_opt = match inputs.parent_width {
+    Some(w) => OptF64::some(w)
+    None => avail_definite_opt(inputs.available.width)
   }
-  let (cbi_l, cbi_r, cbi_t, cbi_b) = resolve_content_box_inset(
+  let cbi = resolve_content_box_inset_opt(
     style,
-    parent_w,
+    parent_w_opt,
     tree.calc_resolver,
   )
+  let cbi_l = cbi.l
+  let cbi_r = cbi.r
+  let cbi_t = cbi.t
+  let cbi_b = cbi.b
   let cbi_w = cbi_l + cbi_r
   let cbi_h = cbi_t + cbi_b
-  let (adj_w, adj_h) = resolve_box_sizing_adjustment(
+  let adj = resolve_box_sizing_adjustment_opt(
     style,
-    parent_w,
+    parent_w_opt,
     tree.calc_resolver,
   )
+  let adj_w = adj.a
+  let adj_h = adj.b
   let outer_w0 = match known_w {
     Some(v) => v
     None =>
       match inputs.available.width {
-        // A floated or out-of-flow block container with auto width is
-        // shrink-to-fit: content-based width clamped by available width.
         Definite(av) =>
           if style.css_float != FloatNone || style.position.is_out_of_flow() {
             let cw_in = block_content_based_width(
@@ -238,21 +242,18 @@ fn block_compute_inner(
         }
       }
   }
-  let outer_w = match
-    flex_clamp_size(
-      Some(outer_w0),
-      match flex_resolve_dimension(style.min_width, parent_w) {
-        Some(v) => Some(if v + adj_w > pb_w { v + adj_w } else { pb_w })
-        None => Some(pb_w)
-      },
-      match flex_resolve_dimension(style.max_width, parent_w) {
-        Some(v) => Some(v + adj_w)
-        None => None
-      },
-    ) {
-    Some(v) => v
-    None => outer_w0
-  }
+  let min_w_cl_raw = flex_resolve_dim_opt(style.min_width, parent_w_opt).add(
+    adj_w,
+  )
+  let min_w_cl = OptF64::some(
+    if min_w_cl_raw.is_some() && min_w_cl_raw.0 > pb_w {
+      min_w_cl_raw.0
+    } else {
+      pb_w
+    },
+  )
+  let max_w_cl = flex_resolve_dim_opt(style.max_width, parent_w_opt).add(adj_w)
+  let outer_w = flex_clamp_f64_opt(outer_w0, min_w_cl, max_w_cl)
   let content_w = if outer_w - cbi_w > 0.0 { outer_w - cbi_w } else { 0.0 }
   let is_rtl = style.writing_direction.is_rtl()
   let is_sc = style.overflow_x.is_scroll_container() ||
@@ -626,15 +627,20 @@ fn block_compute_inner(
         Some(content_w),
         tree.calc_resolver,
       )
-      let (adj_w_c, _) = resolve_box_sizing_adjustment(
+      let adj_c = resolve_box_sizing_adjustment_opt(
         child_style,
-        Some(content_w),
+        OptF64::some(content_w),
         tree.calc_resolver,
       )
-      let min_w_c = match
-        flex_resolve_dimension(child_style.min_width, Some(content_w)) {
-        Some(v) => if v + adj_w_c > pb_w_c { v + adj_w_c } else { pb_w_c }
-        None => pb_w_c
+      let adj_w_c = adj_c.a
+      let min_w_c_opt = flex_resolve_dim_opt(
+        child_style.min_width,
+        OptF64::some(content_w),
+      )
+      let min_w_c = if min_w_c_opt.is_some() && min_w_c_opt.0 + adj_w_c > pb_w_c {
+        min_w_c_opt.0 + adj_w_c
+      } else {
+        pb_w_c
       }
       let slot_min_y = child_y0
       let mut slot_x = cbi_l + ml_for_stretch
@@ -987,13 +993,18 @@ fn block_compute_inner(
   // here would inflate the measured content height (and with it any
   // automatic minimum size derived from that measure). Upstream derives the
   // outer height from `known_dimensions` or the intrinsic content height.
+  let parent_h_opt = OptF64::from_opt(parent_h)
   let outer_h0 = match known_h {
     Some(v) => v
     None =>
       if inputs.sizing_mode == InherentSize {
-        match flex_resolve_dimension(style.height, parent_h) {
-          Some(v) => v + adj_h
-          None => if intrinsic_h > pb_h { intrinsic_h } else { pb_h }
+        let hh_opt = flex_resolve_dim_opt(style.height, parent_h_opt)
+        if hh_opt.is_some() {
+          hh_opt.0 + adj_h
+        } else if intrinsic_h > pb_h {
+          intrinsic_h
+        } else {
+          pb_h
         }
       } else if intrinsic_h > pb_h {
         intrinsic_h
@@ -1001,28 +1012,22 @@ fn block_compute_inner(
         pb_h
       }
   }
-  let outer_h = match
-    flex_clamp_size(
-      Some(outer_h0),
-      match flex_resolve_dimension(style.min_height, parent_h) {
-        Some(v) => Some(if v + adj_h > pb_h { v + adj_h } else { pb_h })
-        None => Some(pb_h)
-      },
-      match flex_resolve_dimension(style.max_height, parent_h) {
-        Some(v) => Some(v + adj_h)
-        None => None
-      },
-    ) {
-    Some(v) => v
-    None => outer_h0
-  }
+  let min_h_dim = flex_resolve_dim_opt(style.min_height, parent_h_opt)
+  let min_h_cl_raw = min_h_dim.add(adj_h)
+  let min_h_cl = OptF64::some(
+    if min_h_cl_raw.is_some() && min_h_cl_raw.0 > pb_h {
+      min_h_cl_raw.0
+    } else {
+      pb_h
+    },
+  )
+  let max_h_cl = flex_resolve_dim_opt(style.max_height, parent_h_opt).add(adj_h)
+  let outer_h = flex_clamp_f64_opt(outer_h0, min_h_cl, max_h_cl)
   let mut out_bot_m = out_bot_m0
-  // CSS2 §8.3.1: when min-height determines the used height, the last
-  // child's bottom margin no longer collapses with this box's bottom margin.
-  let min_h_resolved = match
-    flex_resolve_dimension(style.min_height, parent_h) {
-    Some(v) => v + adj_h
-    None => 0.0
+  let min_h_resolved = if min_h_dim.is_some() {
+    min_h_dim.0 + adj_h
+  } else {
+    0.0
   }
   if min_h_resolved > 0.0 && min_h_resolved >= outer_h {
     out_bot_m = CollapsibleMarginSet::zero()

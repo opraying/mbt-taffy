@@ -35,52 +35,6 @@ fn oof_alignment_physical_edge(
 }
 
 ///|
-/// Compute the inset-modified containing block `(start, end)` in one physical axis
-/// (CSS Position 3 §3.1 / Taffy `OofAxis::inset_modified_containing_block`).
-fn oof_axis_imcb(
-  cb_size : Double,
-  inset_start : Double?,
-  inset_end : Double?,
-  static_pos : AxisStaticPosition,
-  reversed : Bool,
-) -> (Double, Double) {
-  let end_edge : AxisStaticEdge = if reversed { Start } else { End }
-  let (s0, e0, weaker) : (Double, Double, AxisStaticEdge) = match
-    (inset_start, inset_end) {
-    (Some(s), Some(e)) => (s, cb_size - e, end_edge)
-    (Some(s), None) => (s, cb_size, End)
-    (None, Some(e)) => (0.0, cb_size - e, Start)
-    (None, None) => {
-      let (sp_s, sp_e) = match static_pos.edge {
-        Start => (static_pos.area_start, cb_size)
-        End => (0.0, static_pos.area_end)
-        Center => {
-          let center = (static_pos.area_start + static_pos.area_end) / 2.0
-          let d_start = center
-          let d_end = cb_size - center
-          let abs_s = if d_start < 0.0 { 0.0 - d_start } else { d_start }
-          let abs_e = if d_end < 0.0 { 0.0 - d_end } else { d_end }
-          if abs_s <= abs_e {
-            (0.0, 2.0 * d_start)
-          } else {
-            (cb_size - 2.0 * d_end, cb_size)
-          }
-        }
-      }
-      (sp_s, sp_e, end_edge)
-    }
-  }
-  if e0 < s0 {
-    match weaker {
-      Start => (e0, e0)
-      End | Center => (s0, s0)
-    }
-  } else {
-    (s0, e0)
-  }
-}
-
-///|
 /// Stretch-fit size in one axis: IMCB size minus non-auto margins, floored at 0.
 fn oof_axis_stretch_fit(
   imcb_s : Double,
@@ -97,35 +51,6 @@ fn oof_axis_stretch_fit(
     v
   } else {
     0.0
-  }
-}
-
-///|
-/// Whether an `Auto` size in this axis uses stretch-fit rather than fit-content
-/// (CSS Position 3 §5.1 / Taffy `OofAxis::is_stretch_sized`).
-fn oof_axis_is_stretch_sized(
-  inset_start : Double?,
-  inset_end : Double?,
-  align : AlignItems,
-  is_replaced : Bool,
-  is_table : Bool,
-) -> Bool {
-  match (inset_start, inset_end) {
-    (Some(_), Some(_)) =>
-      match align.keyword() {
-        Stretch => true
-        Normal => !is_replaced && !is_table
-        Start
-        | End
-        | FlexStart
-        | FlexEnd
-        | SelfStart
-        | SelfEnd
-        | Center
-        | Baseline => false
-        _ => false
-      }
-    _ => false
   }
 }
 
@@ -165,88 +90,6 @@ fn oof_axis_resolve_margins(
         (free / 2.0, free / 2.0)
       }
     (false, false) => (m_s, m_e)
-  }
-}
-
-///|
-/// Compute physical border-box start coordinate relative to the CB's inset-resolution area
-/// (CSS Position 3 §5.4 / Taffy `OofAxis::position`).
-fn oof_axis_position(
-  imcb_s : Double,
-  imcb_e : Double,
-  inset_start : Double?,
-  inset_end : Double?,
-  static_pos : AxisStaticPosition,
-  align : AlignItems,
-  reversed : Bool,
-  size : Double,
-  rm_s : Double,
-  rm_e : Double,
-  auto_s : Bool,
-  auto_e : Bool,
-  cb_size : Double,
-  is_scroll_axis : Bool,
-) -> Double {
-  let start_edge : AxisStaticEdge = if reversed { End } else { Start }
-  match (inset_start, inset_end) {
-    (None, None) => {
-      let mbox = size + rm_s + rm_e
-      // Taffy `OofAxis::position` both-auto branch: a `safe` alignment that
-      // overflows the IMCB falls back to start-edge alignment within the IMCB.
-      if (static_pos.safe || align.is_safe()) && mbox > imcb_e - imcb_s {
-        oof_align_in_line(imcb_s, imcb_e, mbox, start_edge) + rm_s
-      } else {
-        oof_align_in_line(
-          static_pos.area_start,
-          static_pos.area_end,
-          mbox,
-          static_pos.edge,
-        ) +
-        rm_s
-      }
-    }
-    (Some(_), None) => imcb_s + rm_s
-    (None, Some(_)) => imcb_e - size - rm_e
-    (Some(_), Some(_)) => {
-      if auto_s || auto_e {
-        return imcb_s + rm_s
-      }
-      let mbox = size + rm_s + rm_e
-      let imcb_size = imcb_e - imcb_s
-      if align.is_safe() && mbox > imcb_size {
-        return oof_align_in_line(imcb_s, imcb_e, mbox, start_edge) + rm_s
-      }
-      let edge = oof_alignment_physical_edge(align, reversed)
-      if align.is_safe() || align.keyword() == Normal || mbox <= imcb_size {
-        oof_align_in_line(imcb_s, imcb_e, mbox, edge) + rm_s
-      } else {
-        // Default overflow alignment (CSS Align §overflow-position for abspos):
-        // clamp within the overflow limit rect (IMCB ∪ CB, extended to infinity
-        // in the scroll direction of a scroll container).
-        let limit_s = if imcb_s < 0.0 { imcb_s } else { 0.0 }
-        let limit_e = if imcb_e > cb_size { imcb_e } else { cb_size }
-        if is_scroll_axis || mbox <= limit_e - limit_s {
-          let start = oof_align_in_line(imcb_s, imcb_e, mbox, edge)
-          let hi = if is_scroll_axis && !reversed {
-            start
-          } else if start > limit_e - mbox {
-            limit_e - mbox
-          } else {
-            start
-          }
-          let bounded = if is_scroll_axis && reversed {
-            hi
-          } else if hi < limit_s {
-            limit_s
-          } else {
-            hi
-          }
-          bounded + rm_s
-        } else {
-          oof_align_in_line(limit_s, limit_e, mbox, start_edge) + rm_s
-        }
-      }
-    }
   }
 }
 
@@ -471,22 +314,25 @@ fn compute_oof_layout_with_style(
           _ => ()
         }
       }
-      let margin = resolve_style_margin(cs, Some(cb_w), tree.calc_resolver)
+      let cb_w_opt = OptF64::some(cb_w)
+      let cb_h_opt = OptF64::some(cb_h)
+      let margin = resolve_style_margin_opt(cs, cb_w_opt, tree.calc_resolver)
       let ma = cs.margin_auto
-      let (pb_w, pb_h) = resolve_padding_border_axes(
+      let pb = resolve_padding_border_axes_opt(cs, cb_w_opt, tree.calc_resolver)
+      let pb_w = pb.a
+      let pb_h = pb.b
+      let adj = resolve_box_sizing_adjustment_opt(
         cs,
-        Some(cb_w),
+        cb_w_opt,
         tree.calc_resolver,
       )
-      let (adj_w, adj_h) = resolve_box_sizing_adjustment(
-        cs,
-        Some(cb_w),
-        tree.calc_resolver,
-      )
-      let left = inset_resolve(inset.left, Some(cb_w))
-      let right = inset_resolve(inset.right, Some(cb_w))
-      let top = inset_resolve(inset.top, Some(cb_h))
-      let bottom = inset_resolve(inset.bottom, Some(cb_h))
+      let adj_w = adj.a
+      let adj_h = adj.b
+      let calc_r = active_calc_resolver.val
+      let left = resolve_dim_opt_with_calc(inset.left, cb_w_opt, calc_r)
+      let right = resolve_dim_opt_with_calc(inset.right, cb_w_opt, calc_r)
+      let top = resolve_dim_opt_with_calc(inset.top, cb_h_opt, calc_r)
+      let bottom = resolve_dim_opt_with_calc(inset.bottom, cb_h_opt, calc_r)
       // Block emitters record only the static point at one content edge;
       // upstream `block.rs` instead spans the static parent's content box
       // and tags the segment with the physical self-alignment edge (and its
@@ -561,8 +407,12 @@ fn compute_oof_layout_with_style(
         area_start: cand.static_y_pos.area_start - cb_oy,
         area_end: cand.static_y_pos.area_end - cb_oy,
       }
-      let (imcb_xs, imcb_xe) = oof_axis_imcb(cb_w, left, right, sp_x, is_rtl)
-      let (imcb_ys, imcb_ye) = oof_axis_imcb(cb_h, top, bottom, sp_y, false)
+      let imcb_x = oof_axis_imcb_opt(cb_w, left, right, sp_x, is_rtl)
+      let imcb_xs = imcb_x.a
+      let imcb_xe = imcb_x.b
+      let imcb_y = oof_axis_imcb_opt(cb_h, top, bottom, sp_y, false)
+      let imcb_ys = imcb_y.a
+      let imcb_ye = imcb_y.b
       let sf_w = oof_axis_stretch_fit(
         imcb_xs,
         imcb_xe,
@@ -596,136 +446,102 @@ fn compute_oof_layout_with_style(
       let a_self = oof_resolve_self_relative(
         a_self_raw, item_rtl, is_rtl, false,
       )
-      // Style size + intrinsic + aspect_ratio + ContentBox adjustment + min/max clamp.
-      let sw0 = match inset_resolve(cs.width, Some(cb_w)) {
-        Some(v) => Some(v)
-        None => cs.intrinsic_width
-      }
-      let sh0 = match inset_resolve(cs.height, Some(cb_h)) {
-        Some(v) => Some(v)
-        None => cs.intrinsic_height
-      }
-      let (sw1, sh1) = size_apply_aspect_ratio(sw0, sh0, cs.aspect_ratio)
-      let sw2 = match sw1 {
-        Some(v) => Some(v + adj_w)
-        None => None
-      }
-      let sh2 = match sh1 {
-        Some(v) => Some(v + adj_h)
-        None => None
-      }
-      let (min_w0, min_h0) = size_apply_aspect_ratio(
-        inset_resolve(cs.min_width, Some(cb_w)),
-        inset_resolve(cs.min_height, Some(cb_h)),
+      let sw0 = resolve_dim_opt_with_calc(cs.width, cb_w_opt, calc_r).or_else(
+        OptF64::from_opt(cs.intrinsic_width),
+      )
+      let sh0 = resolve_dim_opt_with_calc(cs.height, cb_h_opt, calc_r).or_else(
+        OptF64::from_opt(cs.intrinsic_height),
+      )
+      let s1 = size_apply_aspect_ratio_opt(sw0, sh0, cs.aspect_ratio)
+      let sw2 = s1.a.add(adj_w)
+      let sh2 = s1.b.add(adj_h)
+      let min_p = size_apply_aspect_ratio_opt(
+        resolve_dim_opt_with_calc(cs.min_width, cb_w_opt, calc_r),
+        resolve_dim_opt_with_calc(cs.min_height, cb_h_opt, calc_r),
         cs.aspect_ratio,
       )
-      let mut min_w = Some(
-        match min_w0 {
-          Some(v) => {
-            let v2 = v + adj_w
-            if v2 > pb_w {
-              v2
-            } else {
-              pb_w
-            }
-          }
-          None => pb_w
+      let mut min_w = OptF64::some(
+        if min_p.a.is_some() && min_p.a.0 + adj_w > pb_w {
+          min_p.a.0 + adj_w
+        } else {
+          pb_w
         },
       )
-      let mut min_h = Some(
-        match min_h0 {
-          Some(v) => {
-            let v2 = v + adj_h
-            if v2 > pb_h {
-              v2
-            } else {
-              pb_h
-            }
-          }
-          None => pb_h
+      let mut min_h = OptF64::some(
+        if min_p.b.is_some() && min_p.b.0 + adj_h > pb_h {
+          min_p.b.0 + adj_h
+        } else {
+          pb_h
         },
       )
-      let (max_w0, max_h0) = size_apply_aspect_ratio(
-        inset_resolve(cs.max_width, Some(cb_w)),
-        inset_resolve(cs.max_height, Some(cb_h)),
+      let max_p = size_apply_aspect_ratio_opt(
+        resolve_dim_opt_with_calc(cs.max_width, cb_w_opt, calc_r),
+        resolve_dim_opt_with_calc(cs.max_height, cb_h_opt, calc_r),
         cs.aspect_ratio,
       )
-      let max_w = match max_w0 {
-        Some(v) => Some(v + adj_w)
-        None => None
-      }
-      let max_h = match max_h0 {
-        Some(v) => Some(v + adj_h)
-        None => None
-      }
-      let mut known_w = flex_clamp_size(sw2, min_w, max_w)
-      let mut known_h = flex_clamp_size(sh2, min_h, max_h)
-      // Taffy `height_is_definite`: a height from style/intrinsic/stretch is
-      // definite; a height measured from content (fit-content measure or a
-      // sizing keyword measured in the block axis) is not.
-      let mut height_is_definite = known_h is Some(_)
+      let max_w = max_p.a.add(adj_w)
+      let max_h = max_p.b.add(adj_h)
+      let mut known_w = flex_clamp_opt(sw2, min_w, max_w)
+      let mut known_h = flex_clamp_opt(sh2, min_h, max_h)
+      let mut height_is_definite = known_h.is_some()
       let mut keyword_h_measured = false
-      let avail_w = match flex_clamp_size(Some(sf_w), min_w, max_w) {
-        Some(v) => v
-        None => sf_w
-      }
-      let avail_h = match flex_clamp_size(Some(sf_h), min_h, max_h) {
-        Some(v) => v
-        None => sf_h
-      }
-      // Sizing keywords on width / height.
+      let avail_w = flex_clamp_f64_opt(sf_w, min_w, max_w)
+      let avail_h = flex_clamp_f64_opt(sf_h, min_h, max_h)
       if cs.width.is_sizing_keyword() || cs.height.is_sizing_keyword() {
-        if known_w is None && cs.width.is_sizing_keyword() {
-          known_w = oof_resolve_keyword_axis(
-            tree,
-            cand.node,
-            cs.width,
-            sf_w,
-            area_w,
-            known_w,
-            known_h,
-            area_w,
-            area_h,
-            avail_w,
-            avail_h,
-            true,
-            measure,
+        if known_w.is_none() && cs.width.is_sizing_keyword() {
+          known_w = OptF64::from_opt(
+            oof_resolve_keyword_axis(
+              tree,
+              cand.node,
+              cs.width,
+              sf_w,
+              area_w,
+              known_w.to_opt(),
+              known_h.to_opt(),
+              area_w,
+              area_h,
+              avail_w,
+              avail_h,
+              true,
+              measure,
+            ),
           )
         }
-        if known_h is None && cs.height.is_sizing_keyword() {
-          known_h = oof_resolve_keyword_axis(
-            tree,
-            cand.node,
-            cs.height,
-            sf_h,
-            area_h,
-            known_w,
-            known_h,
-            area_w,
-            area_h,
-            avail_w,
-            avail_h,
-            false,
-            measure,
+        if known_h.is_none() && cs.height.is_sizing_keyword() {
+          known_h = OptF64::from_opt(
+            oof_resolve_keyword_axis(
+              tree,
+              cand.node,
+              cs.height,
+              sf_h,
+              area_h,
+              known_w.to_opt(),
+              known_h.to_opt(),
+              area_w,
+              area_h,
+              avail_w,
+              avail_h,
+              false,
+              measure,
+            ),
           )
-          if known_h is Some(_) && cs.height != Stretch {
+          if known_h.is_some() && cs.height != Stretch {
             keyword_h_measured = true
             height_is_definite = false
           }
         }
-        let (kw_ar, kh_ar) = size_apply_aspect_ratio(
-          known_w,
-          known_h,
-          cs.aspect_ratio,
-        )
-        known_w = flex_clamp_size(kw_ar, min_w, max_w)
-        known_h = flex_clamp_size(kh_ar, min_h, max_h)
+        let kp = size_apply_aspect_ratio_opt(known_w, known_h, cs.aspect_ratio)
+        known_w = flex_clamp_opt(kp.a, min_w, max_w)
+        known_h = flex_clamp_opt(kp.b, min_h, max_h)
       }
-      // Stretch-fit sizing (CSS Position 3 §5.1), preserving aspect_ratio transfer.
-      let stretch_w = known_w is None &&
-        oof_axis_is_stretch_sized(left, right, j_self, is_replaced, is_table)
-      let stretch_h = known_h is None &&
-        oof_axis_is_stretch_sized(top, bottom, a_self, is_replaced, is_table)
+      let stretch_w = known_w.is_none() &&
+        oof_axis_is_stretch_sized_opt(
+          left, right, j_self, is_replaced, is_table,
+        )
+      let stretch_h = known_h.is_none() &&
+        oof_axis_is_stretch_sized_opt(
+          top, bottom, a_self, is_replaced, is_table,
+        )
       let both_explicit_stretch = j_self == Stretch && a_self == Stretch
       let stretch_ar = if stretch_w && stretch_h && both_explicit_stretch {
         None
@@ -734,92 +550,72 @@ fn compute_oof_layout_with_style(
       }
       if stretch_w {
         if is_table {
-          let cur = match min_w {
-            Some(v) => v
-            None => 0.0
-          }
-          min_w = Some(if sf_w > cur { sf_w } else { cur })
+          let cur = min_w.unwrap_or(0.0)
+          min_w = OptF64::some(if sf_w > cur { sf_w } else { cur })
         } else {
-          let (kw_ar, kh_ar) = size_apply_aspect_ratio(
-            Some(sf_w),
+          let kp = size_apply_aspect_ratio_opt(
+            OptF64::some(sf_w),
             known_h,
             stretch_ar,
           )
-          known_w = flex_clamp_size(kw_ar, min_w, max_w)
-          known_h = flex_clamp_size(kh_ar, min_h, max_h)
+          known_w = flex_clamp_opt(kp.a, min_w, max_w)
+          known_h = flex_clamp_opt(kp.b, min_h, max_h)
         }
       }
-      if known_h is None && stretch_h {
+      if known_h.is_none() && stretch_h {
         if is_table {
-          let cur = match min_h {
-            Some(v) => v
-            None => 0.0
-          }
-          min_h = Some(if sf_h > cur { sf_h } else { cur })
+          let cur = min_h.unwrap_or(0.0)
+          min_h = OptF64::some(if sf_h > cur { sf_h } else { cur })
         } else {
-          let (kw_ar, kh_ar) = size_apply_aspect_ratio(
+          let kp = size_apply_aspect_ratio_opt(
             known_w,
-            Some(sf_h),
+            OptF64::some(sf_h),
             stretch_ar,
           )
-          known_w = flex_clamp_size(kw_ar, min_w, max_w)
-          known_h = flex_clamp_size(kh_ar, min_h, max_h)
+          known_w = flex_clamp_opt(kp.a, min_w, max_w)
+          known_h = flex_clamp_opt(kp.b, min_h, max_h)
         }
       }
-      if known_h is Some(_) && !keyword_h_measured {
+      if known_h.is_some() && !keyword_h_measured {
         height_is_definite = true
       }
-      // Measure fit-content for any remaining Auto axis.
-      let (w0, h0) = match (known_w, known_h) {
-        (Some(ww), Some(hh)) => (ww, hh)
-        _ => {
-          let measured = tree.compute_child_layout(
-            cand.node,
-            LayoutInput::compute_size_axis(
-              SizeSpace::definite(width=avail_w, height=avail_h),
-              Both,
-              known_width=known_w,
-              known_height=known_h,
-              parent_width=Some(cb_w),
-              parent_height=Some(cb_h),
-              sizing_mode=ContentSize,
-            ),
-            measure,
-          )
-          let mw = match known_w {
-            Some(_) => known_w
-            None => Some(measured.width)
-          }
-          let mh = match known_h {
-            Some(_) => known_h
-            None => Some(measured.height)
-          }
-          let (aw, ah) = size_apply_aspect_ratio(mw, mh, cs.aspect_ratio)
-          (
-            match aw {
-              Some(v) => v
-              None => measured.width
-            },
-            match ah {
-              Some(v) => v
-              None => measured.height
-            },
-          )
+      let cb_w_box : Double? = Some(cb_w)
+      let cb_h_box : Double? = Some(cb_h)
+      let (w0, h0) = if known_w.is_some() && known_h.is_some() {
+        (known_w.0, known_h.0)
+      } else {
+        let measured = tree.compute_child_layout(
+          cand.node,
+          LayoutInput::compute_size_axis(
+            SizeSpace::definite(width=avail_w, height=avail_h),
+            Both,
+            known_width=known_w.to_opt(),
+            known_height=known_h.to_opt(),
+            parent_width=cb_w_box,
+            parent_height=cb_h_box,
+            sizing_mode=ContentSize,
+          ),
+          measure,
+        )
+        let mw = if known_w.is_some() {
+          known_w
+        } else {
+          OptF64::some(measured.width)
         }
+        let mh = if known_h.is_some() {
+          known_h
+        } else {
+          OptF64::some(measured.height)
+        }
+        let ap = size_apply_aspect_ratio_opt(mw, mh, cs.aspect_ratio)
+        (ap.a.unwrap_or(measured.width), ap.b.unwrap_or(measured.height))
       }
-      let w = match flex_clamp_size(Some(w0), min_w, max_w) {
-        Some(v) => v
-        None => w0
-      }
-      let h = match flex_clamp_size(Some(h0), min_h, max_h) {
-        Some(v) => v
-        None => h0
-      }
-      // Resolve auto margins & position.
+      let w = flex_clamp_f64_opt(w0, min_w, max_w)
+      let h = flex_clamp_f64_opt(h0, min_h, max_h)
       let (rm_l, rm_r) = oof_axis_resolve_margins(
         imcb_xs,
         imcb_xe,
-        left is Some(_) && right is Some(_),
+        left.is_some() && right.is_some(),
         w,
         margin.left,
         margin.right,
@@ -831,7 +627,7 @@ fn compute_oof_layout_with_style(
       let (rm_t, rm_b) = oof_axis_resolve_margins(
         imcb_ys,
         imcb_ye,
-        top is Some(_) && bottom is Some(_),
+        top.is_some() && bottom.is_some(),
         h,
         margin.top,
         margin.bottom,
@@ -840,7 +636,7 @@ fn compute_oof_layout_with_style(
         false,
         false,
       )
-      let x0 = oof_axis_position(
+      let x0 = oof_axis_position_opt(
           imcb_xs,
           imcb_xe,
           left,
@@ -857,7 +653,7 @@ fn compute_oof_layout_with_style(
           style.overflow_x.is_scroll_container(),
         ) +
         cb_ox
-      let y = oof_axis_position(
+      let y = oof_axis_position_opt(
           imcb_ys,
           imcb_ye,
           top,
@@ -875,9 +671,6 @@ fn compute_oof_layout_with_style(
         ) +
         cb_oy
       let x = oof_float_avoid_x(x0, w, cand.avoid_left, cand.avoid_right)
-      // Final PerformLayout pass on the OOF subtree. An indefinite (measured)
-      // height is passed without a known height so percentage heights of
-      // children resolve as `auto` (taffy `known_dimensions_are_definite`).
       let child_out = tree.compute_child_layout(
         cand.node,
         {
@@ -890,8 +683,8 @@ fn compute_oof_layout_with_style(
               None
             },
           ),
-          parent_width: Some(cb_w),
-          parent_height: Some(cb_h),
+          parent_width: cb_w_box,
+          parent_height: cb_h_box,
           sizing_mode: ContentSize,
         },
         measure,

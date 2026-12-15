@@ -291,112 +291,104 @@ pub fn compute_flexbox_layout(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> LayoutOutput {
   let style = tree.style(node)
-  let parent_w = match inputs.parent_width {
-    Some(_) => inputs.parent_width
-    None => flex_available_definite(inputs.available.width)
-  }
-  let parent_h = match inputs.parent_height {
-    Some(_) => inputs.parent_height
-    None => flex_available_definite(inputs.available.height)
-  }
-  let (styled_w, styled_h) = if inputs.sizing_mode == InherentSize {
-    flex_styled_known_size(style, parent_w, parent_h)
+  let parent_w_opt = if inputs.parent_width is Some(w) {
+    OptF64::some(w)
   } else {
-    (None, None)
+    avail_definite_opt(inputs.available.width)
   }
-  let (pb_w, pb_h) = resolve_padding_border_axes(
+  let parent_h_opt = if inputs.parent_height is Some(h) {
+    OptF64::some(h)
+  } else {
+    avail_definite_opt(inputs.available.height)
+  }
+  let sized = if inputs.sizing_mode == InherentSize {
+    style_sized_axes_opt(style, parent_w_opt, parent_h_opt)
+  } else {
+    { a: OptF64::none(), b: OptF64::none(), }
+  }
+  let pb = resolve_padding_border_axes_opt(
     style,
-    parent_w,
+    parent_w_opt,
     tree.calc_resolver,
   )
-  let (cbi_l, cbi_r, cbi_t, cbi_b) = resolve_content_box_inset(
+  let pb_w = pb.a
+  let pb_h = pb.b
+  let cbi = resolve_content_box_inset_opt(
     style,
-    parent_w,
+    parent_w_opt,
     tree.calc_resolver,
   )
+  let cbi_l = cbi.l
+  let cbi_r = cbi.r
+  let cbi_t = cbi.t
+  let cbi_b = cbi.b
   let cbi_w = cbi_l + cbi_r
   let cbi_h = cbi_t + cbi_b
-  let (adj_w, adj_h) = resolve_box_sizing_adjustment(
+  let adj = resolve_box_sizing_adjustment_opt(
     style,
-    parent_w,
+    parent_w_opt,
     tree.calc_resolver,
   )
-  let known_w = match inputs.known_width {
-    Some(v) => Some(if v < pb_w { pb_w } else { v })
-    None =>
-      match styled_w {
-        Some(v) => Some(if v < pb_w { pb_w } else { v })
-        None => None
-      }
+  let adj_w = adj.a
+  let adj_h = adj.b
+  let known_w_opt = match inputs.known_width {
+    Some(v) => OptF64::some(if v < pb_w { pb_w } else { v })
+    None => sized.a.max_floor(pb_w)
   }
-  let known_h = match inputs.known_height {
-    Some(v) => Some(if v < pb_h { pb_h } else { v })
-    None =>
-      match styled_h {
-        Some(v) => Some(if v < pb_h { pb_h } else { v })
-        None => None
-      }
+  let known_h_opt = match inputs.known_height {
+    Some(v) => OptF64::some(if v < pb_h { pb_h } else { v })
+    None => sized.b.max_floor(pb_h)
   }
-  if known_w is None {
-    match flex_resolve_dimension(style.max_width, parent_w) {
-      Some(cap0) => {
-        let cap = cap0 + adj_w
-        if cap > 0.0 &&
-          style.flex_direction.is_row() &&
-          style.flex_wrap.is_wrap() {
+  if known_w_opt.is_none() {
+    let cap0 = flex_resolve_dim_opt(style.max_width, parent_w_opt)
+    if cap0.is_some() {
+      let cap = cap0.0 + adj_w
+      if cap > 0.0 && style.flex_direction.is_row() && style.flex_wrap.is_wrap() {
+        let capped = {
+          ..inputs,
+          known_width: Some(cap),
+          available: { ..inputs.available, width: Definite(cap), },
+        }
+        return compute_flexbox_layout(tree, node, capped, measure)
+      }
+      if cap > 0.0 {
+        let over = match inputs.available.width {
+          Definite(a) => a > cap
+          MaxContent => true
+          MinContent => false
+        }
+        if over {
           let capped = {
             ..inputs,
-            known_width: Some(cap),
+            parent_width: parent_w_opt.to_opt(),
+            parent_height: parent_h_opt.to_opt(),
             available: { ..inputs.available, width: Definite(cap), },
           }
           return compute_flexbox_layout(tree, node, capped, measure)
         }
-        // Any other auto-width container is shrink-to-fit under its max-width:
-        // content must wrap at the cap (CSS `min(max-content, max-width)`), so
-        // the offered width never exceeds it.
-        if cap > 0.0 {
-          let over = match inputs.available.width {
-            Definite(a) => a > cap
-            MaxContent => true
-            MinContent => false
-          }
-          if over {
-            let capped = {
-              ..inputs,
-              parent_width: parent_w,
-              parent_height: parent_h,
-              available: { ..inputs.available, width: Definite(cap), },
-            }
-            return compute_flexbox_layout(tree, node, capped, measure)
-          }
-        }
       }
-      None => ()
     }
   }
-  if inputs.run_mode == ComputeSize {
-    match (known_w, known_h) {
-      (Some(width), Some(height)) => return LayoutOutput::new(width~, height~)
-      _ => ()
-    }
+  if inputs.run_mode == ComputeSize &&
+    known_w_opt.is_some() &&
+    known_h_opt.is_some() {
+    return LayoutOutput::new(width=known_w_opt.0, height=known_h_opt.0)
   }
   let child_count = tree.child_count(node)
   if child_count == 0 {
-    let width = match known_w {
-      Some(v) => v
-      None =>
-        match parent_w {
-          Some(v) => v
-          None => pb_w
-        }
+    let width = if known_w_opt.is_some() {
+      known_w_opt.0
+    } else if parent_w_opt.is_some() {
+      parent_w_opt.0
+    } else {
+      pb_w
     }
-    let height = match known_h {
-      Some(v) => v
-      None =>
-        match parent_h {
-          Some(v) => v
-          None => pb_h
-        }
+    let height = if known_h_opt.is_some() {
+      known_h_opt.0
+    } else if parent_h_opt.is_some() {
+      parent_h_opt.0
+    } else {
+      pb_h
     }
     let (gx, gy) = style_scrollbar_gutter(style)
     let cw = if width - style.border.horizontal() - gx > 0.0 {
@@ -441,6 +433,8 @@ pub fn compute_flexbox_layout(
     }
     return out
   }
+  let known_w = known_w_opt.to_opt()
+  let known_h = known_h_opt.to_opt()
   let base_c = flex_algo_constants(style, known_w, known_h)
   let (cb_main, cb_cross) = if base_c.is_row {
     (cbi_w, cbi_h)
@@ -449,16 +443,10 @@ pub fn compute_flexbox_layout(
   }
   let mut constants = if cb_main != base_c.content_box_main ||
     cb_cross != base_c.content_box_cross {
-    let eff_iw = match known_w {
-      Some(w) => Some(if w > cbi_w { w - cbi_w } else { 0.0 })
-      None => None
-    }
-    let eff_ih = match known_h {
-      Some(h) => Some(if h > cbi_h { h - cbi_h } else { 0.0 })
-      None => None
-    }
-    let gc = resolve_style_column_gap(style, eff_iw, tree.calc_resolver)
-    let gr = resolve_style_row_gap(style, eff_ih, tree.calc_resolver)
+    let eff_iw_opt = known_w_opt.sub_floor0(cbi_w)
+    let eff_ih_opt = known_h_opt.sub_floor0(cbi_h)
+    let gc = resolve_style_column_gap_opt(style, eff_iw_opt, tree.calc_resolver)
+    let gr = resolve_style_row_gap_opt(style, eff_ih_opt, tree.calc_resolver)
     {
       ..base_c,
       content_box_main: cb_main,
@@ -487,49 +475,30 @@ pub fn compute_flexbox_layout(
   } else {
     base_c
   }
-  if constants.is_row {
-    constants.min_main = match
-      flex_resolve_dimension(style.min_width, parent_w) {
-      Some(v) => Some(v + adj_w)
-      None => None
-    }
-    constants.max_main = match
-      flex_resolve_dimension(style.max_width, parent_w) {
-      Some(v) => Some(v + adj_w)
-      None => None
-    }
-    constants.min_cross = match
-      flex_resolve_dimension(style.min_height, parent_h) {
-      Some(v) => Some(v + adj_h)
-      None => None
-    }
-    constants.max_cross = match
-      flex_resolve_dimension(style.max_height, parent_h) {
-      Some(v) => Some(v + adj_h)
-      None => None
-    }
+  let min_main_opt : OptF64 = if constants.is_row {
+    flex_resolve_dim_opt(style.min_width, parent_w_opt).add(adj_w)
   } else {
-    constants.min_main = match
-      flex_resolve_dimension(style.min_height, parent_h) {
-      Some(v) => Some(v + adj_h)
-      None => None
-    }
-    constants.max_main = match
-      flex_resolve_dimension(style.max_height, parent_h) {
-      Some(v) => Some(v + adj_h)
-      None => None
-    }
-    constants.min_cross = match
-      flex_resolve_dimension(style.min_width, parent_w) {
-      Some(v) => Some(v + adj_w)
-      None => None
-    }
-    constants.max_cross = match
-      flex_resolve_dimension(style.max_width, parent_w) {
-      Some(v) => Some(v + adj_w)
-      None => None
-    }
+    flex_resolve_dim_opt(style.min_height, parent_h_opt).add(adj_h)
   }
+  let max_main_opt : OptF64 = if constants.is_row {
+    flex_resolve_dim_opt(style.max_width, parent_w_opt).add(adj_w)
+  } else {
+    flex_resolve_dim_opt(style.max_height, parent_h_opt).add(adj_h)
+  }
+  let min_cross_opt : OptF64 = if constants.is_row {
+    flex_resolve_dim_opt(style.min_height, parent_h_opt).add(adj_h)
+  } else {
+    flex_resolve_dim_opt(style.min_width, parent_w_opt).add(adj_w)
+  }
+  let max_cross_opt : OptF64 = if constants.is_row {
+    flex_resolve_dim_opt(style.max_height, parent_h_opt).add(adj_h)
+  } else {
+    flex_resolve_dim_opt(style.max_width, parent_w_opt).add(adj_w)
+  }
+  constants.min_main = min_main_opt.to_opt()
+  constants.max_main = max_main_opt.to_opt()
+  constants.min_cross = min_cross_opt.to_opt()
+  constants.max_cross = max_cross_opt.to_opt()
   let mut items = flex_generate_anonymous_items(tree, node, constants)
   flex_apply_base_sizes(tree, items, constants, inputs.available, measure)
   let main_avail = if constants.is_row {
@@ -537,49 +506,45 @@ pub fn compute_flexbox_layout(
   } else {
     inputs.available.height
   }
-  let wrap_limit : AvailableSpace = match constants.max_main {
-    Some(max_size) => {
-      let available = match main_avail {
-        Definite(v) => v - constants.content_box_main
-        MinContent | MaxContent => max_size - constants.content_box_main
-      }
-      let available = if constants.has_definite_main {
-        constants.inner_main
-      } else if available < max_size - constants.content_box_main {
-        available
-      } else {
-        max_size - constants.content_box_main
-      }
-      let limited = match constants.min_main {
-        Some(mn) => {
-          let mn_in = mn - constants.content_box_main
-          if available < mn_in {
-            mn_in
-          } else {
-            available
-          }
-        }
-        None => available
-      }
-      Definite(if limited < 0.0 { 0.0 } else { limited })
+  let wrap_limit : AvailableSpace = if max_main_opt.is_some() {
+    let max_size = max_main_opt.0
+    let available = match main_avail {
+      Definite(v) => v - constants.content_box_main
+      MinContent | MaxContent => max_size - constants.content_box_main
     }
-    None =>
-      if !constants.is_row && !constants.known_main_size_is_definite {
-        match main_avail {
-          Definite(_) => MaxContent
-          other => other
-        }
-      } else if constants.known_main_size_is_definite {
-        Definite(constants.inner_main)
+    let available = if constants.has_definite_main {
+      constants.inner_main
+    } else if available < max_size - constants.content_box_main {
+      available
+    } else {
+      max_size - constants.content_box_main
+    }
+    let limited = if min_main_opt.is_some() {
+      let mn_in = min_main_opt.0 - constants.content_box_main
+      if available < mn_in {
+        mn_in
       } else {
-        match main_avail {
-          Definite(v) => {
-            let inner = v - constants.content_box_main
-            Definite(if inner > 0.0 { inner } else { 0.0 })
-          }
-          other => other
-        }
+        available
       }
+    } else {
+      available
+    }
+    Definite(if limited < 0.0 { 0.0 } else { limited })
+  } else if !constants.is_row && !constants.known_main_size_is_definite {
+    match main_avail {
+      Definite(_) => MaxContent
+      other => other
+    }
+  } else if constants.known_main_size_is_definite {
+    Definite(constants.inner_main)
+  } else {
+    match main_avail {
+      Definite(v) => {
+        let inner = v - constants.content_box_main
+        Definite(if inner > 0.0 { inner } else { 0.0 })
+      }
+      other => other
+    }
   }
   let mut lines = if style.flex_wrap.is_balanced() {
     flex_collect_balanced_lines(
@@ -848,36 +813,13 @@ pub fn compute_flexbox_layout(
       }
     }
   }
-  let (min_cross, max_cross) = if constants.is_row {
-    (
-      match flex_resolve_dimension(style.min_height, parent_h) {
-        Some(v) => Some(v + adj_h)
-        None => None
-      },
-      match flex_resolve_dimension(style.max_height, parent_h) {
-        Some(v) => Some(v + adj_h)
-        None => None
-      },
-    )
-  } else {
-    (
-      match flex_resolve_dimension(style.min_width, parent_w) {
-        Some(v) => Some(v + adj_w)
-        None => None
-      },
-      match flex_resolve_dimension(style.max_width, parent_w) {
-        Some(v) => Some(v + adj_w)
-        None => None
-      },
-    )
-  }
   let cross_outer = match known_cross {
     Some(v) => v
     None => {
-      let clamped = flex_clamp_f64(
+      let clamped = flex_clamp_f64_opt(
         total_line_cross + cbi_cross,
-        min_cross,
-        max_cross,
+        min_cross_opt,
+        max_cross_opt,
       )
       if clamped < pb_cross {
         pb_cross

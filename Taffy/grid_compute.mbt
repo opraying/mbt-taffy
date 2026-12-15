@@ -270,172 +270,141 @@ pub fn compute_grid_layout_with_measure(
   defer (if swap_calc { active_calc_resolver.val = prev_calc })
   let style = tree.style(node)
   let is_rtl = style.writing_direction.is_rtl()
-  let parent_w = match inputs.parent_width {
-    Some(_) => inputs.parent_width
-    None => grid_available_definite(inputs.available.width)
+  let parent_w_opt = match inputs.parent_width {
+    Some(w) => OptF64::some(w)
+    None => avail_definite_opt(inputs.available.width)
   }
-  let parent_h = match inputs.parent_height {
-    Some(_) => inputs.parent_height
-    None => grid_available_definite(inputs.available.height)
+  let parent_h_opt = match inputs.parent_height {
+    Some(h) => OptF64::some(h)
+    None => avail_definite_opt(inputs.available.height)
   }
-  let (pb_w, pb_h) = resolve_padding_border_axes(
+  let pb = resolve_padding_border_axes_opt(
     style,
-    parent_w,
+    parent_w_opt,
     tree.calc_resolver,
   )
-  let (cbi_l, cbi_r, cbi_t, cbi_b) = resolve_content_box_inset(
+  let pb_w = pb.a
+  let pb_h = pb.b
+  let cbi = resolve_content_box_inset_opt(
     style,
-    parent_w,
+    parent_w_opt,
     tree.calc_resolver,
   )
+  let cbi_l = cbi.l
+  let cbi_r = cbi.r
+  let cbi_t = cbi.t
+  let cbi_b = cbi.b
   let cbi_w = cbi_l + cbi_r
   let cbi_h = cbi_t + cbi_b
-  let (adj_w, adj_h) = resolve_box_sizing_adjustment(
+  let adj = resolve_box_sizing_adjustment_opt(
     style,
-    parent_w,
+    parent_w_opt,
     tree.calc_resolver,
   )
-  fn add_opt(v : Double?, d : Double) -> Double? {
-    match v {
-      // `x + 0.0` only differs from `x` for `-0.0`; reuse the box otherwise.
-      Some(x) => if d == 0.0 && x != 0.0 { v } else { Some(x + d) }
-      None => None
-    }
-  }
-  fn sub_opt(v : Double?, d : Double) -> Double? {
-    match v {
-      Some(x) => Some(if x > d { x - d } else { 0.0 })
-      None => None
-    }
-  }
-  fn max_opt(v : Double?, floor_v : Double) -> Double? {
-    match v {
-      Some(x) => Some(if x < floor_v { floor_v } else { x })
-      None => None
-    }
-  }
-  let (min_w_ar, min_h_ar) = size_apply_aspect_ratio(
-    flex_resolve_dimension(style.min_width, parent_w),
-    flex_resolve_dimension(style.min_height, parent_h),
+  let adj_w = adj.a
+  let adj_h = adj.b
+  let min_ar = size_apply_aspect_ratio_opt(
+    flex_resolve_dim_opt(style.min_width, parent_w_opt),
+    flex_resolve_dim_opt(style.min_height, parent_h_opt),
     style.aspect_ratio,
   )
-  let (max_w_ar, max_h_ar) = size_apply_aspect_ratio(
-    flex_resolve_dimension(style.max_width, parent_w),
-    flex_resolve_dimension(style.max_height, parent_h),
+  let max_ar = size_apply_aspect_ratio_opt(
+    flex_resolve_dim_opt(style.max_width, parent_w_opt),
+    flex_resolve_dim_opt(style.max_height, parent_h_opt),
     style.aspect_ratio,
   )
-  let min_w = add_opt(min_w_ar, adj_w)
-  let min_h = add_opt(min_h_ar, adj_h)
-  let max_w = add_opt(max_w_ar, adj_w)
-  let max_h = add_opt(max_h_ar, adj_h)
-  let (pref_w, pref_h) = if inputs.sizing_mode == InherentSize {
-    let (pw0, ph0) = size_apply_aspect_ratio(
-      flex_resolve_dimension(style.width, parent_w),
-      flex_resolve_dimension(style.height, parent_h),
+  let min_w = min_ar.a.add(adj_w)
+  let min_h = min_ar.b.add(adj_h)
+  let max_w = max_ar.a.add(adj_w)
+  let max_h = max_ar.b.add(adj_h)
+  let pref : OptF64Pair = if inputs.sizing_mode == InherentSize {
+    let p0 = size_apply_aspect_ratio_opt(
+      flex_resolve_dim_opt(style.width, parent_w_opt),
+      flex_resolve_dim_opt(style.height, parent_h_opt),
       style.aspect_ratio,
     )
-    (add_opt(pw0, adj_w), add_opt(ph0, adj_h))
+    { a: p0.a.add(adj_w), b: p0.b.add(adj_h), }
   } else {
-    (None, None)
+    { a: OptF64::none(), b: OptF64::none(), }
   }
-  let outer_w = max_opt(
-    flex_clamp_size(
-      match inputs.known_width {
-        Some(_) => inputs.known_width
-        None => pref_w
-      },
-      min_w,
-      max_w,
-    ),
+  let pref_w = pref.a
+  let pref_h = pref.b
+  let known_w_in = OptF64::from_opt(inputs.known_width)
+  let known_h_in = OptF64::from_opt(inputs.known_height)
+  let outer_w = flex_clamp_opt(known_w_in.or_else(pref_w), min_w, max_w).max_floor(
     pb_w,
   )
-  let outer_h = max_opt(
-    flex_clamp_size(
-      match inputs.known_height {
-        Some(_) => inputs.known_height
-        None => pref_h
-      },
-      min_h,
-      max_h,
-    ),
+  let outer_h = flex_clamp_opt(known_h_in.or_else(pref_h), min_h, max_h).max_floor(
     pb_h,
   )
   // Short-circuit ComputeSize when outer size is already fully known.
   if inputs.run_mode == ComputeSize {
-    match (outer_w, outer_h) {
-      (Some(width), Some(height)) => return LayoutOutput::new(width~, height~)
-      (Some(width), None) if inputs.axis == Horizontal =>
-        return LayoutOutput::new(width~, height=0.0)
-      _ => ()
+    if outer_w.is_some() && outer_h.is_some() {
+      return LayoutOutput::new(width=outer_w.0, height=outer_h.0)
+    }
+    if outer_w.is_some() && inputs.axis == Horizontal {
+      return LayoutOutput::new(width=outer_w.0, height=0.0)
     }
   }
-  let inner_min_w = sub_opt(min_w, cbi_w)
-  let inner_min_h = sub_opt(min_h, cbi_h)
-  let inner_max_w = sub_opt(max_w, cbi_w)
-  let inner_max_h = sub_opt(max_h, cbi_h)
-  let mut inner_w = sub_opt(outer_w, cbi_w)
-  let mut inner_h = sub_opt(outer_h, cbi_h)
-  let col_gap = resolve_style_column_gap(style, inner_w, tree.calc_resolver)
-  let row_gap = resolve_style_row_gap(style, inner_h, tree.calc_resolver)
-  let avail_grid_w : AvailableSpace = match outer_w {
-    Some(w) => Definite(if w > cbi_w { w - cbi_w } else { 0.0 })
-    None =>
-      match inputs.available.width {
-        Definite(v) => {
-          let c = flex_clamp_f64(v, min_w, max_w)
-          let f = if c < pb_w { pb_w } else { c }
-          Definite(if f > cbi_w { f - cbi_w } else { 0.0 })
-        }
-        other => other
+  let inner_min_w_opt = min_w.sub_floor0(cbi_w)
+  let inner_min_h_opt = min_h.sub_floor0(cbi_h)
+  let inner_max_w_opt = max_w.sub_floor0(cbi_w)
+  let inner_max_h_opt = max_h.sub_floor0(cbi_h)
+  let mut inner_w_opt = outer_w.sub_floor0(cbi_w)
+  let inner_h_opt = outer_h.sub_floor0(cbi_h)
+  let col_gap = resolve_style_column_gap_opt(
+    style,
+    inner_w_opt,
+    tree.calc_resolver,
+  )
+  let row_gap = resolve_style_row_gap_opt(
+    style,
+    inner_h_opt,
+    tree.calc_resolver,
+  )
+  let avail_grid_w : AvailableSpace = if outer_w.is_some() {
+    Definite(if outer_w.0 > cbi_w { outer_w.0 - cbi_w } else { 0.0 })
+  } else {
+    match inputs.available.width {
+      Definite(v) => {
+        let c = flex_clamp_f64_opt(v, min_w, max_w)
+        let f = if c < pb_w { pb_w } else { c }
+        Definite(if f > cbi_w { f - cbi_w } else { 0.0 })
       }
+      other => other
+    }
   }
-  let avail_grid_h : AvailableSpace = match outer_h {
-    Some(h) => Definite(if h > cbi_h { h - cbi_h } else { 0.0 })
-    None =>
-      match inputs.available.height {
-        Definite(v) => {
-          let c = flex_clamp_f64(v, min_h, max_h)
-          let f = if c < pb_h { pb_h } else { c }
-          Definite(if f > cbi_h { f - cbi_h } else { 0.0 })
-        }
-        other => other
+  let avail_grid_h : AvailableSpace = if outer_h.is_some() {
+    Definite(if outer_h.0 > cbi_h { outer_h.0 - cbi_h } else { 0.0 })
+  } else {
+    match inputs.available.height {
+      Definite(v) => {
+        let c = flex_clamp_f64_opt(v, min_h, max_h)
+        let f = if c < pb_h { pb_h } else { c }
+        Definite(if f > cbi_h { f - cbi_h } else { 0.0 })
       }
+      other => other
+    }
   }
   // 2. Resolve explicit grid sizes (including `repeat(auto-fill)` / `repeat(auto-fit)`).
-  let af_w_outer = match outer_w {
-    Some(_) => outer_w
-    None =>
-      match max_w {
-        Some(_) => max_w
-        None => min_w
-      }
-  }
-  let af_h_outer = match outer_h {
-    Some(_) => outer_h
-    None =>
-      match max_h {
-        Some(_) => max_h
-        None => min_h
-      }
-  }
-  let af_w = sub_opt(
-    max_opt(flex_clamp_size(af_w_outer, min_w, max_w), pb_w),
-    cbi_w,
-  )
-  let af_h = sub_opt(
-    max_opt(flex_clamp_size(af_h_outer, min_h, max_h), pb_h),
-    cbi_h,
-  )
+  let af_w_outer = outer_w.or_else(max_w.or_else(min_w))
+  let af_h_outer = outer_h.or_else(max_h.or_else(min_h))
+  let af_w = flex_clamp_opt(af_w_outer, min_w, max_w)
+    .max_floor(pb_w)
+    .sub_floor0(cbi_w)
+  let af_h = flex_clamp_opt(af_h_outer, min_h, max_h)
+    .max_floor(pb_h)
+    .sub_floor0(cbi_h)
   let (col_auto_reps, tpl_cols) = grid_compute_explicit_size(
     style.grid_template_columns,
-    af_w,
-    outer_w is Some(_) || max_w is Some(_),
+    af_w.to_opt(),
+    outer_w.is_some() || max_w.is_some(),
     col_gap,
   )
   let (row_auto_reps, tpl_rows) = grid_compute_explicit_size(
     style.grid_template_rows,
-    af_h,
-    outer_h is Some(_) || max_h is Some(_),
+    af_h.to_opt(),
+    outer_h.is_some() || max_h.is_some(),
     row_gap,
   )
   let mut explicit_cols = tpl_cols
@@ -562,6 +531,12 @@ pub fn compute_grid_layout_with_measure(
   // 6. Track Sizing (Inline -> Block).
   let justify_content = style.justify_content
   let align_content = style.align_content
+  let inner_min_w = inner_min_w_opt.to_opt()
+  let inner_max_w = inner_max_w_opt.to_opt()
+  let inner_min_h = inner_min_h_opt.to_opt()
+  let inner_max_h = inner_max_h_opt.to_opt()
+  let mut inner_w = inner_w_opt.to_opt()
+  let inner_h = inner_h_opt.to_opt()
   grid_track_sizing_algorithm(
     tree, true, inner_min_w, inner_max_w, justify_content, avail_grid_w, inner_w,
     inner_h, columns, rows, items, false, has_baseline_item, measure,
@@ -570,11 +545,12 @@ pub fn compute_grid_layout_with_measure(
   for trk in columns {
     col_sum = col_sum + trk.base_size
   }
-  if inner_w is None {
+  if inner_w_opt.is_none() {
+    inner_w_opt = OptF64::some(col_sum)
     inner_w = Some(col_sum)
   }
   if inputs.run_mode == ComputeSize && inputs.axis == Horizontal {
-    let w = flex_clamp_f64(col_sum + cbi_w, min_w, max_w)
+    let w = flex_clamp_f64_opt(col_sum + cbi_w, min_w, max_w)
     return LayoutOutput::new(width=if w < pb_w { pb_w } else { w }, height=0.0)
   }
   grid_track_sizing_algorithm(
@@ -585,26 +561,24 @@ pub fn compute_grid_layout_with_measure(
   for trk in rows {
     row_sum = row_sum + trk.base_size
   }
-  let mut width = match outer_w {
-    Some(v) => v
-    None => {
-      let c = flex_clamp_f64(col_sum + cbi_w, min_w, max_w)
-      if c < pb_w {
-        pb_w
-      } else {
-        c
-      }
+  let mut width = if outer_w.is_some() {
+    outer_w.0
+  } else {
+    let c = flex_clamp_f64_opt(col_sum + cbi_w, min_w, max_w)
+    if c < pb_w {
+      pb_w
+    } else {
+      c
     }
   }
-  let mut height = match outer_h {
-    Some(v) => v
-    None => {
-      let c = flex_clamp_f64(row_sum + cbi_h, min_h, max_h)
-      if c < pb_h {
-        pb_h
-      } else {
-        c
-      }
+  let mut height = if outer_h.is_some() {
+    outer_h.0
+  } else {
+    let c = flex_clamp_f64_opt(row_sum + cbi_h, min_h, max_h)
+    if c < pb_h {
+      pb_h
+    } else {
+      c
     }
   }
   if inputs.run_mode == ComputeSize {
@@ -613,9 +587,7 @@ pub fn compute_grid_layout_with_measure(
   let mut content_w = if width > cbi_w { width - cbi_w } else { 0.0 }
   let mut content_h = if height > cbi_h { height - cbi_h } else { 0.0 }
   inner_w = Some(content_w)
-  inner_h = Some(content_h)
-  // Re-run pass when container was initially indefinite and tracks use percentages
-  // (CSS Grid §11.1: resolve percentage tracks against pass-1 container size without changing container size).
+  let inner_h_box = Some(content_h)
   let mut has_pct_col = false
   for t in columns {
     if t.uses_percentage() {
@@ -630,12 +602,6 @@ pub fn compute_grid_layout_with_measure(
       break
     }
   }
-  // Flexible tracks in an indefinite axis are re-resolved against the
-  // pass-1 container size as definite space (Chrome/taffy two-pass
-  // behaviour): e.g. a lone `0.5fr` row whose content is 100px tall gives
-  // a 50px-tall container in pass 1, and the definite re-run then sizes
-  // the track to `0.5 * 50 = 25px` (`find_size_of_fr` clamps the flex
-  // factor sum at 1), leaving the remaining free space undistributed.
   let mut has_flex_col = false
   for t in columns {
     if t.kind is Track && t.is_flexible() {
@@ -650,92 +616,93 @@ pub fn compute_grid_layout_with_measure(
       break
     }
   }
-  let flex_col_rerun = outer_w is None &&
+  let flex_col_rerun = outer_w.is_none() &&
     has_flex_col &&
     !(avail_grid_w == MinContent)
-  let flex_row_rerun = outer_h is None &&
+  let flex_row_rerun = outer_h.is_none() &&
     has_flex_row &&
     !(avail_grid_h == MinContent)
-  // A growing flex item in a flex container whose main size was indefinite
-  // on entry (but clamped definite, e.g. by `min-height`) is laid out with
-  // no known main size: the container's definite inner main size arrives
-  // only as `parent_*`. When this grid is such an item, re-resolve its
-  // main-axis flexible/percentage tracks against that definite size
-  // (the flex parent assigns the final main size regardless of the
-  // pass-1 track sum, which acts only as the intrinsic estimate).
-  let flex_basis_w : Double? = if outer_w is None &&
+  let flex_basis_w_opt : OptF64 = if outer_w.is_none() &&
     style.flex_grow > 0.0 &&
     !(avail_grid_w == MinContent) {
     match tree.parent(node) {
       Some(par) => {
         let ps = tree.style(par)
-        if ps.display == Flex && ps.flex_direction.is_row() {
-          match parent_w {
-            Some(pw) => {
-              let m = resolve_style_margin(style, Some(pw), tree.calc_resolver)
-              let mv = (if style.margin_auto.left { 0.0 } else { m.left }) +
-                (if style.margin_auto.right { 0.0 } else { m.right })
-              let v = pw - mv - cbi_w
-              Some(if v > 0.0 { v } else { 0.0 })
-            }
-            None => None
-          }
+        if ps.display == Flex &&
+          ps.flex_direction.is_row() &&
+          parent_w_opt.is_some() {
+          let pw = parent_w_opt.0
+          let m = resolve_style_margin_opt(
+            style,
+            parent_w_opt,
+            tree.calc_resolver,
+          )
+          let mv = (if style.margin_auto.left { 0.0 } else { m.left }) +
+            (if style.margin_auto.right { 0.0 } else { m.right })
+          let v = pw - mv - cbi_w
+          OptF64::some(if v > 0.0 { v } else { 0.0 })
         } else {
-          None
+          OptF64::none()
         }
       }
-      None => None
+      None => OptF64::none()
     }
   } else {
-    None
+    OptF64::none()
   }
-  let flex_basis_h : Double? = if outer_h is None &&
+  let flex_basis_h_opt : OptF64 = if outer_h.is_none() &&
     style.flex_grow > 0.0 &&
     !(avail_grid_h == MinContent) {
     match tree.parent(node) {
       Some(par) => {
         let ps = tree.style(par)
-        if ps.display == Flex && !ps.flex_direction.is_row() {
-          match parent_h {
-            Some(ph) => {
-              let m = resolve_style_margin(style, parent_w, tree.calc_resolver)
-              let mv = (if style.margin_auto.top { 0.0 } else { m.top }) +
-                (if style.margin_auto.bottom { 0.0 } else { m.bottom })
-              let v = ph - mv - cbi_h
-              Some(if v > 0.0 { v } else { 0.0 })
-            }
-            None => None
-          }
+        if ps.display == Flex &&
+          !ps.flex_direction.is_row() &&
+          parent_h_opt.is_some() {
+          let ph = parent_h_opt.0
+          let m = resolve_style_margin_opt(
+            style,
+            parent_w_opt,
+            tree.calc_resolver,
+          )
+          let mv = (if style.margin_auto.top { 0.0 } else { m.top }) +
+            (if style.margin_auto.bottom { 0.0 } else { m.bottom })
+          let v = ph - mv - cbi_h
+          OptF64::some(if v > 0.0 { v } else { 0.0 })
         } else {
-          None
+          OptF64::none()
         }
       }
-      None => None
+      None => OptF64::none()
     }
   } else {
-    None
+    OptF64::none()
   }
-  let rerun_avail_w : AvailableSpace = match flex_basis_w {
-    Some(v) => Definite(v)
-    None => if flex_col_rerun { Definite(content_w) } else { avail_grid_w }
+  let rerun_avail_w : AvailableSpace = if flex_basis_w_opt.is_some() {
+    Definite(flex_basis_w_opt.0)
+  } else if flex_col_rerun {
+    Definite(content_w)
+  } else {
+    avail_grid_w
   }
-  let rerun_avail_h : AvailableSpace = match flex_basis_h {
-    Some(v) => Definite(v)
-    None => if flex_row_rerun { Definite(content_h) } else { avail_grid_h }
+  let rerun_avail_h : AvailableSpace = if flex_basis_h_opt.is_some() {
+    Definite(flex_basis_h_opt.0)
+  } else if flex_row_rerun {
+    Definite(content_h)
+  } else {
+    avail_grid_h
   }
-  let rerun_inner_w : Double? = match flex_basis_w {
-    Some(v) => Some(v)
-    None => inner_w
+  let rerun_inner_w : Double? = if flex_basis_w_opt.is_some() {
+    flex_basis_w_opt.to_opt()
+  } else {
+    inner_w
   }
-  let rerun_inner_h : Double? = match flex_basis_h {
-    Some(v) => Some(v)
-    None => inner_h
+  let rerun_inner_h : Double? = if flex_basis_h_opt.is_some() {
+    flex_basis_h_opt.to_opt()
+  } else {
+    inner_h_box
   }
-  // Upstream re-run logic: percentage-track re-runs (above) plus intrinsic
-  // re-runs when an item's min-content contribution in the other axis changes
-  // after the first two passes sized both axes (e.g. percentage-height items
-  // contributing to an auto column via aspect-ratio transfer).
-  let mut rerun_col = outer_w is None && (has_pct_col || flex_col_rerun)
+  let mut rerun_col = outer_w.is_none() && (has_pct_col || flex_col_rerun)
   let mut intrinsic_col_changed = false
   if !rerun_col {
     for it in items {
@@ -745,10 +712,8 @@ pub fn compute_grid_layout_with_measure(
       let old_w = it.min_content_w
       it.min_content_w = OptF64::none()
       let new_w = grid_item_min_content_contrib(
-        tree, it, true, rows, inner_w, inner_h, true, measure,
+        tree, it, true, rows, inner_w, inner_h_box, true, measure,
       )
-      // Only a previously-cached contribution that actually changed counts:
-      // definite-size items never populate the min-content cache in pass 1.
       if old_w.is_some() && new_w != old_w.get() {
         intrinsic_col_changed = true
       }
@@ -763,7 +728,7 @@ pub fn compute_grid_layout_with_measure(
       it.minimum_w = OptF64::none()
     }
   }
-  let mut rerun_row = outer_h is None && (has_pct_row || flex_row_rerun)
+  let mut rerun_row = outer_h.is_none() && (has_pct_row || flex_row_rerun)
   if rerun_row {
     for it in items {
       it.min_content_h = OptF64::none()
@@ -786,7 +751,7 @@ pub fn compute_grid_layout_with_measure(
       let old_h = it.min_content_h
       it.min_content_h = OptF64::none()
       let new_h = grid_item_min_content_contrib(
-        tree, it, false, columns, inner_w, inner_h, true, measure,
+        tree, it, false, columns, inner_w, inner_h_box, true, measure,
       )
       if old_h.is_some() && new_h != old_h.get() {
         intrinsic_row_changed = true
@@ -807,15 +772,14 @@ pub fn compute_grid_layout_with_measure(
     for trk in columns {
       final_col_sum = final_col_sum + trk.base_size
     }
-    width = match outer_w {
-      Some(v) => v
-      None => {
-        let c = flex_clamp_f64(final_col_sum + cbi_w, min_w, max_w)
-        if c < pb_w {
-          pb_w
-        } else {
-          c
-        }
+    width = if outer_w.is_some() {
+      outer_w.0
+    } else {
+      let c = flex_clamp_f64_opt(final_col_sum + cbi_w, min_w, max_w)
+      if c < pb_w {
+        pb_w
+      } else {
+        c
       }
     }
   }
@@ -824,15 +788,14 @@ pub fn compute_grid_layout_with_measure(
     for trk in rows {
       final_row_sum = final_row_sum + trk.base_size
     }
-    height = match outer_h {
-      Some(v) => v
-      None => {
-        let c = flex_clamp_f64(final_row_sum + cbi_h, min_h, max_h)
-        if c < pb_h {
-          pb_h
-        } else {
-          c
-        }
+    height = if outer_h.is_some() {
+      outer_h.0
+    } else {
+      let c = flex_clamp_f64_opt(final_row_sum + cbi_h, min_h, max_h)
+      if c < pb_h {
+        pb_h
+      } else {
+        c
       }
     }
   }
@@ -861,8 +824,8 @@ pub fn compute_grid_layout_with_measure(
   let (gx, gy) = style_scrollbar_gutter(style)
   let is_sc = style.overflow_x.is_scroll_container() ||
     style.overflow_y.is_scroll_container()
-  let bdr = resolve_style_border(style, parent_w, tree.calc_resolver)
-  let pad = resolve_style_padding(style, parent_w, tree.calc_resolver)
+  let bdr = resolve_style_border_opt(style, parent_w_opt, tree.calc_resolver)
+  let pad = resolve_style_padding_opt(style, parent_w_opt, tree.calc_resolver)
   let pb_inset_l = bdr.left + (if is_rtl { gx } else { 0.0 })
   let pb_inset_t = bdr.top
   let client_w = if width - bdr.horizontal() - gx > 0.0 {

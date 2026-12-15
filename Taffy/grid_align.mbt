@@ -222,76 +222,85 @@ fn grid_align_and_position_item_full(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> OverflowRect {
   let style = tree.style(item.node)
-  let (pb_w, pb_h) = resolve_padding_border_axes(
+  let area_w_opt = OptF64::some(area_w)
+  let area_h_opt = OptF64::some(area_h)
+  let pb = resolve_padding_border_axes_opt(
     style,
-    Some(area_w),
+    area_w_opt,
     tree.calc_resolver,
   )
-  let (adj_w, adj_h) = resolve_box_sizing_adjustment(
+  let pb_w = pb.a
+  let pb_h = pb.b
+  let adj = resolve_box_sizing_adjustment_opt(
     style,
-    Some(area_w),
+    area_w_opt,
     tree.calc_resolver,
   )
-  fn add_opt(v : Double?, d : Double) -> Double? {
-    match v {
-      // `x + 0.0` only differs from `x` for `-0.0`; reuse the box otherwise.
-      Some(x) => if d == 0.0 && x != 0.0 { v } else { Some(x + d) }
-      None => None
-    }
-  }
-  let sw0 = flex_resolve_dimension(style.width, Some(area_w))
-  let sh0 = flex_resolve_dimension(style.height, Some(area_h))
-  let (sw1, sh1) = size_apply_aspect_ratio(
-    match sw0 {
-      Some(_) => sw0
-      None => style.intrinsic_width
+  let adj_w = adj.a
+  let adj_h = adj.b
+  let sw0 = flex_resolve_dim_opt(style.width, area_w_opt)
+  let sh0 = flex_resolve_dim_opt(style.height, area_h_opt)
+  let s1 = size_apply_aspect_ratio_opt(
+    if sw0.is_some() {
+      sw0
+    } else {
+      OptF64::from_opt(style.intrinsic_width)
     },
-    match sh0 {
-      Some(_) => sh0
-      None => style.intrinsic_height
+    if sh0.is_some() {
+      sh0
+    } else {
+      OptF64::from_opt(style.intrinsic_height)
     },
     style.aspect_ratio,
   )
-  let inherent_w = if sw0 is Some(_) ||
-    (style.intrinsic_width is None && sw1 is Some(_)) {
-    add_opt(sw1, adj_w)
+  let inherent_w = if sw0.is_some() ||
+    (style.intrinsic_width is None && s1.a.is_some()) {
+    s1.a.add(adj_w)
   } else {
-    sw1
+    s1.a
   }
-  let inherent_h = if sh0 is Some(_) ||
-    (style.intrinsic_height is None && sh1 is Some(_)) {
-    add_opt(sh1, adj_h)
+  let inherent_h = if sh0.is_some() ||
+    (style.intrinsic_height is None && s1.b.is_some()) {
+    s1.b.add(adj_h)
   } else {
-    sh1
+    s1.b
   }
-  let min_w_raw = match
-    add_opt(flex_resolve_dimension(style.min_width, Some(area_w)), adj_w) {
-    Some(v) => Some(if v < pb_w { pb_w } else { v })
-    None => Some(pb_w)
+  let min_w_raw = flex_resolve_dim_opt(style.min_width, area_w_opt)
+    .add(adj_w)
+    .max_floor(pb_w)
+  let min_w_raw = if min_w_raw.is_some() {
+    min_w_raw
+  } else {
+    OptF64::some(pb_w)
   }
-  let min_h_raw = match
-    add_opt(flex_resolve_dimension(style.min_height, Some(area_h)), adj_h) {
-    Some(v) => Some(if v < pb_h { pb_h } else { v })
-    None => Some(pb_h)
+  let min_h_raw = flex_resolve_dim_opt(style.min_height, area_h_opt)
+    .add(adj_h)
+    .max_floor(pb_h)
+  let min_h_raw = if min_h_raw.is_some() {
+    min_h_raw
+  } else {
+    OptF64::some(pb_h)
   }
-  let (min_w, min_h) = size_apply_aspect_ratio(
+  let min_pair = size_apply_aspect_ratio_opt(
     min_w_raw,
     min_h_raw,
     style.aspect_ratio,
   )
-  let (max_w_ar, max_h_ar) = size_apply_aspect_ratio(
-    flex_resolve_dimension(style.max_width, Some(area_w)),
-    flex_resolve_dimension(style.max_height, Some(area_h)),
+  let min_w = min_pair.a
+  let min_h = min_pair.b
+  let max_ar = size_apply_aspect_ratio_opt(
+    flex_resolve_dim_opt(style.max_width, area_w_opt),
+    flex_resolve_dim_opt(style.max_height, area_h_opt),
     style.aspect_ratio,
   )
-  let max_w = add_opt(max_w_ar, adj_w)
-  let max_h = add_opt(max_h_ar, adj_h)
+  let max_w = max_ar.a.add(adj_w)
+  let max_h = max_ar.b.add(adj_h)
   let is_replaced = style.item_is_replaced ||
     style.intrinsic_width is Some(_) ||
     style.intrinsic_height is Some(_)
   let justify : AlignItems = match item.justify_self {
     Normal =>
-      if inherent_w is Some(_) || style.width.is_sizing_keyword() || is_replaced {
+      if inherent_w.is_some() || style.width.is_sizing_keyword() || is_replaced {
         AlignItems::FlexStart
       } else {
         AlignItems::Stretch
@@ -300,7 +309,7 @@ fn grid_align_and_position_item_full(
   }
   let align : AlignItems = match item.align_self {
     Normal =>
-      if inherent_h is Some(_) ||
+      if inherent_h.is_some() ||
         style.height.is_sizing_keyword() ||
         style.aspect_ratio is Some(_) ||
         is_replaced {
@@ -310,7 +319,7 @@ fn grid_align_and_position_item_full(
       }
     other => other
   }
-  let m = resolve_style_margin(style, Some(area_w), tree.calc_resolver)
+  let m = resolve_style_margin_opt(style, area_w_opt, tree.calc_resolver)
   let ma = style.margin_auto
   let non_auto_ml = if ma.left { 0.0 } else { m.left }
   let non_auto_mr = if ma.right { 0.0 } else { m.right }
@@ -328,115 +337,113 @@ fn grid_align_and_position_item_full(
     0.0
   }
   // Resolve sizing keywords on grid item (`min-content`, `max-content`, `fit-content`, `stretch`).
-  let kw_w = if inherent_w is None {
-    resolve_sizing_keyword(style.width, Some(avail_w_inner), Some(area_w))
+  let kw_w = if inherent_w.is_none() {
+    resolve_sizing_keyword_opt(
+      style.width,
+      OptF64::some(avail_w_inner),
+      area_w_opt,
+    )
   } else {
     None
   }
-  let kw_h = if inherent_h is None {
-    resolve_sizing_keyword(style.height, Some(avail_h_inner), Some(area_h))
+  let kw_h = if inherent_h.is_none() {
+    resolve_sizing_keyword_opt(
+      style.height,
+      OptF64::some(avail_h_inner),
+      area_h_opt,
+    )
   } else {
     None
   }
-  let mut w_opt : Double? = match inherent_w {
-    Some(_) => inherent_w
-    None =>
-      match kw_w {
-        Some(Exact(v)) => Some(v)
-        Some(Measure(avs)) => {
-          let out = tree.measure_child_size(
-            item.node,
-            LayoutInput::compute_size_axis(
-              { width: avs, height: Definite(avail_h_inner), },
-              Horizontal,
-              parent_width=Some(area_w),
-              parent_height=Some(area_h),
-            ),
-            measure,
-          )
-          Some(out.width)
-        }
-        None =>
-          if justify == Stretch && !ma.left && !ma.right {
-            Some(avail_w_inner)
-          } else {
-            None
-          }
+  let area_w_box : Double? = Some(area_w)
+  let area_h_box : Double? = Some(area_h)
+  let mut w_opt : OptF64 = if inherent_w.is_some() {
+    inherent_w
+  } else {
+    match kw_w {
+      Some(Exact(v)) => OptF64::some(v)
+      Some(Measure(avs)) => {
+        let out = tree.measure_child_size(
+          item.node,
+          LayoutInput::compute_size_axis(
+            { width: avs, height: Definite(avail_h_inner), },
+            Horizontal,
+            parent_width=area_w_box,
+            parent_height=area_h_box,
+          ),
+          measure,
+        )
+        OptF64::some(out.width)
       }
+      None =>
+        if justify == Stretch && !ma.left && !ma.right {
+          OptF64::some(avail_w_inner)
+        } else {
+          OptF64::none()
+        }
+    }
   }
-  // A height measured from the item's contents via a sizing keyword is not
-  // definite: percentages inside the item must not resolve against it
-  // (upstream `height_is_definite = false` in `align_and_position_item`).
   let mut height_is_definite = true
-  let mut h_opt : Double? = match inherent_h {
-    Some(_) => inherent_h
-    None =>
-      match kw_h {
-        Some(Exact(v)) => Some(v)
-        Some(Measure(avs)) => {
-          height_is_definite = false
-          let out = tree.measure_child_size(
-            item.node,
-            LayoutInput::compute_size_axis(
-              {
-                width: match w_opt {
-                  Some(wv) => Definite(wv)
-                  None => Definite(avail_w_inner)
+  let mut h_opt : OptF64 = if inherent_h.is_some() {
+    inherent_h
+  } else {
+    match kw_h {
+      Some(Exact(v)) => OptF64::some(v)
+      Some(Measure(avs)) => {
+        height_is_definite = false
+        let out = tree.measure_child_size(
+          item.node,
+          LayoutInput::compute_size_axis(
+            {
+              width: Definite(
+                if w_opt.is_some() {
+                  w_opt.0
+                } else {
+                  avail_w_inner
                 },
-                height: avs,
-              },
-              Vertical,
-              known_width=w_opt,
-              parent_width=Some(area_w),
-              parent_height=Some(area_h),
-            ),
-            measure,
-          )
-          Some(out.height)
-        }
-        None =>
-          if align == Stretch && !ma.top && !ma.bottom {
-            Some(avail_h_inner)
-          } else {
-            None
-          }
+              ),
+              height: avs,
+            },
+            Vertical,
+            known_width=w_opt.to_opt(),
+            parent_width=area_w_box,
+            parent_height=area_h_box,
+          ),
+          measure,
+        )
+        OptF64::some(out.height)
       }
+      None =>
+        if align == Stretch && !ma.top && !ma.bottom {
+          OptF64::some(avail_h_inner)
+        } else {
+          OptF64::none()
+        }
+    }
   }
-  // Apply aspect-ratio transfer if one axis was stretched/keyword-resolved.
-  let (ar_w, ar_h) = size_apply_aspect_ratio(w_opt, h_opt, style.aspect_ratio)
-  w_opt = flex_clamp_size(ar_w, min_w, max_w)
-  h_opt = flex_clamp_size(ar_h, min_h, max_h)
-  // Final PerformLayout pass on child (measures auto axes when not stretched).
+  let ar_pair = size_apply_aspect_ratio_opt(w_opt, h_opt, style.aspect_ratio)
+  w_opt = flex_clamp_opt(ar_pair.a, min_w, max_w)
+  h_opt = flex_clamp_opt(ar_pair.b, min_h, max_h)
   let child_avail : SizeSpace = {
-    width: Definite(
-      match w_opt {
-        Some(v) => v
-        None => avail_w_inner
-      },
-    ),
-    height: Definite(
-      match h_opt {
-        Some(v) => v
-        None => avail_h_inner
-      },
-    ),
+    width: Definite(if w_opt.is_some() { w_opt.0 } else { avail_w_inner }),
+    height: Definite(if h_opt.is_some() { h_opt.0 } else { avail_h_inner }),
   }
-  let child_known_h = if height_is_definite { h_opt } else { None }
-  // The grid area is the item's containing block: percentage padding,
-  // margin and size on the item resolve against the area size even when
-  // the item's own size is already known (upstream always passes the
-  // grid-area size as `parent_size` here).
+  let child_known_h = if height_is_definite { h_opt.to_opt() } else { None }
   let child_in = LayoutInput::perform_layout_known(
-    child_avail, w_opt, child_known_h,
-  ).with_parent_size(Some(area_w), Some(area_h))
+    child_avail,
+    w_opt.to_opt(),
+    child_known_h,
+  ).with_parent_size(area_w_box, area_h_box)
   let child_out = tree.compute_child_layout(item.node, child_in, measure)
-  let final_w = match w_opt {
-    Some(v) => v
-    None => flex_clamp_f64(child_out.width, min_w, max_w)
+  let final_w = if w_opt.is_some() {
+    w_opt.0
+  } else {
+    flex_clamp_f64_opt(child_out.width, min_w, max_w)
   }
-  let final_h = match h_opt {
-    Some(v) => v
-    None => flex_clamp_f64(child_out.height, min_h, max_h)
+  let final_h = if h_opt.is_some() {
+    h_opt.0
+  } else {
+    flex_clamp_f64_opt(child_out.height, min_h, max_h)
   }
   let (ml, mr) = grid_resolve_axis_auto_margins(
     area_w,
