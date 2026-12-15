@@ -552,11 +552,13 @@ fn block_known_axes(
     Some(_) => styled_h0
     None => stub_h
   }
-  let (pb_w, pb_h) = resolve_padding_border_axes(
+  let pb = resolve_padding_border_axes_opt(
     style,
-    parent_w,
+    OptF64::from_opt(parent_w),
     active_calc_resolver.val,
   )
+  let pb_w = pb.a
+  let pb_h = pb.b
   let known_w = match inputs.known_width {
     Some(v) => Some(if v < pb_w { pb_w } else { v })
     None =>

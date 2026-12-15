@@ -167,16 +167,17 @@ fn grid_resolve_item_indexes(
 }
 
 ///|
-/// Estimate an item's grid area size `(width?, height?)` from the other axis's tracks.
+/// Estimate an item's grid area size `(width, height)` as unboxed `OptF64Pair`
+/// from the other axis's tracks.
 #inline
 fn grid_item_area_estimate(
   item : GridItemState,
   is_inline : Bool,
   other_tracks : Array[GridTrack],
-  inner_w : Double?,
-  inner_h : Double?,
+  inner_w : OptF64,
+  inner_h : OptF64,
   use_base_size : Bool,
-) -> (Double?, Double?) {
+) -> OptF64Pair {
   let other_parent = if is_inline { inner_h } else { inner_w }
   let (os, oe) = item.idx_range(!is_inline)
   let mut sum = 0.0
@@ -185,36 +186,35 @@ fn grid_item_area_estimate(
   while i < oe && i < other_tracks.length() {
     let trk = other_tracks[i]
     let est = if use_base_size {
-      Some(trk.base_size)
+      OptF64::some(trk.base_size)
     } else {
-      grid_dim_definite(trk.max_fn, other_parent)
+      grid_dim_definite_opt(trk.max_fn, other_parent)
     }
-    match est {
-      Some(v) => sum = sum + v + trk.content_alignment_adjustment
-      None => {
-        all_known = false
-        break
-      }
+    if est.is_some() {
+      sum = sum + est.0 + trk.content_alignment_adjustment
+    } else {
+      all_known = false
+      break
     }
     i = i + 1
   }
-  let other_size : Double? = if all_known { Some(sum) } else { None }
+  let other_size = if all_known { OptF64::some(sum) } else { OptF64::none() }
   if is_inline {
-    (None, other_size)
+    { a: OptF64::none(), b: other_size, }
   } else {
-    (other_size, None)
+    { a: other_size, b: OptF64::none(), }
   }
 }
 
 ///|
 fn grid_item_margins_sum(
   style : LayoutStyle,
-  cb_width : Double?,
+  cb_width : OptF64,
   calc : ((Int32, Double) -> Double)?,
   baseline_shim : Double,
   is_inline : Bool,
 ) -> Double {
-  let m = resolve_style_margin(style, cb_width, calc)
+  let m = resolve_style_margin_opt(style, cb_width, calc)
   if is_inline {
     let ml = if style.margin_auto.left { 0.0 } else { m.left }
     let mr = if style.margin_auto.right { 0.0 } else { m.right }
@@ -241,57 +241,51 @@ fn grid_item_measure_contribution(
   measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
 ) -> Double {
   let style = tree.style(item.node)
-  let (area_w, area_h) = grid_item_area_estimate(
-    item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
+  let inner_w_opt = OptF64::from_opt(inner_w)
+  let inner_h_opt = OptF64::from_opt(inner_h)
+  let area = grid_item_area_estimate(
+    item, is_inline, other_tracks, inner_w_opt, inner_h_opt, use_base_size,
   )
-  let (pb_w, pb_h) = resolve_padding_border_axes(
-    style,
-    area_w,
-    tree.calc_resolver,
-  )
-  let (adj_w, adj_h) = resolve_box_sizing_adjustment(
-    style,
-    area_w,
-    tree.calc_resolver,
-  )
-  fn add_opt(v : Double?, d : Double) -> Double? {
-    match v {
-      // `x + 0.0` only differs from `x` for `-0.0`; reuse the box otherwise.
-      Some(x) => if d == 0.0 && x != 0.0 { v } else { Some(x + d) }
-      None => None
-    }
-  }
-  let sw0 = flex_resolve_dimension(style.width, area_w)
-  let sh0 = flex_resolve_dimension(style.height, area_h)
-  let (sw1, sh1) = size_apply_aspect_ratio(
-    match sw0 {
-      Some(_) => sw0
-      None => style.intrinsic_width
+  let area_w = area.a
+  let area_h = area.b
+  let pb = resolve_padding_border_axes_opt(style, area_w, tree.calc_resolver)
+  let pb_w = pb.a
+  let pb_h = pb.b
+  let adj = resolve_box_sizing_adjustment_opt(style, area_w, tree.calc_resolver)
+  let adj_w = adj.a
+  let adj_h = adj.b
+  let sw0 = flex_resolve_dim_opt(style.width, area_w)
+  let sh0 = flex_resolve_dim_opt(style.height, area_h)
+  let ar = size_apply_aspect_ratio_opt(
+    if sw0.is_some() {
+      sw0
+    } else {
+      OptF64::from_opt(style.intrinsic_width)
     },
-    match sh0 {
-      Some(_) => sh0
-      None => style.intrinsic_height
+    if sh0.is_some() {
+      sh0
+    } else {
+      OptF64::from_opt(style.intrinsic_height)
     },
     style.aspect_ratio,
   )
-  let sw = if sw0 is Some(_) ||
-    (style.intrinsic_width is None && sw1 is Some(_)) {
-    add_opt(sw1, adj_w)
+  let sw = if sw0.is_some() || (style.intrinsic_width is None && ar.a.is_some()) {
+    ar.a.add(adj_w)
   } else {
-    sw1
+    ar.a
   }
-  let sh = if sh0 is Some(_) ||
-    (style.intrinsic_height is None && sh1 is Some(_)) {
-    add_opt(sh1, adj_h)
+  let sh = if sh0.is_some() ||
+    (style.intrinsic_height is None && ar.b.is_some()) {
+    ar.b.add(adj_h)
   } else {
-    sh1
+    ar.b
   }
-  let min_w = add_opt(flex_resolve_dimension(style.min_width, area_w), adj_w)
-  let min_h = add_opt(flex_resolve_dimension(style.min_height, area_h), adj_h)
-  let max_w = add_opt(flex_resolve_dimension(style.max_width, area_w), adj_w)
-  let max_h = add_opt(flex_resolve_dimension(style.max_height, area_h), adj_h)
-  let known_w = flex_clamp_size(sw, min_w, max_w)
-  let known_h = flex_clamp_size(sh, min_h, max_h)
+  let min_w = flex_resolve_dim_opt(style.min_width, area_w).add(adj_w)
+  let min_h = flex_resolve_dim_opt(style.min_height, area_h).add(adj_h)
+  let max_w = flex_resolve_dim_opt(style.max_width, area_w).add(adj_w)
+  let max_h = flex_resolve_dim_opt(style.max_height, area_h).add(adj_h)
+  let mut known_w = flex_clamp_opt(sw, min_w, max_w)
+  let known_h = flex_clamp_opt(sh, min_h, max_h)
   let other_margin_sum = grid_item_margins_sum(
     style,
     area_w,
@@ -307,91 +301,75 @@ fn grid_item_measure_contribution(
     Normal => !style.width.is_sizing_keyword() && !is_replaced
     _ => false
   }
-  let known_w : Double? = match known_w {
-    Some(_) => known_w
-    None =>
-      if !is_inline &&
-        justify_stretch &&
-        !style.margin_auto.left &&
-        !style.margin_auto.right &&
-        style.aspect_ratio is None {
-        match area_w {
-          Some(aw) => {
-            let rem = aw - other_margin_sum
-            let raw = if rem > 0.0 { rem } else { 0.0 }
-            let clamped = flex_clamp_f64(raw, min_w, max_w)
-            Some(if clamped < pb_w { pb_w } else { clamped })
-          }
-          None => None
-        }
-      } else {
-        None
-      }
+  if known_w.is_none() &&
+    !is_inline &&
+    justify_stretch &&
+    !style.margin_auto.left &&
+    !style.margin_auto.right &&
+    style.aspect_ratio is None &&
+    area_w.is_some() {
+    let rem = area_w.0 - other_margin_sum
+    let raw = if rem > 0.0 { rem } else { 0.0 }
+    let clamped = flex_clamp_f64_opt(raw, min_w, max_w)
+    known_w = OptF64::some(if clamped < pb_w { pb_w } else { clamped })
   }
-  let avail_other : AvailableSpace = match
-    (if is_inline { area_h } else { area_w }) {
-    Some(v) => {
-      let rem = v - other_margin_sum
-      Definite(if rem > 0.0 { rem } else { 0.0 })
-    }
-    None => MaxContent
+  let other_area = if is_inline { area_h } else { area_w }
+  let avail_other = if other_area.is_some() {
+    let rem = other_area.0 - other_margin_sum
+    CompactAvail::definite(if rem > 0.0 { rem } else { 0.0 })
+  } else {
+    CompactAvail::max_content()
   }
   // Check sizing keyword on the queried axis (min-content / max-content / fit-content).
   let queried_dim = if is_inline { style.width } else { style.height }
   let eff_avail_axis = match queried_dim {
-    MinContent => AvailableSpace::MinContent
-    MaxContent => AvailableSpace::MaxContent
-    FitContent(px) => Definite(px)
-    FitContentPercent(p) =>
-      match (if is_inline { inner_w } else { inner_h }) {
-        Some(b) => Definite(b * p)
-        None => avail_axis
+    MinContent => CompactAvail::min_content()
+    MaxContent => CompactAvail::max_content()
+    FitContent(px) => CompactAvail::definite(px)
+    FitContentPercent(p) => {
+      let b_opt = if is_inline { inner_w_opt } else { inner_h_opt }
+      if b_opt.is_some() {
+        CompactAvail::definite(b_opt.0 * p)
+      } else {
+        avail_to_compact(avail_axis)
       }
-    _ => avail_axis
+    }
+    _ => avail_to_compact(avail_axis)
   }
   let known_axis = if is_inline { known_w } else { known_h }
   let pb_axis = if is_inline { pb_w } else { pb_h }
   let min_axis = if is_inline { min_w } else { min_h }
   let max_axis = if is_inline { max_w } else { max_h }
-  let border_box = match known_axis {
-    Some(v) => if v < pb_axis { pb_axis } else { v }
-    None => {
-      let aw_fast = if is_inline {
-        avail_to_compact(eff_avail_axis)
-      } else {
-        avail_to_compact(avail_other)
-      }
-      let ah_fast = if is_inline {
-        avail_to_compact(avail_other)
-      } else {
-        avail_to_compact(eff_avail_axis)
-      }
-      let req_axis : RequestedAxis = if is_inline {
-        Horizontal
-      } else {
-        Vertical
-      }
-      let out = tree.measure_child_size_fast(
-        item.node,
-        InherentSize,
-        req_axis,
-        OptF64::from_opt(known_w),
-        OptF64::from_opt(known_h),
-        OptF64::from_opt(area_w),
-        OptF64::from_opt(area_h),
-        aw_fast,
-        ah_fast,
-        false,
-        false,
-        measure,
-      )
-      let raw = if is_inline { out.width } else { out.height }
-      let clamped = flex_clamp_f64(raw, min_axis, max_axis)
-      if clamped < pb_axis {
-        pb_axis
-      } else {
-        clamped
-      }
+  let border_box = if known_axis.is_some() {
+    if known_axis.0 < pb_axis {
+      pb_axis
+    } else {
+      known_axis.0
+    }
+  } else {
+    let aw_fast = if is_inline { eff_avail_axis } else { avail_other }
+    let ah_fast = if is_inline { avail_other } else { eff_avail_axis }
+    let req_axis : RequestedAxis = if is_inline { Horizontal } else { Vertical }
+    let out = tree.measure_child_size_fast(
+      item.node,
+      InherentSize,
+      req_axis,
+      known_w,
+      known_h,
+      area_w,
+      area_h,
+      aw_fast,
+      ah_fast,
+      false,
+      false,
+      measure,
+    )
+    let raw = if is_inline { out.width } else { out.height }
+    let clamped = flex_clamp_f64_opt(raw, min_axis, max_axis)
+    if clamped < pb_axis {
+      pb_axis
+    } else {
+      clamped
     }
   }
   border_box +
@@ -521,19 +499,19 @@ fn grid_item_minimum_contrib(
     return cached.get()
   }
   let style = tree.style(item.node)
-  let (area_w, area_h) = grid_item_area_estimate(
-    item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
+  let inner_w_opt = OptF64::from_opt(inner_w)
+  let inner_h_opt = OptF64::from_opt(inner_h)
+  let area = grid_item_area_estimate(
+    item, is_inline, other_tracks, inner_w_opt, inner_h_opt, use_base_size,
   )
-  let (pb_w, pb_h) = resolve_padding_border_axes(
-    style,
-    area_w,
-    tree.calc_resolver,
-  )
-  let (adj_w, adj_h) = resolve_box_sizing_adjustment(
-    style,
-    area_w,
-    tree.calc_resolver,
-  )
+  let area_w = area.a
+  let area_h = area.b
+  let pb = resolve_padding_border_axes_opt(style, area_w, tree.calc_resolver)
+  let pb_w = pb.a
+  let pb_h = pb.b
+  let adj = resolve_box_sizing_adjustment_opt(style, area_w, tree.calc_resolver)
+  let adj_w = adj.a
+  let adj_h = adj.b
   let pb_axis = if is_inline { pb_w } else { pb_h }
   let adj_axis = if is_inline { adj_w } else { adj_h }
   let area_axis = if is_inline { area_w } else { area_h }
@@ -553,7 +531,8 @@ fn grid_item_minimum_contrib(
   // in pass 1, or by base size on re-runs. A percentage minimum size against
   // an indefinite grid area resolves against zero (cyclic percentage).
   let axis_parent = if is_inline { inner_w } else { inner_h }
-  let axis_estimate : Double? = {
+  let axis_parent_opt = OptF64::from_opt(axis_parent)
+  let axis_estimate : OptF64 = {
     let (s_idx, e_idx) = item.idx_range(is_inline)
     let mut sum = 0.0
     let mut all_known = e_idx > s_idx
@@ -561,49 +540,42 @@ fn grid_item_minimum_contrib(
     while i < e_idx && i < axis_tracks.length() {
       let trk = axis_tracks[i]
       let est = if use_base_size {
-        Some(trk.base_size)
+        OptF64::some(trk.base_size)
       } else {
-        grid_dim_definite(trk.max_fn, axis_parent)
+        grid_dim_definite_opt(trk.max_fn, axis_parent_opt)
       }
-      match est {
-        Some(v) => sum = sum + v
-        None => {
-          all_known = false
-          break
-        }
+      if est.is_some() {
+        sum = sum + est.0
+      } else {
+        all_known = false
+        break
       }
       i = i + 1
     }
     if all_known {
-      Some(sum)
+      OptF64::some(sum)
     } else {
-      None
+      OptF64::none()
     }
   }
-  let area_axis_eff = match area_axis {
-    Some(v) => Some(v)
-    None => axis_estimate
-  }
+  let area_axis_eff = area_axis.or_else(axis_estimate)
   // Explicit definite min-size wins directly (plus box-sizing adjustment, floored by pb).
-  let resolved_min = match flex_resolve_dimension(min_dim, area_axis_eff) {
-    Some(v) => Some(v + adj_axis)
-    None =>
-      match min_dim {
-        Percent(_) | Calc(_) => Some(adj_axis)
-        _ => None
-      }
+  let resolved_min0 = flex_resolve_dim_opt(min_dim, area_axis_eff)
+  let resolved_min = if resolved_min0.is_some() {
+    resolved_min0.add(adj_axis)
+  } else {
+    match min_dim {
+      Percent(_) | Calc(_) => OptF64::some(adj_axis)
+      _ => OptF64::none()
+    }
   }
-  let resolved_size = match flex_resolve_dimension(size_dim, area_axis_eff) {
-    Some(v) => Some(v + adj_axis)
-    None => None
-  }
-  let resolved_max = match flex_resolve_dimension(max_dim, area_axis_eff) {
-    Some(v) => Some(v + adj_axis)
-    None => None
-  }
+  let resolved_size = flex_resolve_dim_opt(size_dim, area_axis_eff).add(
+    adj_axis,
+  )
+  let resolved_max = flex_resolve_dim_opt(max_dim, area_axis_eff).add(adj_axis)
   let size_is_definite = match size_dim {
     Length(_) => true
-    Percent(_) | Calc(_) => area_axis_eff is Some(_)
+    Percent(_) | Calc(_) => area_axis_eff.is_some()
     _ => false
   }
   // A sizing-keyword preferred size (other than `stretch`) does not behave
@@ -618,69 +590,55 @@ fn grid_item_minimum_contrib(
     _ => false
   }
   let contrib = if size_is_definite {
-    let base = match resolved_size {
-      Some(v) => v
-      None => 0.0
-    }
-    let clamped = flex_clamp_f64(base, resolved_min, resolved_max)
+    let base = if resolved_size.is_some() { resolved_size.0 } else { 0.0 }
+    let clamped = flex_clamp_f64_opt(base, resolved_min, resolved_max)
     (if clamped < pb_axis { pb_axis } else { clamped }) + margin_sum
   } else if is_sizing_kw {
     grid_item_min_content_contrib(
       tree, item, is_inline, other_tracks, inner_w, inner_h, use_base_size, measure,
     )
+  } else if resolved_min.is_some() {
+    let mn = resolved_min.0
+    (if mn < pb_axis { pb_axis } else { mn }) + margin_sum
+  } else if ov_axis.is_scroll_container() {
+    // Auto minimum size: scroll containers have automatic minimum size 0 (floored by pb).
+    pb_axis + margin_sum
+  } else if !grid_item_use_content_based_minimum(
+      item, is_inline, axis_tracks, axis_parent,
+    ) {
+    // Automatic minimum is zero unless the item spans an auto-min
+    // track and (spans a single track or no flexible track).
+    pb_axis + margin_sum
   } else {
-    match resolved_min {
-      Some(mn) => (if mn < pb_axis { pb_axis } else { mn }) + margin_sum
-      None =>
-        // Auto minimum size: scroll containers have automatic minimum size 0 (floored by pb).
-        if ov_axis.is_scroll_container() {
-          pb_axis + margin_sum
-        } else if !grid_item_use_content_based_minimum(
-            item, is_inline, axis_tracks, axis_parent,
-          ) {
-          // Automatic minimum is zero unless the item spans an auto-min
-          // track and (spans a single track or no flexible track).
-          pb_axis + margin_sum
-        } else {
-          // Non-scroll container: min-content contribution clamped by spanned fixed max & item max-size.
-          let mc = grid_item_min_content_contrib(
-            tree, item, is_inline, other_tracks, inner_w, inner_h, use_base_size,
-            measure,
-          )
-          let mut out = mc
-          match resolved_max {
-            Some(hi) => {
-              let hi_m = hi + margin_sum
-              if out > hi_m {
-                out = hi_m
-              }
-            }
-            None => ()
-          }
-          // Content-based minimum is clamped by the sum of fixed max track
-          // sizing functions spanned (upstream `spanned_fixed_track_limit`):
-          // `min(mc, max(limit, padding_border))` on the inner size, i.e.
-          // `max(limit, pb + margins)` once margins/shim are added back.
-          let floor_v = pb_axis + margin_sum
-          let axis_inner = if is_inline { inner_w } else { inner_h }
-          match
-            grid_spanned_fixed_track_limit(
-              item, is_inline, axis_tracks, axis_inner,
-            ) {
-            Some(limit) => {
-              let clamped_limit = if limit < floor_v { floor_v } else { limit }
-              if out > clamped_limit {
-                out = clamped_limit
-              }
-            }
-            None => ()
-          }
-          if out < floor_v {
-            out = floor_v
-          }
-          out
-        }
+    // Non-scroll container: min-content contribution clamped by spanned fixed max & item max-size.
+    let mc = grid_item_min_content_contrib(
+      tree, item, is_inline, other_tracks, inner_w, inner_h, use_base_size, measure,
+    )
+    let mut out = mc
+    if resolved_max.is_some() {
+      let hi_m = resolved_max.0 + margin_sum
+      if out > hi_m {
+        out = hi_m
+      }
     }
+    // Content-based minimum is clamped by the sum of fixed max track
+    // sizing functions spanned (upstream `spanned_fixed_track_limit`):
+    // `min(mc, max(limit, padding_border))` on the inner size, i.e.
+    // `max(limit, pb + margins)` once margins/shim are added back.
+    let floor_v = pb_axis + margin_sum
+    let limit = grid_spanned_fixed_track_limit(
+      item, is_inline, axis_tracks, axis_parent_opt,
+    )
+    if limit.is_some() {
+      let clamped_limit = if limit.0 < floor_v { floor_v } else { limit.0 }
+      if out > clamped_limit {
+        out = clamped_limit
+      }
+    }
+    if out < floor_v {
+      out = floor_v
+    }
+    out
   }
   if is_inline {
     item.minimum_w = OptF64::some(contrib)
@@ -693,24 +651,29 @@ fn grid_item_minimum_contrib(
 ///|
 /// Strict definite value (`Length`/`Percent`/`Calc` only, upstream
 /// `definite_value`): `fit-content` does not clamp the content-based minimum.
-fn grid_dim_strict_definite(dim : Dimension, basis : Double?) -> Double? {
+fn grid_dim_strict_definite(dim : Dimension, basis : OptF64) -> OptF64 {
   match dim {
-    Length(v) => Some(if v < 0.0 { 0.0 } else { v })
+    Length(v) => OptF64::some(if v < 0.0 { 0.0 } else { v })
     Percent(p) =>
-      match basis {
-        Some(b) => Some(if p * b < 0.0 { 0.0 } else { p * b })
-        None => None
+      if basis.is_some() {
+        let v = p * basis.0
+        OptF64::some(if v < 0.0 { 0.0 } else { v })
+      } else {
+        OptF64::none()
       }
     Calc(id) =>
-      match (basis, active_calc_resolver.val) {
-        (Some(b), Some(f)) => {
-          let v = f(id, b)
-          Some(if v < 0.0 { 0.0 } else { v })
+      if basis.is_some() {
+        match active_calc_resolver.val {
+          Some(f) => {
+            let v = f(id, basis.0)
+            OptF64::some(if v < 0.0 { 0.0 } else { v })
+          }
+          None => OptF64::some(0.0)
         }
-        (Some(_), None) => Some(0.0)
-        (None, _) => None
+      } else {
+        OptF64::none()
       }
-    _ => None
+    _ => OptF64::none()
   }
 }
 
@@ -721,19 +684,20 @@ fn grid_spanned_fixed_track_limit(
   item : GridItemState,
   is_inline : Bool,
   axis_tracks : Array[GridTrack],
-  axis_inner : Double?,
-) -> Double? {
+  axis_inner : OptF64,
+) -> OptF64 {
   let (s, e) = item.idx_range(is_inline)
   let mut sum = 0.0
   let mut i = s
   while i < e && i < axis_tracks.length() {
-    match grid_dim_strict_definite(axis_tracks[i].max_fn, axis_inner) {
-      Some(lim) => sum = sum + lim
-      None => return None
+    let lim = grid_dim_strict_definite(axis_tracks[i].max_fn, axis_inner)
+    if lim.is_none() {
+      return OptF64::none()
     }
+    sum = sum + lim.0
     i = i + 1
   }
-  Some(sum)
+  OptF64::some(sum)
 }
 
 ///|

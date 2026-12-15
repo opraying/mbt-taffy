@@ -384,25 +384,27 @@ fn grid_track_min_max_fns(ts : GridTrackSize) -> (Dimension, Dimension) {
 }
 
 ///|
-fn grid_dim_definite(dim : Dimension, basis : Double?) -> Double? {
+fn grid_dim_definite_opt(dim : Dimension, basis : OptF64) -> OptF64 {
   match dim {
-    Length(v) => Some(if v < 0.0 { 0.0 } else { v })
+    Length(v) => OptF64::some(if v < 0.0 { 0.0 } else { v })
     Percent(p) =>
-      match basis {
-        Some(b) => {
-          let v = p * b
-          Some(if v < 0.0 { 0.0 } else { v })
-        }
-        None => None
+      if basis.is_some() {
+        let v = p * basis.0
+        OptF64::some(if v < 0.0 { 0.0 } else { v })
+      } else {
+        OptF64::none()
       }
     Calc(id) =>
-      match (basis, active_calc_resolver.val) {
-        (Some(b), Some(f)) => {
-          let v = f(id, b)
-          Some(if v < 0.0 { 0.0 } else { v })
+      if basis.is_some() {
+        match active_calc_resolver.val {
+          Some(f) => {
+            let v = f(id, basis.0)
+            OptF64::some(if v < 0.0 { 0.0 } else { v })
+          }
+          None => OptF64::some(0.0)
         }
-        (Some(_), None) => Some(0.0)
-        (None, _) => None
+      } else {
+        OptF64::none()
       }
     Auto
     | Content
@@ -412,8 +414,13 @@ fn grid_dim_definite(dim : Dimension, basis : Double?) -> Double? {
     | FitContent(_)
     | FitContentPercent(_)
     | FitContentKeyword
-    | Stretch => None
+    | Stretch => OptF64::none()
   }
+}
+
+///|
+fn grid_dim_definite(dim : Dimension, basis : Double?) -> Double? {
+  grid_dim_definite_opt(dim, OptF64::from_opt(basis)).to_opt()
 }
 
 ///|

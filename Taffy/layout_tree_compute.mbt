@@ -699,15 +699,12 @@ fn LayoutTree::compute_child_layout_miss(
   let has_children = n.children.length() > 0
   let mut eff_inputs = inputs
   if has_children && (style.contain.size || style.contain.inline_size) {
-    let pw = match inputs.parent_width {
-      Some(_) => inputs.parent_width
-      None => flex_available_definite(inputs.available.width)
-    }
-    let (pb_w, pb_h) = resolve_padding_border_axes(
-      style,
-      pw,
-      self.calc_resolver,
+    let pw = OptF64::from_opt(inputs.parent_width).or_else(
+      avail_definite_opt(inputs.available.width),
     )
+    let pb = resolve_padding_border_axes_opt(style, pw, self.calc_resolver)
+    let pb_w = pb.a
+    let pb_h = pb.b
     let kw = if (style.contain.size || style.contain.inline_size) &&
       inputs.known_width is None &&
       style.width == Auto {
@@ -1238,72 +1235,48 @@ pub fn LayoutTree::compute_layout_with_measure(
   if root_style.display == Block {
     let prev_calc = active_calc_resolver.val
     active_calc_resolver.val = self.calc_resolver
-    let (adj_w, adj_h) = resolve_box_sizing_adjustment(
+    let icb_w_opt = OptF64::from_opt(icb_w)
+    let icb_h_opt = OptF64::from_opt(icb_h)
+    let adj = resolve_box_sizing_adjustment_opt(
       root_style,
-      icb_w,
+      icb_w_opt,
       self.calc_resolver,
     )
-    let (pb_w, pb_h) = resolve_padding_border_axes(
+    let pb = resolve_padding_border_axes_opt(
       root_style,
-      icb_w,
+      icb_w_opt,
       self.calc_resolver,
     )
-    let (styled_w, styled_h) = style_sized_axes(root_style, icb_w, icb_h)
-    let (min_ar_w, min_ar_h) = size_apply_aspect_ratio(
-      flex_resolve_dimension(root_style.min_width, icb_w),
-      flex_resolve_dimension(root_style.min_height, icb_h),
+    let styled = style_sized_axes_opt(root_style, icb_w_opt, icb_h_opt)
+    let min_ar = size_apply_aspect_ratio_opt(
+      flex_resolve_dim_opt(root_style.min_width, icb_w_opt),
+      flex_resolve_dim_opt(root_style.min_height, icb_h_opt),
       root_style.aspect_ratio,
     )
-    let (max_ar_w, max_ar_h) = size_apply_aspect_ratio(
-      flex_resolve_dimension(root_style.max_width, icb_w),
-      flex_resolve_dimension(root_style.max_height, icb_h),
+    let max_ar = size_apply_aspect_ratio_opt(
+      flex_resolve_dim_opt(root_style.max_width, icb_w_opt),
+      flex_resolve_dim_opt(root_style.max_height, icb_h_opt),
       root_style.aspect_ratio,
     )
     active_calc_resolver.val = prev_calc
-    let min_w = match min_ar_w {
-      Some(v) => Some(v + adj_w)
-      None => None
+    let min_w = min_ar.a.add(adj.a)
+    let min_h = min_ar.b.add(adj.b)
+    let max_w = max_ar.a.add(adj.a)
+    let max_h = max_ar.b.add(adj.b)
+    let mm_w = if min_w.is_some() && max_w.is_some() && max_w.0 <= min_w.0 {
+      min_w
+    } else {
+      OptF64::none()
     }
-    let min_h = match min_ar_h {
-      Some(v) => Some(v + adj_h)
-      None => None
+    let mm_h = if min_h.is_some() && max_h.is_some() && max_h.0 <= min_h.0 {
+      min_h
+    } else {
+      OptF64::none()
     }
-    let max_w = match max_ar_w {
-      Some(v) => Some(v + adj_w)
-      None => None
-    }
-    let max_h = match max_ar_h {
-      Some(v) => Some(v + adj_h)
-      None => None
-    }
-    let mm_w : Double? = match (min_w, max_w) {
-      (Some(mi), Some(ma)) => if ma <= mi { Some(mi) } else { None }
-      _ => None
-    }
-    let mm_h : Double? = match (min_h, max_h) {
-      (Some(mi), Some(ma)) => if ma <= mi { Some(mi) } else { None }
-      _ => None
-    }
-    let kw0 : Double? = match mm_w {
-      Some(_) => mm_w
-      None =>
-        match styled_w {
-          Some(_) => styled_w
-          None => root_avail_w
-        }
-    }
-    let kh0 : Double? = match mm_h {
-      Some(_) => mm_h
-      None => styled_h
-    }
-    root_known_w = match kw0 {
-      Some(v) => Some(if v > pb_w { v } else { pb_w })
-      None => None
-    }
-    root_known_h = match kh0 {
-      Some(v) => Some(if v > pb_h { v } else { pb_h })
-      None => None
-    }
+    let kw0 = mm_w.or_else(styled.a).or_else(OptF64::from_opt(root_avail_w))
+    let kh0 = mm_h.or_else(styled.b)
+    root_known_w = kw0.max_floor(pb.a).to_opt()
+    root_known_h = kh0.max_floor(pb.b).to_opt()
   }
   let inputs : LayoutInput = {
     run_mode: PerformLayout,

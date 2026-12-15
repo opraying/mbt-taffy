@@ -140,36 +140,35 @@ pub fn flex_algo_constants(
   known_height : Double?,
 ) -> FlexAlgoConstants {
   let is_row = style.flex_direction.is_row()
-  let (cbi_l, cbi_r, cbi_t, cbi_b) = resolve_content_box_inset(
+  let kw_opt = OptF64::from_opt(known_width)
+  let kh_opt = OptF64::from_opt(known_height)
+  let cbi = resolve_content_box_inset_opt(
     style,
-    known_width,
+    kw_opt,
     active_calc_resolver.val,
   )
-  let inset_w = cbi_l + cbi_r
-  let inset_h = cbi_t + cbi_b
+  let inset_w = cbi.l + cbi.r
+  let inset_h = cbi.t + cbi.b
   let (known_main, known_cross) = if is_row {
-    (known_width, known_height)
+    (kw_opt, kh_opt)
   } else {
-    (known_height, known_width)
+    (kh_opt, kw_opt)
   }
   let (inset_main, inset_cross) = if is_row {
     (inset_w, inset_h)
   } else {
     (inset_h, inset_w)
   }
-  let known_main_size_is_definite = match known_main {
-    Some(_) => true
-    None => false
-  }
+  let known_main_size_is_definite = known_main.is_some()
   let (min_main, max_main) = if is_row {
     (
-      flex_resolve_dimension(style.min_width, known_width),
-      flex_resolve_dimension(style.max_width, known_width),
+      flex_resolve_dim_opt(style.min_width, kw_opt).to_opt(),
+      flex_resolve_dim_opt(style.max_width, kw_opt).to_opt(),
     )
   } else {
     (
-      flex_resolve_dimension(style.min_height, known_height),
-      flex_resolve_dimension(style.max_height, known_height),
+      flex_resolve_dim_opt(style.min_height, kh_opt).to_opt(),
+      flex_resolve_dim_opt(style.max_height, kh_opt).to_opt(),
     )
   }
   let is_scroll_main = if is_row {
@@ -177,20 +176,14 @@ pub fn flex_algo_constants(
   } else {
     style.overflow_y == LayoutOverflow::Scroll
   }
-  let inner_w_opt = match known_width {
-    Some(w) => Some(if w > inset_w { w - inset_w } else { 0.0 })
-    None => None
-  }
-  let inner_h_opt = match known_height {
-    Some(h) => Some(if h > inset_h { h - inset_h } else { 0.0 })
-    None => None
-  }
-  let eff_col_gap = resolve_style_column_gap(
+  let inner_w_opt = kw_opt.sub_floor0(inset_w)
+  let inner_h_opt = kh_opt.sub_floor0(inset_h)
+  let eff_col_gap = resolve_style_column_gap_opt(
     style,
     inner_w_opt,
     active_calc_resolver.val,
   )
-  let eff_row_gap = resolve_style_row_gap(
+  let eff_row_gap = resolve_style_row_gap_opt(
     style,
     inner_h_opt,
     active_calc_resolver.val,
@@ -214,41 +207,42 @@ pub fn flex_algo_constants(
       Normal => Stretch
       other => other
     },
-    container_main: match known_main {
-      Some(v) => v
-      None => 0.0
+    container_main: if known_main.is_some() {
+      known_main.0
+    } else {
+      0.0
     },
-    container_cross: match known_cross {
-      Some(v) => v
-      None => 0.0
+    container_cross: if known_cross.is_some() {
+      known_cross.0
+    } else {
+      0.0
     },
-    inner_main: match known_main {
-      Some(v) => v - inset_main
-      None => 0.0
+    inner_main: if known_main.is_some() {
+      known_main.0 - inset_main
+    } else {
+      0.0
     },
-    inner_cross: match known_cross {
-      Some(v) => v - inset_cross
-      None => 0.0
+    inner_cross: if known_cross.is_some() {
+      known_cross.0 - inset_cross
+    } else {
+      0.0
     },
     content_box_main: inset_main,
     content_box_cross: inset_cross,
     has_definite_main: known_main_size_is_definite,
-    has_definite_cross: match known_cross {
-      Some(_) => true
-      None => false
-    },
+    has_definite_cross: known_cross.is_some(),
     known_main_size_is_definite,
     min_main,
     max_main,
     min_cross: if is_row {
-      flex_resolve_dimension(style.min_height, known_height)
+      flex_resolve_dim_opt(style.min_height, kh_opt).to_opt()
     } else {
-      flex_resolve_dimension(style.min_width, known_width)
+      flex_resolve_dim_opt(style.min_width, kw_opt).to_opt()
     },
     max_cross: if is_row {
-      flex_resolve_dimension(style.max_height, known_height)
+      flex_resolve_dim_opt(style.max_height, kh_opt).to_opt()
     } else {
-      flex_resolve_dimension(style.max_width, known_width)
+      flex_resolve_dim_opt(style.max_width, kw_opt).to_opt()
     },
     line_count: if style.flex_wrap.is_wrap() {
       match style.flex_line_count {

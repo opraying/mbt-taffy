@@ -49,21 +49,6 @@ pub fn flex_resolve_dimension(dim : Dimension, parent : Double?) -> Double? {
 }
 
 ///|
-#inline
-fn flex_clamp_f64(val : Double, min : Double?, max : Double?) -> Double {
-  let mut out = val
-  match max {
-    Some(hi) => if out > hi { out = hi }
-    None => ()
-  }
-  match min {
-    Some(lo) => if out < lo { out = lo }
-    None => ()
-  }
-  out
-}
-
-///|
 /// Clamp `size` into [min, max] when present. Matches taffy `maybe_clamp`
 /// (`base.min(max).max(min)`): when min > max, min wins (CSS).
 #inline

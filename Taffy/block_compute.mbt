@@ -608,11 +608,11 @@ fn block_compute_inner(
     let mut bfc_slot_w = content_w
     let mut pushed_below_float = false
     if child_establishes_bfc && bands.has_floats() {
-      let (pb_w_c, _) = resolve_padding_border_axes(
-        child_style,
-        Some(content_w),
-        tree.calc_resolver,
-      )
+      let pb_w_c = resolve_padding_border_axes_opt(
+          child_style,
+          OptF64::some(content_w),
+          tree.calc_resolver,
+        ).a
       let adj_c = resolve_box_sizing_adjustment_opt(
         child_style,
         OptF64::some(content_w),
