@@ -397,3 +397,35 @@ test "Wave5A: TrackIntervals::paint in-place merge and pooled CellOccupancyMatri
   assert_true(mat.row_is_occupied(0))
   assert_true(mat.row_is_occupied(2))
 }
+
+///|
+test "Wave5C [P1-2]: opt_f64_matches_opt and layout_input_matches_fast distinguish Some(NaN) from None" {
+  let nan = 0.0 / 0.0
+  assert_false(opt_f64_matches_opt(Some(nan), OptF64::none()))
+  assert_true(opt_f64_matches_opt(None, OptF64::none()))
+  assert_true(opt_f64_matches_opt(Some(42.0), OptF64::some(42.0)))
+
+  let li : LayoutInput = {
+    ..LayoutInput::compute_size({
+      width: AvailableSpace::Definite(100.0),
+      height: AvailableSpace::MaxContent,
+    }),
+    known_width: Some(nan),
+  }
+  assert_false(
+    layout_input_matches_fast(
+      li,
+      ComputeSize,
+      InherentSize,
+      Both,
+      OptF64::none(),
+      OptF64::none(),
+      OptF64::none(),
+      OptF64::none(),
+      CompactAvail::definite(100.0),
+      CompactAvail::max_content(),
+      false,
+      false,
+    ),
+  )
+}

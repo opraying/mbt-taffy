@@ -1271,12 +1271,7 @@ fn LayoutTree::measure_child_size_fast(
 #inline
 fn opt_f64_matches_opt(a : Double?, b : OptF64) -> Bool {
   match a {
-    Some(av) =>
-      if b.is_some() {
-        av == b.0 || (av.is_nan() && b.0.is_nan())
-      } else {
-        av.is_nan()
-      }
+    Some(av) => b.is_some() && (av == b.0 || (av.is_nan() && b.0.is_nan()))
     None => b.is_none()
   }
 }
