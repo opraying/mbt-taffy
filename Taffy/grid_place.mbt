@@ -562,7 +562,7 @@ priv struct OccupiedInterval {
 /// Sparse per-track occupied intervals + auto-placement cursor (taffy `TrackIntervals`).
 #unsafe_cycle_free
 priv struct TrackIntervals {
-  mut intervals : Array[OccupiedInterval]
+  intervals : Array[OccupiedInterval]
   mut cursor : Int32?
 }
 
@@ -607,32 +607,44 @@ fn TrackIntervals::paint(
     }
     return
   }
-  let merged : Array[OccupiedInterval] = []
+  let mut first_i = 0
+  while first_i < n && self.intervals[first_i].end < start {
+    first_i = first_i + 1
+  }
+  if first_i < n && self.intervals[first_i].start > end {
+    self.intervals.push(self.intervals[n - 1])
+    let mut j = n - 1
+    while j > first_i {
+      self.intervals[j] = self.intervals[j - 1]
+      j = j - 1
+    }
+    self.intervals[first_i] = { start, end, }
+    return
+  }
   let mut cur_s = start
   let mut cur_e = end
-  let mut inserted = false
-  for iv in self.intervals {
-    if iv.end < cur_s {
-      merged.push(iv)
-    } else if iv.start > cur_e {
-      if !inserted {
-        merged.push({ start: cur_s, end: cur_e, })
-        inserted = true
-      }
-      merged.push(iv)
-    } else {
-      if iv.start < cur_s {
-        cur_s = iv.start
-      }
-      if iv.end > cur_e {
-        cur_e = iv.end
-      }
+  let mut after_i = first_i
+  while after_i < n && self.intervals[after_i].start <= cur_e {
+    let iv = self.intervals[after_i]
+    if iv.start < cur_s {
+      cur_s = iv.start
+    }
+    if iv.end > cur_e {
+      cur_e = iv.end
+    }
+    after_i = after_i + 1
+  }
+  self.intervals[first_i] = { start: cur_s, end: cur_e, }
+  let removed = after_i - first_i - 1
+  if removed > 0 {
+    let tail = n - after_i
+    for k = 0; k < tail; k = k + 1 {
+      self.intervals[first_i + 1 + k] = self.intervals[after_i + k]
+    }
+    for _ in 0..<removed {
+      ignore(self.intervals.pop())
     }
   }
-  if !inserted {
-    merged.push({ start: cur_s, end: cur_e, })
-  }
-  self.intervals = merged
 }
 
 ///|
@@ -664,8 +676,8 @@ fn TrackIntervals::collision_next(
 priv struct CellOccupancyMatrix {
   cols : GridTrackCounts
   rows : GridTrackCounts
-  mut row_tracks : Array[TrackIntervals]
-  mut col_tracks : Array[TrackIntervals]
+  row_tracks : Array[TrackIntervals]
+  col_tracks : Array[TrackIntervals]
   /// Fast-path uniform occupancy (used when all items are 1x1 auto-placed):
   /// if `fast_count >= 0`, `fast_cols` is explicit_cols (or -explicit_rows for col flow).
   mut fast_count : Int32
@@ -750,48 +762,98 @@ fn CellOccupancyMatrix::reset_sparse(
 }
 
 ///|
+
+///|
+fn acquire_pooled_track_intervals(
+  pool : Array[TrackIntervals],
+  idx : Int32,
+) -> TrackIntervals {
+  if idx < pool.length() {
+    let ti = pool[idx]
+    ti.reset()
+    ti
+  } else {
+    let ti = TrackIntervals::new()
+    pool.push(ti)
+    ti
+  }
+}
+
+///|
 fn CellOccupancyMatrix::expand_to_fit(
   self : CellOccupancyMatrix,
   col_s : Int32,
   col_e : Int32,
   row_s : Int32,
   row_e : Int32,
+  row_pool : Array[TrackIntervals],
+  col_pool : Array[TrackIntervals],
 ) -> Unit {
   let req_neg_c = -self.cols.negative_implicit - col_s
   let req_pos_c = col_e - self.cols.implicit_end_line()
   let req_neg_r = -self.rows.negative_implicit - row_s
   let req_pos_r = row_e - self.rows.implicit_end_line()
   if req_neg_c > 0 {
-    let next : Array[TrackIntervals] = []
-    for _ in 0..<req_neg_c {
-      next.push(TrackIntervals::new())
+    let old_len = self.col_tracks.length()
+    if old_len == 0 {
+      for k in 0..<req_neg_c {
+        self.col_tracks.push(acquire_pooled_track_intervals(col_pool, k))
+      }
+    } else {
+      let filler = self.col_tracks[0]
+      for _ in 0..<req_neg_c {
+        self.col_tracks.push(filler)
+      }
+      let mut i = old_len - 1
+      while i >= 0 {
+        self.col_tracks[i + req_neg_c] = self.col_tracks[i]
+        i = i - 1
+      }
+      for k in 0..<req_neg_c {
+        self.col_tracks[k] = acquire_pooled_track_intervals(
+          col_pool,
+          old_len + k,
+        )
+      }
     }
-    for t in self.col_tracks {
-      next.push(t)
-    }
-    self.col_tracks = next
     self.cols.negative_implicit = self.cols.negative_implicit + req_neg_c
   }
   if req_pos_c > 0 {
-    for _ in 0..<req_pos_c {
-      self.col_tracks.push(TrackIntervals::new())
+    let base = self.col_tracks.length()
+    for k in 0..<req_pos_c {
+      self.col_tracks.push(acquire_pooled_track_intervals(col_pool, base + k))
     }
     self.cols.positive_implicit = self.cols.positive_implicit + req_pos_c
   }
   if req_neg_r > 0 {
-    let next : Array[TrackIntervals] = []
-    for _ in 0..<req_neg_r {
-      next.push(TrackIntervals::new())
+    let old_len = self.row_tracks.length()
+    if old_len == 0 {
+      for k in 0..<req_neg_r {
+        self.row_tracks.push(acquire_pooled_track_intervals(row_pool, k))
+      }
+    } else {
+      let filler = self.row_tracks[0]
+      for _ in 0..<req_neg_r {
+        self.row_tracks.push(filler)
+      }
+      let mut i = old_len - 1
+      while i >= 0 {
+        self.row_tracks[i + req_neg_r] = self.row_tracks[i]
+        i = i - 1
+      }
+      for k in 0..<req_neg_r {
+        self.row_tracks[k] = acquire_pooled_track_intervals(
+          row_pool,
+          old_len + k,
+        )
+      }
     }
-    for t in self.row_tracks {
-      next.push(t)
-    }
-    self.row_tracks = next
     self.rows.negative_implicit = self.rows.negative_implicit + req_neg_r
   }
   if req_pos_r > 0 {
-    for _ in 0..<req_pos_r {
-      self.row_tracks.push(TrackIntervals::new())
+    let base = self.row_tracks.length()
+    for k in 0..<req_pos_r {
+      self.row_tracks.push(acquire_pooled_track_intervals(row_pool, base + k))
     }
     self.rows.positive_implicit = self.rows.positive_implicit + req_pos_r
   }
@@ -806,8 +868,10 @@ fn CellOccupancyMatrix::mark_area(
   row_e : Int32,
   is_auto_placed : Bool,
   primary_is_col : Bool,
+  row_pool : Array[TrackIntervals],
+  col_pool : Array[TrackIntervals],
 ) -> Unit {
-  self.expand_to_fit(col_s, col_e, row_s, row_e)
+  self.expand_to_fit(col_s, col_e, row_s, row_e, row_pool, col_pool)
   for r in row_s..<row_e {
     let ri = r + self.rows.negative_implicit
     if ri >= 0 && ri < self.row_tracks.length() {
@@ -1114,7 +1178,16 @@ fn grid_place_items_oz_into(
       let cr = cp.resolve_definite_range()
       let rr = rp.resolve_definite_range()
       result[i] = { col_s: cr.s, col_e: cr.e, row_s: rr.s, row_e: rr.e, }
-      mat.mark_area(cr.s, cr.e, rr.s, rr.e, false, primary_is_col)
+      mat.mark_area(
+        cr.s,
+        cr.e,
+        rr.s,
+        rr.e,
+        false,
+        primary_is_col,
+        scratch.occ_row_pool,
+        scratch.occ_col_pool,
+      )
     }
   }
   // Step 2: Place items with definite SECONDARY axis only (row in Row flow, col in Column flow).
@@ -1173,7 +1246,16 @@ fn grid_place_items_oz_into(
             (pos, pos + pri_span, sec_s, sec_e)
           }
           result[i] = { col_s: cs, col_e: ce, row_s: rs, row_e: re, }
-          mat.mark_area(cs, ce, rs, re, true, primary_is_col)
+          mat.mark_area(
+            cs,
+            ce,
+            rs,
+            re,
+            true,
+            primary_is_col,
+            scratch.occ_row_pool,
+            scratch.occ_col_pool,
+          )
           break
         }
         Some(next_pos) => pos = next_pos
@@ -1238,7 +1320,16 @@ fn grid_place_items_oz_into(
               (pri_s, pri_e, s_pos, s_pos + sec_span)
             }
             result[i] = { col_s: cs, col_e: ce, row_s: rs, row_e: re, }
-            mat.mark_area(cs, ce, rs, re, true, primary_is_col)
+            mat.mark_area(
+              cs,
+              ce,
+              rs,
+              re,
+              true,
+              primary_is_col,
+              scratch.occ_row_pool,
+              scratch.occ_col_pool,
+            )
             if is_dense {
               cur_pri = pri_start_line
               cur_sec = sec_grid_start
@@ -1278,7 +1369,16 @@ fn grid_place_items_oz_into(
               (p_pos, p_pos + pri_span, s_pos, s_pos + sec_span)
             }
             result[i] = { col_s: cs, col_e: ce, row_s: rs, row_e: re, }
-            mat.mark_area(cs, ce, rs, re, true, primary_is_col)
+            mat.mark_area(
+              cs,
+              ce,
+              rs,
+              re,
+              true,
+              primary_is_col,
+              scratch.occ_row_pool,
+              scratch.occ_col_pool,
+            )
             if is_dense {
               cur_pri = pri_start_line
               cur_sec = sec_grid_start

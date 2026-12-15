@@ -461,6 +461,191 @@ fn leaf_axis_matches_yoga(
 ///   ignoring `parent_width`/`parent_height` when style has no `%`/`Calc` dependency.
 /// - Tier 2 (text leaves `ctx is Some(_)` without `aspect_ratio`): Yoga cross-mode and
 ///   monotonic width/height reuse (including under definite-height Flex containers).
+
+///|
+#inline
+fn opt_f64_eq_opt_nan_safe(a : Double?, b : OptF64) -> Bool {
+  match a {
+    None => b.is_none()
+    Some(x) => b.is_some() && f64_eq_nan_safe(x, b.0)
+  }
+}
+
+///|
+#inline
+fn avail_eq_compact_nan_safe(a : AvailableSpace, b : CompactAvail) -> Bool {
+  match a {
+    Definite(x) => b.tag == 0 && f64_eq_nan_safe(x, b.val)
+    MinContent => b.tag == 1
+    MaxContent => b.tag == 2
+  }
+}
+
+///|
+#inline
+fn leaf_axis_matches_yoga_fast(
+  asked_known : Double?,
+  asked_avail : AvailableSpace,
+  measured : Double,
+  query_known : OptF64,
+  query_avail : CompactAvail,
+  allow_unconstrained_relax : Bool,
+) -> Bool {
+  if measured.is_nan() || measured < 0.0 {
+    return false
+  }
+  // Rule 1: hasSameSpec
+  match asked_known {
+    Some(ak) =>
+      if query_known.is_some() && approx_f64_eq(ak, query_known.0) {
+        return true
+      }
+    None =>
+      if query_known.is_none() {
+        match asked_avail {
+          Definite(aa) =>
+            if query_avail.tag == 0 && approx_f64_eq(aa, query_avail.val) {
+              return true
+            }
+          MinContent => if query_avail.tag == 1 { return true }
+          MaxContent => if query_avail.tag == 2 { return true }
+        }
+      }
+  }
+  // Rule 2: sizeIsExactAndMatchesOldMeasuredSize
+  if query_known.is_some() && approx_f64_eq(query_known.0, measured) {
+    return true
+  }
+  if !(asked_known is None) || query_known.is_some() {
+    return false
+  }
+  // Rules 3 & 4: MaxContent -> Definite(>= measured) and Definite(aa) -> Definite([measured, aa])
+  if query_avail.tag == 0 {
+    let nw = query_avail.val
+    if !nw.is_nan() {
+      match asked_avail {
+        MaxContent => if nw >= measured { return true }
+        Definite(pw) =>
+          if !pw.is_nan() && measured <= nw && nw <= pw {
+            return true
+          }
+        MinContent => ()
+      }
+    }
+  }
+  // Rule 5 (vertical axis of horizontal text): unconstrained definite height
+  if allow_unconstrained_relax {
+    match asked_avail {
+      Definite(aa) =>
+        if !aa.is_nan() && measured + LEAF_CACHE_EPS < aa {
+          if query_avail.tag == 2 {
+            true
+          } else if query_avail.tag == 0 {
+            let qa = query_avail.val
+            !qa.is_nan() && qa >= measured
+          } else {
+            false
+          }
+        } else {
+          false
+        }
+      _ => false
+    }
+  } else {
+    false
+  }
+}
+
+///|
+fn LayoutTree::find_leaf_measured_hit_fast(
+  _self : LayoutTree,
+  n : LayoutNode,
+  style : LayoutStyle,
+  sizing_mode : SizingMode,
+  known_width : OptF64,
+  known_height : OptF64,
+  parent_width : OptF64,
+  parent_height : OptF64,
+  avail_width : CompactAvail,
+  avail_height : CompactAvail,
+  collapsible_top : Bool,
+  collapsible_bottom : Bool,
+) -> LayoutOutput? {
+  let measured = match n.measured {
+    None => return None
+    Some(m) => if m.is_empty() { return None } else { m }
+  }
+  let mode_irrelevant = node_leaf_sizing_irrelevant(n)
+  let dep_pw = leaf_depends_on_parent_width(style)
+  let dep_ph = leaf_depends_on_parent_height(style)
+  // Tier 1: exact-input deduplication across RunMode / RequestedAxis (and parent size when unused).
+  for pair in measured {
+    let (asked, out) = pair
+    if (asked.sizing_mode == sizing_mode || mode_irrelevant) &&
+      asked.collapsible_top == collapsible_top &&
+      asked.collapsible_bottom == collapsible_bottom &&
+      opt_f64_eq_opt_nan_safe(asked.known_width, known_width) &&
+      opt_f64_eq_opt_nan_safe(asked.known_height, known_height) &&
+      avail_eq_compact_nan_safe(asked.available.width, avail_width) &&
+      avail_eq_compact_nan_safe(asked.available.height, avail_height) &&
+      (!dep_pw || opt_f64_eq_opt_nan_safe(asked.parent_width, parent_width)) &&
+      (!dep_ph || opt_f64_eq_opt_nan_safe(asked.parent_height, parent_height)) {
+      return Some(out)
+    }
+  }
+  // Tier 2: Yoga cross-mode + monotonic reuse for text leaves without aspect-ratio transfer.
+  if !(n.context is Some(_)) || !(style.aspect_ratio is None) {
+    return None
+  }
+  let simple_w = leaf_width_is_simple(style)
+  let simple_h = leaf_height_is_simple(style)
+  let horiz_text = style.writing_mode.is_horizontal()
+  for pair in measured {
+    let (asked, out) = pair
+    if (asked.sizing_mode != sizing_mode && !mode_irrelevant) ||
+      asked.collapsible_top != collapsible_top ||
+      asked.collapsible_bottom != collapsible_bottom {
+      continue
+    }
+    let w_ok = if simple_w {
+      leaf_axis_matches_yoga_fast(
+        asked.known_width,
+        asked.available.width,
+        out.width,
+        known_width,
+        avail_width,
+        false,
+      )
+    } else {
+      opt_f64_eq_opt_nan_safe(asked.parent_width, parent_width) &&
+      opt_f64_eq_opt_nan_safe(asked.known_width, known_width) &&
+      avail_eq_compact_nan_safe(asked.available.width, avail_width)
+    }
+    if !w_ok {
+      continue
+    }
+    let h_ok = if simple_h {
+      leaf_axis_matches_yoga_fast(
+        asked.known_height,
+        asked.available.height,
+        out.height,
+        known_height,
+        avail_height,
+        horiz_text,
+      )
+    } else {
+      opt_f64_eq_opt_nan_safe(asked.parent_height, parent_height) &&
+      opt_f64_eq_opt_nan_safe(asked.known_height, known_height) &&
+      avail_eq_compact_nan_safe(asked.available.height, avail_height)
+    }
+    if h_ok {
+      return Some(out)
+    }
+  }
+  None
+}
+
+///|
 fn LayoutTree::find_leaf_measured_hit(
   self : LayoutTree,
   node : NodeId,
@@ -846,6 +1031,117 @@ pub fn LayoutTree::compute_child_layout(
 }
 
 ///|
+#inline(never)
+fn LayoutTree::measure_leaf_size_fast(
+  self : LayoutTree,
+  node : NodeId,
+  n : LayoutNode,
+  style : LayoutStyle,
+  sizing_mode : SizingMode,
+  axis : RequestedAxis,
+  known_width : OptF64,
+  known_height : OptF64,
+  parent_width : OptF64,
+  parent_height : OptF64,
+  avail_width : CompactAvail,
+  avail_height : CompactAvail,
+  collapsible_top : Bool,
+  collapsible_bottom : Bool,
+  mode : UInt32,
+  kd_key : UInt64,
+  parent_key : UInt64,
+  measure : (LayoutInput, NodeId, LeafContext?, LayoutStyle) -> LayoutOutput,
+) -> MeasureSize {
+  let leaf_out = match n.measured {
+    Some(_) =>
+      match
+        self.find_leaf_measured_hit_fast(
+          n, style, sizing_mode, known_width, known_height, parent_width, parent_height,
+          avail_width, avail_height, collapsible_top, collapsible_bottom,
+        ) {
+        Some(hit) => hit
+        None => {
+          let inputs = make_layout_input_from_fast(
+            ComputeSize,
+            sizing_mode,
+            axis,
+            known_width,
+            known_height,
+            parent_width,
+            parent_height,
+            avail_width,
+            avail_height,
+            collapsible_top,
+            collapsible_bottom,
+          )
+          let prev_calc = active_calc_resolver.val
+          let swap_calc = !physical_equal(prev_calc, self.calc_resolver)
+          if swap_calc {
+            active_calc_resolver.val = self.calc_resolver
+          }
+          let out = measure(inputs, node, n.context, style)
+          if swap_calc {
+            active_calc_resolver.val = prev_calc
+          }
+          self.record_measured(node, inputs, out)
+          out
+        }
+      }
+    None => {
+      let inputs = make_layout_input_from_fast(
+        ComputeSize,
+        sizing_mode,
+        axis,
+        known_width,
+        known_height,
+        parent_width,
+        parent_height,
+        avail_width,
+        avail_height,
+        collapsible_top,
+        collapsible_bottom,
+      )
+      let prev_calc = active_calc_resolver.val
+      let swap_calc = !physical_equal(prev_calc, self.calc_resolver)
+      if swap_calc {
+        active_calc_resolver.val = self.calc_resolver
+      }
+      let out = measure(inputs, node, n.context, style)
+      if swap_calc {
+        active_calc_resolver.val = prev_calc
+      }
+      self.record_measured(node, inputs, out)
+      out
+    }
+  }
+  let bl_opt = if style.contain.suppresses_baseline() {
+    OptF64::none()
+  } else {
+    OptF64::from_opt(leaf_out.first_baseline)
+  }
+  if !leaf_out.margins_can_collapse_through &&
+    leaf_out.top_margin_pos == 0.0 &&
+    leaf_out.top_margin_neg == 0.0 &&
+    leaf_out.bottom_margin_pos == 0.0 &&
+    leaf_out.bottom_margin_neg == 0.0 {
+    let store_parent_key = if axis != Both {
+      cache_parent_key_with_both(parent_key)
+    } else {
+      parent_key
+    }
+    n.cache.store_measure_scalars(
+      mode,
+      kd_key,
+      store_parent_key,
+      leaf_out.width,
+      leaf_out.height,
+      bl_opt,
+    )
+  }
+  { width: leaf_out.width, height: leaf_out.height, baseline: bl_opt.0, }
+}
+
+///|
 /// Zero-alloc `ComputeSize` child measurement taking bare scalars (`OptF64`,
 /// `CompactAvail`) so cache hits never box `LayoutInput` or `LayoutOutput`.
 fn LayoutTree::measure_child_size_fast(
@@ -938,6 +1234,19 @@ fn LayoutTree::measure_child_size_fast(
     )
     return { width: raw_res.width, height: raw_res.height, baseline: bl_opt.0, }
   }
+  if !has_children &&
+    n.measured is Some(_) &&
+    style.display != DisplayNone &&
+    style.display != Table &&
+    style.display != TableColumn &&
+    style.display != TableColumnGroup &&
+    !(style.contain.size || style.contain.inline_size) {
+    return self.measure_leaf_size_fast(
+      node, n, style, sizing_mode, axis, known_width, known_height, parent_width,
+      parent_height, avail_width, avail_height, collapsible_top, collapsible_bottom,
+      mode, kd_key, parent_key, measure,
+    )
+  }
   let inputs = make_layout_input_from_fast(
     ComputeSize,
     sizing_mode,
@@ -956,6 +1265,59 @@ fn LayoutTree::measure_child_size_fast(
       node, n, inputs, mode, kd_key, parent_key, measure,
     ),
   )
+}
+
+///|
+#inline
+fn opt_f64_matches_opt(a : Double?, b : OptF64) -> Bool {
+  match a {
+    Some(av) =>
+      if b.is_some() {
+        av == b.0 || (av.is_nan() && b.0.is_nan())
+      } else {
+        av.is_nan()
+      }
+    None => b.is_none()
+  }
+}
+
+///|
+#inline
+fn avail_matches_compact(a : AvailableSpace, b : CompactAvail) -> Bool {
+  match a {
+    Definite(v) => b.tag == 0 && (v == b.val || (v.is_nan() && b.val.is_nan()))
+    MinContent => b.tag == 1
+    MaxContent => b.tag == 2
+  }
+}
+
+///|
+#inline
+fn layout_input_matches_fast(
+  li : LayoutInput,
+  run_mode : RunMode,
+  sizing_mode : SizingMode,
+  axis : RequestedAxis,
+  known_width : OptF64,
+  known_height : OptF64,
+  parent_width : OptF64,
+  parent_height : OptF64,
+  avail_width : CompactAvail,
+  avail_height : CompactAvail,
+  collapsible_top : Bool,
+  collapsible_bottom : Bool,
+) -> Bool {
+  li.run_mode == run_mode &&
+  li.sizing_mode == sizing_mode &&
+  li.axis == axis &&
+  li.collapsible_top == collapsible_top &&
+  li.collapsible_bottom == collapsible_bottom &&
+  opt_f64_matches_opt(li.known_width, known_width) &&
+  opt_f64_matches_opt(li.known_height, known_height) &&
+  opt_f64_matches_opt(li.parent_width, parent_width) &&
+  opt_f64_matches_opt(li.parent_height, parent_height) &&
+  avail_matches_compact(li.available.width, avail_width) &&
+  avail_matches_compact(li.available.height, avail_height)
 }
 
 ///|
@@ -997,16 +1359,32 @@ fn LayoutTree::compute_child_layout_fast(
   }
   match n.cache.get_keys(run_mode, mode, kd_key, parent_key) {
     Some(hit) => {
-      if run_mode == PerformLayout &&
-        (
-          (n.cache.measure_modes & NODE_FLAG_LAST_SYNCED) == 0U ||
-          self.is_boundary(node)
-        ) {
-        let inputs = make_layout_input_from_fast(
-          run_mode, sizing_mode, axis, known_width, known_height, parent_width, parent_height,
-          avail_width, avail_height, collapsible_top, collapsible_bottom,
-        )
-        self.set_last_if_changed(node, inputs, hit)
+      if run_mode == PerformLayout {
+        let needs_sync = if (n.cache.measure_modes & NODE_FLAG_LAST_SYNCED) ==
+          0U {
+          true
+        } else if drops_parent ||
+          known_width.is_some() ||
+          known_height.is_some() {
+          match n.last {
+            Some((li, lo)) =>
+              !(physical_equal(lo, hit) &&
+              layout_input_matches_fast(
+                li, run_mode, sizing_mode, axis, known_width, known_height, parent_width,
+                parent_height, avail_width, avail_height, collapsible_top, collapsible_bottom,
+              ))
+            None => true
+          }
+        } else {
+          false
+        }
+        if needs_sync {
+          let inputs = make_layout_input_from_fast(
+            run_mode, sizing_mode, axis, known_width, known_height, parent_width,
+            parent_height, avail_width, avail_height, collapsible_top, collapsible_bottom,
+          )
+          self.set_last_if_changed(node, inputs, hit)
+        }
       }
       return hit
     }

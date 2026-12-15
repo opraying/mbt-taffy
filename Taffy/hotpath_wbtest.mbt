@@ -304,3 +304,96 @@ test "Wave4E: cache_store(PerformLayout) invalidates NODE_FLAG_LAST_SYNCED and u
     None => fail("expected refreshed n.last on cache hit")
   }
 }
+
+///|
+test "Wave5A: measure_child_size_fast hits leaf measured cache zero-alloc and stores measure slot" {
+  let tree = LayoutTree::new()
+  let calls = Ref(0)
+  let ctx = LeafContext::new(text="hello world")
+  let leaf = tree.new_leaf_with_context(LayoutStyle::default(), ctx)
+  let measure = fn(
+    input : LayoutInput,
+    _nid : NodeId,
+    _ctx : LeafContext?,
+    _style : LayoutStyle,
+  ) -> LayoutOutput {
+    calls.val += 1
+    let w = match input.available.width {
+      Definite(v) => if v < 100.0 { v } else { 100.0 }
+      _ => 100.0
+    }
+    let h = if w < 100.0 { 40.0 } else { 20.0 }
+    LayoutOutput::new(width=w, height=h).with_first_baseline(Some(14.0))
+  }
+  let _ = tree.compute_child_layout(
+    leaf,
+    LayoutInput::compute_size({ width: MaxContent, height: Definite(60.0), }),
+    measure,
+  )
+  let before_calls = calls.val
+  assert_eq(before_calls, 1)
+  tree.cache_clear_final_only(leaf)
+  let node_leaf = tree.require(leaf)
+  node_leaf.cache.measure_valid_mask = 0U
+  // Ask at (Definite(110.0), MaxContent): monotonic width + vertical relax
+  // must satisfy from n.measured without calling `measure` and store slot 0.
+  let res = tree.measure_child_size_fast(
+    leaf,
+    ContentSize,
+    Both,
+    OptF64::none(),
+    OptF64::none(),
+    OptF64::none(),
+    OptF64::none(),
+    CompactAvail::definite(110.0),
+    CompactAvail::max_content(),
+    false,
+    false,
+    measure,
+  )
+  assert_eq(calls.val, before_calls)
+  assert_eq(res.width, 100.0)
+  assert_eq(res.height, 20.0)
+  assert_eq(res.baseline, 14.0)
+  assert_true(node_leaf.cache.measure_valid_mask != 0U)
+}
+
+///|
+test "Wave5A: TrackIntervals::paint in-place merge and pooled CellOccupancyMatrix expand_to_fit" {
+  let ti = TrackIntervals::new()
+  ti.paint(10, 20)
+  ti.paint(30, 40)
+  ti.paint(0, 5)
+  assert_eq(ti.intervals.length(), 3)
+  assert_eq(ti.intervals[0].start, 0)
+  assert_eq(ti.intervals[0].end, 5)
+  assert_eq(ti.intervals[1].start, 10)
+  assert_eq(ti.intervals[1].end, 20)
+  assert_eq(ti.intervals[2].start, 30)
+  assert_eq(ti.intervals[2].end, 40)
+  ti.paint(5, 31)
+  assert_eq(ti.intervals.length(), 1)
+  assert_eq(ti.intervals[0].start, 0)
+  assert_eq(ti.intervals[0].end, 40)
+
+  let mat = CellOccupancyMatrix::blank()
+  let row_pool : Array[TrackIntervals] = []
+  let col_pool : Array[TrackIntervals] = []
+  let counts : GridTrackCounts = {
+    negative_implicit: 0,
+    explicit: 1,
+    positive_implicit: 0,
+  }
+  mat.reset_sparse(counts, counts, row_pool, col_pool)
+  mat.mark_area(-2, 3, -1, 2, false, false, row_pool, col_pool)
+  assert_eq(mat.cols.negative_implicit, 2)
+  assert_eq(mat.cols.positive_implicit, 2)
+  assert_eq(mat.rows.negative_implicit, 1)
+  assert_eq(mat.rows.positive_implicit, 1)
+  assert_true(col_pool.length() >= 5)
+  assert_true(row_pool.length() >= 3)
+  assert_true(mat.column_is_occupied(0))
+  assert_true(mat.column_is_occupied(4))
+  assert_true(mat.row_is_occupied(0))
+  assert_true(mat.row_is_occupied(2))
+}
