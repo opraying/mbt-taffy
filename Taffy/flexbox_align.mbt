@@ -91,6 +91,32 @@ pub fn flex_edges_sum_axes(e : Edges) -> (Double, Double) {
 }
 
 ///|
+/// What the parent offers across the lines, for the content of the container:
+/// without its padding and border, and never more than its own maximum. Content
+/// that fits only without them would be measured on one line and laid out on
+/// two.
+fn flex_offered_inner_cross(
+  constants : FlexConsts,
+  avail_w : CompactAvail,
+  avail_h : CompactAvail,
+) -> CompactAvail {
+  let offered = if constants.is_row { avail_h } else { avail_w }
+  if offered.is_min_content() {
+    return offered
+  }
+  let outer = if constants.max_cross.is_some() &&
+    !(offered.is_definite() && offered.val < constants.max_cross.0) {
+    constants.max_cross.0
+  } else if offered.is_definite() {
+    offered.val
+  } else {
+    return offered
+  }
+  let inner = outer - constants.content_box_cross
+  CompactAvail::definite(if inner > 0.0 { inner } else { 0.0 })
+}
+
+///|
 #inline
 fn flex_divided_cross_space_fast(
   constants : FlexConsts,

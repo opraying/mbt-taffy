@@ -79,3 +79,74 @@ test "max width caps a non-stretching column item" {
   )
   assert_eq(tree.unrounded_layout(inner).width, 280.0)
 }
+
+///|
+/// A wrapping row of 382 in `levels` padded columns, in a card of at most 350.
+fn wrapped_in_card(
+  levels : Int32,
+  cap : @Taffy.Dimension,
+) -> Array[(Double, Double)] {
+  let tree = @Taffy.LayoutTree::new()
+  let boxes = [80.0, 106.0, 106.0, 90.0].map(fn(w) {
+    tree.new_leaf(@Taffy.LayoutStyle::default().with_size(width=w, height=20.0))
+  })
+  let mut inner = tree.new_with_children(
+    { ..@Taffy.LayoutStyle::flex_row(), flex_wrap: @Taffy.Wrap, },
+    boxes,
+  )
+  let all = [inner]
+  let pad = @Taffy.Length(10.0)
+  for _ in 0..<levels {
+    inner = tree.new_with_children(
+      { ..@Taffy.LayoutStyle::flex_column(), max_width: cap, flex_shrink: 0.0, }.with_padding_edges(
+        top=pad,
+        right=pad,
+        bottom=pad,
+        left=pad,
+      ),
+      [inner],
+    )
+    all.push(inner)
+  }
+  let card = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      max_width: @Taffy.Length(350.0),
+      align_items: @Taffy.FlexStart,
+    },
+    [inner],
+  )
+  all.push(card)
+  let page = tree.new_with_children(
+    {
+      ..@Taffy.LayoutStyle::flex_column(),
+      width: @Taffy.Length(900.0),
+      align_items: @Taffy.FlexStart,
+    },
+    [card],
+  )
+  ignore(
+    tree.compute_layout_with_measure(
+      page,
+      @Taffy.SizeSpace::definite(width=900.0, height=600.0),
+      @Taffy.default_leaf_measure,
+    ),
+  )
+  all.map(fn(n) {
+    let l = tree.unrounded_layout(n)
+    (l.width, l.height)
+  })
+}
+
+///|
+test "a row that wraps only for the padding around it counts both its lines" {
+  for cap in ([Auto, Percent(1.0)] : Array[@Taffy.Dimension]) {
+    assert_eq(wrapped_in_card(0, cap), [(350.0, 40.0), (350.0, 40.0)])
+    assert_eq(wrapped_in_card(2, cap), [
+      (310.0, 40.0),
+      (330.0, 60.0),
+      (350.0, 80.0),
+      (350.0, 80.0),
+    ])
+  }
+}

@@ -178,7 +178,9 @@ fn flex_apply_base_sizes_slots(
         (ar_main_opt.0, true)
       } else {
         let offered_main = if constants.is_row { avail_w } else { avail_h }
-        let offered_cross = if constants.is_row { avail_h } else { avail_w }
+        let offered_cross = flex_offered_inner_cross(
+          constants, avail_w, avail_h,
+        )
         let avail_main : CompactAvail = if kw_res.tag >= 2 {
           kw_res.measure_avail()
         } else if offered_main.is_min_content() {
@@ -781,7 +783,7 @@ fn flex_determine_hypothetical_cross_slots(
   // The parent's definite cross size is a cap even when this container's
   // own cross size is auto. Otherwise a column item reports its
   // max-content width and paints wider than the column.
-  let offered_cross = if constants.is_row { avail_h } else { avail_w }
+  let offered_cross = flex_offered_inner_cross(constants, avail_w, avail_h)
   let container_cross_opt : OptF64 = if constants.has_definite_cross {
     OptF64::some(constants.inner_cross)
   } else {
@@ -987,6 +989,35 @@ fn flex_determine_hypothetical_cross_slots(
         false,
         measure,
       )
+      // Fit-content: what is wider than the column gets the width there is, and
+      // wraps in it, instead of its own longest line.
+      let measured = if !constants.is_row &&
+        cross_indefinite_avail &&
+        avail_cross.is_max_content() &&
+        offered_cross.is_definite() &&
+        cross_stretch_opt.is_some() &&
+        measured.width > cross_stretch_opt.0 {
+        tree.measure_child_size_fast(
+          item.node,
+          ContentSize,
+          Horizontal,
+          OptF64::none(),
+          if constants.has_definite_main || item.flex_basis_is_definite {
+            OptF64::some(item.target_main)
+          } else {
+            OptF64::none()
+          },
+          flex_child_parent_width_fast(constants),
+          flex_child_parent_height_fast(constants),
+          CompactAvail::definite(cross_stretch_opt.0),
+          ah_c,
+          false,
+          false,
+          measure,
+        )
+      } else {
+        measured
+      }
       if !measured.baseline.is_nan() {
         item.first_baseline = OptF64::some(measured.baseline)
       }
